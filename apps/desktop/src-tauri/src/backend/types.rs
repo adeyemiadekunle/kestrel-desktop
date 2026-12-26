@@ -131,6 +131,41 @@ pub struct OpenedSession {
     pub messages: Vec<HydratedMessage>,
 }
 
+/// A message of the user that the conversation can go back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierMessage {
+    pub text: String,
+    pub image_count: usize,
+}
+
+/// What going back to before a message did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WentBack {
+    pub opened: OpenedSession,
+    /// The files that were put back.
+    pub files: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// A command that goes on beside the conversation, such as a server.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    pub id: String,
+    pub label: Option<String>,
+    pub command: String,
+    /// `running`, `ended` or `stopped`.
+    pub state: &'static str,
+    pub exit_code: Option<i32>,
+    /// Seconds since 1970
+    pub started_at: u64,
+    pub finished_at: Option<u64>,
+    /// The end of what it wrote.
+    pub output: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoneTurn {

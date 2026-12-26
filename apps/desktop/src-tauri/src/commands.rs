@@ -7,8 +7,9 @@ use crate::backend::approvals::{ApprovalChoice, OpenInteractions};
 use crate::backend::github::{GitHubCode, GitHubStatus};
 use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
-    Delivery, EngineBackend, FoundInSession, InspectorSnapshot, ModelCatalogItem, OpenedSession,
-    PromptImageInput, ProviderAuthStatus, SessionSnapshot, UndoneTurn, WorkspaceSummary,
+    BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
+    ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionSnapshot,
+    UndoneTurn, WentBack, WorkspaceSummary,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
@@ -174,6 +175,45 @@ pub async fn set_thinking_level(
 #[tauri::command]
 pub async fn undo_turn(state: State<'_, AppState>, session_id: String) -> Reply<UndoneTurn> {
     run(state, move |b| b.undo(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn earlier_messages(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Reply<Vec<EarlierMessage>> {
+    run(state, move |b| b.earlier_messages(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn go_back(
+    state: State<'_, AppState>,
+    session_id: String,
+    number: usize,
+    text: String,
+    keep_files: bool,
+) -> Reply<WentBack> {
+    run(state, move |b| {
+        b.go_back(&session_id, number, &text, keep_files)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn background_tasks(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Reply<Vec<BackgroundTask>> {
+    run(state, move |b| b.background_tasks(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn stop_task(
+    state: State<'_, AppState>,
+    session_id: String,
+    task: String,
+) -> Reply<Vec<BackgroundTask>> {
+    run(state, move |b| b.stop_task(&session_id, &task)).await
 }
 
 #[tauri::command]

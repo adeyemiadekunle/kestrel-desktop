@@ -1,5 +1,5 @@
 import { Badge, Button, CloseIcon, IconButton, Select } from "@kestrel-code/ui/react";
-import { ArrowUp, ImagePlus, ListPlus, Square } from "lucide-react";
+import { ArrowUp, ImagePlus, ListPlus, Square, SquareTerminal } from "lucide-react";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, SessionView } from "../lib/desk";
 import { readImages } from "../lib/images";
@@ -23,6 +23,9 @@ export interface ComposerProps {
   onThinkingChange: (level: string | null) => void;
   onChooseModel: () => void;
   onShowContext: () => void;
+  /** How many commands run in the background. */
+  runningTasks: number;
+  onShowTasks: () => void;
   onProblem: (text: string) => void;
 }
 
@@ -329,6 +332,12 @@ export function Composer(props: ComposerProps) {
           </div>
         </div>
         <div className="flex justify-end pt-1">
+          {props.runningTasks > 0 && (
+            <Button variant="ghost" size="sm" className="mr-auto" onClick={props.onShowTasks}>
+              <SquareTerminal size={13} />
+              {props.runningTasks} in the background
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={props.onShowContext}>
             {left}% of the context left
           </Button>

@@ -788,3 +788,146 @@ fn a_model_that_the_user_added_is_chosen_with_its_address_and_key() {
     let text = std::fs::read_to_string(desk._settings.path().join("kestrel.toml")).unwrap();
     assert!(!text.contains("made-up-house-key"));
 }
+
+/// Writes a file that is named after what the user says, such as `a.txt` for "a".
+fn writes(request: &Value) -> Value {
+    if last_message(request)["role"] == "tool" {
+        return say("done");
+    }
+    let words = last_words(request);
+    let file = format!("{}.txt", words.lines().next().unwrap());
+    call("write_file", json!({ "path": file, "content": "one\n" }))
+}
+
+#[test]
+fn going_back_puts_files_back_and_keeps_a_copy() {
+    let desk = desk("", writes);
+    let session = desk.new_session();
+    let id = &session.session_id;
+    let mode = PermissionMode::WorkspaceWrite;
+    desk.backend.set_permission_mode(id, mode).unwrap();
+    desk.wait("idle");
+    for word in ["a", "b", "c"] {
+        desk.talk(&session, word);
+    }
+    let exists = |name: &str| desk.project.path().join(name).exists();
+    let earlier = desk.backend.earlier_messages(id).unwrap();
+    let texts: Vec<_> = earlier.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["c", "b", "a"]);
+
+    // Only the message that the user saw there.
+    assert!(desk.backend.go_back(id, 2, "a", false).is_err());
+    assert!(desk.backend.go_back(id, 0, "c", false).is_err());
+    assert!(desk.backend.go_back(id, 4, "a", false).is_err());
+    assert_eq!(desk.words(&session), ["a", "b", "c"]);
+
+    let back = desk.backend.go_back(id, 1, "c", true).unwrap();
+    assert!(back.files.is_empty() && exists("c.txt"));
+    // What was kept is newer than this message too, so it goes now.
+    let mut back = desk.backend.go_back(id, 1, "b", false).unwrap();
+    back.files.sort();
+    assert_eq!(back.files, ["b.txt", "c.txt"], "{:?}", back.notes);
+    let there = ["a.txt", "b.txt", "c.txt"].map(exists);
+    assert_eq!(there, [true, false, false], "{:?}", back.notes);
+    assert_eq!(back.opened.snapshot.session_id, *id);
+    assert_eq!(back.opened.messages[0].text, "a");
+    assert_eq!(desk.words(&session), ["a"]);
+
+    // It goes on from there, and both conversations as they were are still in the list.
+    desk.talk(&session, "d");
+    assert_eq!(desk.words(&session), ["a", "d"]);
+    let project = desk.backend.open_workspace(desk.project.path()).unwrap();
+    let copies: Vec<_> = project.sessions.iter().filter(|s| s.is_copy).collect();
+    assert_eq!(copies.len(), 2);
+    let mut words = Vec::new();
+    for copy in copies {
+        let copy = desk
+            .backend
+            .open_session(desk.project.path(), &copy.id)
+            .unwrap();
+        words.push(desk.words(&copy.snapshot).join(" "));
+    }
+    words.sort();
+    assert_eq!(words, ["a b", "a b c"]);
+}
+
+#[test]
+fn a_message_is_the_same_in_the_chat_and_to_go_back_to() {
+    let desk = desk("", |_| say("ok"));
+    let commands = desk.project.path().join(".kestrel/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(commands.join("greet.md"), "Say hello to $ARGUMENTS").unwrap();
+    let session = desk.new_session();
+    for text in ["  one\n\ntwo ", "/greet Ada", "same", "same"] {
+        desk.talk(&session, text);
+    }
+    let earlier = desk.backend.earlier_messages(&session.session_id).unwrap();
+    let mut texts: Vec<_> = earlier.into_iter().map(|m| m.text).collect();
+    texts.reverse();
+    assert_eq!(texts, ["one\n\ntwo", "/greet Ada", "same", "same"]);
+    assert_eq!(desk.words(&session), texts);
+}
+
+#[test]
+fn background_tasks_show_while_a_turn_runs_and_can_be_stopped() {
+    let gate = Arc::new(Gate::new());
+    let inside = gate.clone();
+    let desk = desk("", move |request| {
+        let words = last_words(request);
+        if words.contains("wait") {
+            inside.wait();
+        }
+        if last_message(request)["role"] == "tool" || !words.starts_with("run ") {
+            return say("ok");
+        }
+        call(
+            "task_start",
+            json!({ "command": &words[4..], "label": "a server" }),
+        )
+    });
+    let session = desk.new_session();
+    let id = &session.session_id;
+    let run = |command: &str| {
+        desk.send(&session, &format!("run {command}"));
+        let request = desk.wait("approval")["requestId"].as_u64().unwrap();
+        let once = ApprovalChoice::AllowOnce;
+        assert!(desk.backend.resolve_approval(request, once));
+        desk.wait("turn_finished");
+        desk.wait("idle");
+    };
+    let tasks = || desk.backend.background_tasks(id).unwrap();
+    assert!(tasks().is_empty());
+    run("echo ready; sleep 60");
+    run("echo over; exit 3");
+
+    let end = Instant::now() + LONG;
+    while tasks().iter().any(|t| t.output.is_empty()) || tasks()[1].state == "running" {
+        assert!(Instant::now() < end, "{:?}", tasks());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The one that runs comes first, though it is older.
+    let [runs, ended] = &tasks()[..] else {
+        panic!("{:?}", tasks())
+    };
+    assert_eq!((runs.state, runs.output.as_str()), ("running", "ready"));
+    assert_eq!(runs.label.as_deref(), Some("a server"));
+    assert_eq!((ended.state, ended.exit_code), ("ended", Some(3)));
+    assert_eq!(ended.output, "over");
+
+    // Another turn runs meanwhile. The model still hears of the end that the user has seen.
+    desk.send(&session, "wait");
+    desk.wait("started");
+    let (inner, task) = (id.clone(), runs.id.clone());
+    assert!(desk.is_quick(move |b| {
+        let left = b.stop_task(&inner, &task).unwrap();
+        assert!(left.iter().all(|task| task.state != "running"));
+        assert!(b.stop_task(&inner, "nothing").is_err());
+    }));
+    gate.open();
+    desk.wait("idle");
+    let asked = desk.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(
+        asked.contains("exit code 3") || asked.contains("exit 3"),
+        "{asked}"
+    );
+}

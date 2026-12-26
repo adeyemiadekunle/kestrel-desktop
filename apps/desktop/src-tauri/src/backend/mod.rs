@@ -68,6 +68,18 @@ pub trait EngineBackend: Send + Sync {
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot>;
     fn undo(&self, session_id: &str) -> Result<UndoneTurn>;
+    /// The messages of the user that the conversation can go back to, the last one first.
+    fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>>;
+    /// Goes back to before one of them, where 1 is the last one, and keeps a copy of all.
+    fn go_back(
+        &self,
+        session_id: &str,
+        number: usize,
+        text: &str,
+        keep_files: bool,
+    ) -> Result<WentBack>;
+    fn background_tasks(&self, session_id: &str) -> Result<Vec<BackgroundTask>>;
+    fn stop_task(&self, session_id: &str, task: &str) -> Result<Vec<BackgroundTask>>;
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot>;
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>>;
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
@@ -477,14 +489,34 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn undo(&self, session_id: &str) -> Result<UndoneTurn> {
         let session = self.session(session_id)?;
         let undone = session.with_agent(|agent| agent.inner_mut().undo())?;
-        let files = undone.restored.iter().map(|path| {
-            let path = path.strip_prefix(&session.workspace).unwrap_or(path);
-            path.display().to_string()
-        });
         Ok(UndoneTurn {
-            files: files.collect(),
+            files: session.names_of(&undone.restored),
             note: undone.note(),
         })
+    }
+
+    fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>> {
+        self.session(session_id)?.earlier_messages()
+    }
+
+    fn go_back(
+        &self,
+        session_id: &str,
+        number: usize,
+        text: &str,
+        keep_files: bool,
+    ) -> Result<WentBack> {
+        self.session(session_id)?.go_back(number, text, keep_files)
+    }
+
+    fn background_tasks(&self, session_id: &str) -> Result<Vec<BackgroundTask>> {
+        Ok(self.session(session_id)?.background_tasks())
+    }
+
+    fn stop_task(&self, session_id: &str, task: &str) -> Result<Vec<BackgroundTask>> {
+        let session = self.session(session_id)?;
+        session.tasks().stop(task)?;
+        Ok(session.background_tasks())
     }
 
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot> {

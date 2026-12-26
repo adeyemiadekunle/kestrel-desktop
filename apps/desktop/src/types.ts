@@ -71,6 +71,33 @@ export interface OpenedSession {
 
 export type Delivery = "started" | "steered" | "queued";
 
+/** A message of the user that the conversation can go back to. */
+export interface EarlierMessage {
+  text: string;
+  imageCount: number;
+}
+
+export interface WentBack {
+  opened: OpenedSession;
+  /** The files that were put back. */
+  files: string[];
+  notes: string[];
+}
+
+/** A command that goes on beside the conversation, such as a server. */
+export interface BackgroundTask {
+  id: string;
+  label: string | null;
+  command: string;
+  state: "running" | "ended" | "stopped";
+  exitCode: number | null;
+  /** Seconds since 1970 */
+  startedAt: number;
+  finishedAt: number | null;
+  /** The end of what it wrote. */
+  output: string;
+}
+
 export interface UndoneTurn {
   files: string[];
   note: string | null;

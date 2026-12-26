@@ -18,6 +18,9 @@ import type {
   SettingsChange,
   SettingsView,
   UndoneTurn,
+  WentBack,
+  EarlierMessage,
+  BackgroundTask,
   UsageReport,
   WorkspaceSummary,
 } from "../types";
@@ -49,6 +52,15 @@ export const api = {
   setThinkingLevel: (sessionId: string, level: string | null) =>
     invoke<SessionSnapshot>("set_thinking_level", { sessionId, level }),
   undoTurn: (sessionId: string) => invoke<UndoneTurn>("undo_turn", { sessionId }),
+  earlierMessages: (sessionId: string) =>
+    invoke<EarlierMessage[]>("earlier_messages", { sessionId }),
+  /** `number` counts from the last message, which is 1. */
+  goBack: (sessionId: string, number: number, text: string, keepFiles: boolean) =>
+    invoke<WentBack>("go_back", { sessionId, number, text, keepFiles }),
+  backgroundTasks: (sessionId: string) =>
+    invoke<BackgroundTask[]>("background_tasks", { sessionId }),
+  stopTask: (sessionId: string, task: string) =>
+    invoke<BackgroundTask[]>("stop_task", { sessionId, task }),
   getInspector: (sessionId: string) => invoke<InspectorSnapshot>("get_inspector", { sessionId }),
   listModels: (sessionId: string | null) =>
     invoke<ModelCatalogItem[]>("list_models", { sessionId }),

@@ -1,19 +1,21 @@
 import { formatTokenCount, formatUsd } from "@kestrel-code/ui/core";
 import { Badge, Button, ContextMeter, DiffView, Tabs } from "@kestrel-code/ui/react";
 import { Undo2 } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionView } from "../lib/desk";
-import { errorText, modelName } from "../lib/names";
-import type { InspectorSnapshot, UsageReport } from "../types";
+import { errorText, modelName, taskState } from "../lib/names";
+import type { BackgroundTask, InspectorSnapshot, UsageReport } from "../types";
 
-export type InspectorTab = "changes" | "context" | "tools";
+export type InspectorTab = "changes" | "context" | "tools" | "tasks";
 
 export interface InspectorProps {
   view: SessionView;
   data: InspectorSnapshot | null;
+  tasks: BackgroundTask[];
   tab: InspectorTab;
   onTab: (tab: InspectorTab) => void;
   onUndo: () => void;
+  onStopTask: (id: string) => void;
   onCompact: () => void;
   onLoadUsage: () => Promise<UsageReport>;
   onOpenSettings: (section: "integrations" | "skills") => void;
@@ -26,15 +28,18 @@ const TABS: Array<{ id: InspectorTab; label: string }> = [
 ];
 
 export function Inspector(props: InspectorProps) {
-  const { view, data, tab, onTab } = props;
+  const { view, data, tasks, onTab } = props;
+  const tabs = tasks.length > 0 ? [...TABS, { id: "tasks" as const, label: "Background" }] : TABS;
+  const tab = tabs.some(({ id }) => id === props.tab) ? props.tab : "changes";
   return (
     <aside
       aria-label="Changes and context"
       className="side-panel flex w-[380px] shrink-0 flex-col border-l border-k-border bg-k-surface [&>.k-tab-panel]:flex-1 [&>.k-tab-panel]:p-4 [&>.k-tabs-bar]:h-12 [&>.k-tabs-bar]:items-end [&>.k-tabs-bar]:border-b [&>.k-tabs-bar]:border-k-border [&>.k-tabs-bar]:px-4"
     >
-      <Tabs label="Changes and context" tabs={TABS} active={tab} onChange={onTab}>
+      <Tabs label="Changes and context" tabs={tabs} active={tab} onChange={onTab}>
         {tab === "changes" && <Changes {...props} />}
         {tab === "context" && <Context {...props} />}
+        {tab === "tasks" && <Tasks {...props} />}
         {tab === "tools" && data && <Tools data={data} notes={view.snapshot.notes} onOpenSettings={props.onOpenSettings} />}
       </Tabs>
     </aside>
@@ -66,6 +71,58 @@ function Changes({ view, data, onUndo }: InspectorProps) {
         </Button>
       )}
     </div>
+  );
+}
+
+function Tasks({ tasks, onStopTask }: InspectorProps) {
+  return (
+    <ul className="flex flex-col gap-6">
+      {tasks.map((task) => (
+        <li key={task.id} className="flex flex-col gap-2">
+          <div className="flex items-start gap-2">
+            <div className="can-select min-w-0 flex-1">
+              {task.label && <p className="truncate">{task.label}</p>}
+              <code className="line-clamp-2 wrap-anywhere" title={task.command}>
+                {task.command}
+              </code>
+              <p className="text-k-small text-k-muted">{taskState(task)}</p>
+            </div>
+            {task.state === "running" && (
+              <Button
+                size="sm"
+                aria-label={`Stop ${task.label ?? task.command}`}
+                onClick={() => onStopTask(task.id)}
+              >
+                Stop
+              </Button>
+            )}
+          </div>
+          {task.output && <Output text={task.output} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Follows what is new, unless the user has scrolled up to read. */
+function Output({ text }: { text: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const follows = useRef(true);
+  useLayoutEffect(() => {
+    if (follows.current) ref.current?.scrollTo({ top: ref.current.scrollHeight });
+  }, [text]);
+  return (
+    <pre
+      ref={ref}
+      tabIndex={0}
+      className="can-select k-scroll max-h-52 overflow-y-auto rounded-k-md border border-k-border p-2 text-k-small whitespace-pre-wrap wrap-anywhere"
+      onScroll={(e) => {
+        const box = e.currentTarget;
+        follows.current = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
+      }}
+    >
+      {text}
+    </pre>
   );
 }
 

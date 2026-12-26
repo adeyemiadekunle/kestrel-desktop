@@ -234,3 +234,32 @@ it("says in words what a step does", () => {
   expect(words("mcp__github__list_issues", {})).toBe("Used list_issues of github");
   expect(words("something_new", {})).toBe("Used something_new");
 });
+
+describe("going back", () => {
+  it("shows the shorter conversation and gives the message back", () => {
+    const image = { mediaType: "image/png", dataBase64: "aa" };
+    const say = (text: string): DeskAction => ({
+      type: "started",
+      sessionId: "a",
+      text,
+      images: [],
+      at: 1,
+    });
+    let state = [opened("a"), say("one"), say("two")].reduce(reduceDesk, EMPTY_DESK);
+    state = reduceDesk(state, { type: "draft", sessionId: "a", draft: { text: "mine", images: [] } });
+    state = reduceDesk(state, {
+      type: "wentBack",
+      opened: {
+        snapshot: snapshot("a", { turnsCompleted: 1 }),
+        messages: [{ id: "1", role: "user", text: "one", images: [], thinking: null, tools: [] }],
+      },
+      message: { text: "two", images: [image] },
+      note: "Put back: a.txt.",
+    });
+    const texts = state.sessions.a.items.map((item) => "text" in item && item.text);
+    expect(texts).toEqual(["one", "Put back: a.txt."]);
+    // What the user was writing is still there.
+    expect(state.drafts.a).toEqual({ text: "two\n\nmine", images: [image] });
+    expect(state.sessions.a.snapshot.turnsCompleted).toBe(1);
+  });
+});

@@ -14,9 +14,13 @@ use anyhow::{anyhow, bail, Result};
 use kestrel::checkpoint::CheckpointManager;
 use kestrel::config::NO_MODEL;
 use kestrel::turn::{StopSignal, TurnControl};
-use kestrel_sdk::{ContentPart, HarnessConfig, HeadlessHarness, PermissionMode, ThinkingLevel};
+use kestrel_sdk::{
+    BackgroundTaskManager, BackgroundTaskState, ContentPart, HarnessConfig, HeadlessHarness,
+    PermissionMode, TaskSummary, ThinkingLevel,
+};
 use serde_json::json;
 use std::collections::VecDeque;
+use std::io::{Read, Seek, SeekFrom};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -67,6 +71,7 @@ struct Live {
     details: SessionDetails,
     config: Arc<HarnessConfig>,
     checkpoints: Arc<CheckpointManager>,
+    tasks: Arc<BackgroundTaskManager>,
     used_at: Instant,
 }
 
@@ -88,6 +93,7 @@ struct Seen {
     details: SessionDetails,
     config: Arc<HarnessConfig>,
     checkpoints: Arc<CheckpointManager>,
+    tasks: Arc<BackgroundTaskManager>,
 }
 
 impl ManagedSession {
@@ -116,6 +122,7 @@ impl ManagedSession {
                 details: seen.details,
                 config: seen.config,
                 checkpoints: seen.checkpoints,
+                tasks: seen.tasks,
                 used_at: Instant::now(),
             }),
             is_stale: AtomicBool::new(false),
@@ -165,13 +172,66 @@ impl ManagedSession {
 
     /// Whether closing it would end something that the user counts on.
     pub fn has_background_work(&self) -> bool {
-        let Ok(agent) = self.agent.try_lock() else {
-            return true;
+        self.tasks().running_count() > 0
+    }
+
+    /// The commands that the agent has started in the background. They can be asked for while a
+    /// turn runs.
+    pub fn tasks(&self) -> Arc<BackgroundTaskManager> {
+        self.live().tasks.clone()
+    }
+
+    pub fn background_tasks(&self) -> Vec<BackgroundTask> {
+        let mut tasks = self.tasks().list();
+        // The latest first, and those that run before all others.
+        tasks.sort_by(|a, b| {
+            let key = |task: &TaskSummary| {
+                let runs = task.state == BackgroundTaskState::Running;
+                (runs, task.started_at, task.id.clone())
+            };
+            key(b).cmp(&key(a))
+        });
+        tasks.into_iter().map(shown_task).collect()
+    }
+
+    /// The messages of the user that the conversation can go back to, the last one first.
+    pub fn earlier_messages(&self) -> Result<Vec<EarlierMessage>> {
+        let earlier = self.idle_agent()?.earlier_messages().into_iter();
+        let earlier = earlier.map(|message| EarlierMessage {
+            text: message.text,
+            image_count: message.images,
+        });
+        Ok(earlier.collect())
+    }
+
+    /// Goes back to before a message, counted from the last one, which is 1. `text` is what the user
+    /// saw there, so that it is never another one.
+    pub fn go_back(&self, number: usize, text: &str, keep_files: bool) -> Result<WentBack> {
+        let rewound = self.with_agent(|agent| {
+            let earlier = agent.earlier_messages();
+            let target = number.checked_sub(1).and_then(|at| earlier.get(at));
+            if target.is_none_or(|message| message.text != text) {
+                bail!("The conversation has changed meanwhile. Try again.");
+            }
+            agent.rewind(number, keep_files)
+        })?;
+        Ok(WentBack {
+            opened: OpenedSession {
+                snapshot: self.snapshot(),
+                messages: self.messages(),
+            },
+            files: self.names_of(&rewound.restored),
+            notes: rewound.notes,
+        })
+    }
+
+    /// Files as the user knows them, from the folder of the project on.
+    pub fn names_of(&self, files: &[PathBuf]) -> Vec<String> {
+        let name = |path: &PathBuf| {
+            let path = path.strip_prefix(&self.workspace).unwrap_or(path);
+            path.display().to_string()
         };
-        let tasks = agent.background_tasks();
-        tasks
-            .iter()
-            .any(|task| task.state == kestrel_sdk::BackgroundTaskState::Running)
+        files.iter().map(name).collect()
     }
 
     pub fn snapshot(&self) -> SessionSnapshot {
@@ -207,6 +267,7 @@ impl ManagedSession {
         live.details = seen.details;
         live.config = seen.config;
         live.checkpoints = seen.checkpoints;
+        live.tasks = seen.tasks;
     }
 
     /// Does something short with the agent while no turn runs.
@@ -562,6 +623,52 @@ impl Live {
     }
 }
 
+/// The end of a log is read from its file. Asking for it would count as if the model had seen it, and
+/// then the model is not told that the command has ended.
+fn shown_task(task: TaskSummary) -> BackgroundTask {
+    BackgroundTask {
+        output: last_lines(&task.log_path).unwrap_or_default(),
+        id: task.id,
+        label: task.label,
+        command: task.command,
+        state: task.state.as_str(),
+        exit_code: task.exit_code,
+        started_at: task.started_at,
+        finished_at: task.finished_at,
+    }
+}
+
+fn last_lines(log: &Path) -> std::io::Result<String> {
+    const BYTES: u64 = 16 * 1024;
+    const LINES: usize = 50;
+    let mut file = std::fs::File::open(log)?;
+    let size = file.metadata()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(BYTES)))?;
+    let mut end = Vec::new();
+    file.take(BYTES).read_to_end(&mut end)?;
+    let end = String::from_utf8_lossy(&end);
+    let lines: Vec<&str> = end.trim_end().lines().collect();
+    let lines = &lines[lines.len().saturating_sub(LINES)..];
+    Ok(plain(&lines.join("\n")))
+}
+
+/// Without the colors that programs write for a terminal, and other characters that do not show.
+fn plain(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' if chars.next_if_eq(&'[').is_some() => {
+                while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {}
+            }
+            '\n' | '\t' => shown.push(c),
+            c if c.is_control() => {}
+            c => shown.push(c),
+        }
+    }
+    shown
+}
+
 fn look_at(agent: &HeadlessHarness) -> Seen {
     let inner = agent.inner();
     let session = &inner.session;
@@ -615,6 +722,7 @@ fn look_at(agent: &HeadlessHarness) -> Seen {
         details,
         config: Arc::new(agent.config().clone()),
         checkpoints: inner.checkpoints.clone(),
+        tasks: inner.tasks.clone(),
     }
 }
 
@@ -664,4 +772,21 @@ fn mcp_servers(config: &HarnessConfig) -> Vec<McpSummary> {
         },
     });
     list.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_the_end_of_a_log_without_colors() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("a.log");
+        assert!(last_lines(&log).is_err());
+        let long: String = (0..9000).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(&log, long + "\u{1b}[1;32mready\u{1b}[0m\ton 3000\u{7}\n\n").unwrap();
+        let shown = last_lines(&log).unwrap();
+        assert!(shown.ends_with("line 8999\nready\ton 3000"), "{shown}");
+        assert_eq!(shown.lines().count(), 50);
+    }
 }

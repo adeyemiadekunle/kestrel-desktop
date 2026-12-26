@@ -9,6 +9,8 @@ The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a codi
 - **It asks first.** New sessions ask before they change files or run commands. You allow something once, for the session, or for good.
 - **All steps are shown**, with their input and output, and what helpers of the agent do.
 - **Changes** beside the conversation, with the new files too, and a button to undo the last turn.
+- **Go back** to before any of your messages, change it, and send it again. What Kestrel changed in files since then can go too, and the conversation as it was stays as a copy.
+- **Commands in the background**, such as a development server: what they write, and a button to stop them.
 - **The context**: what fills it, when Kestrel summarizes older messages, and what it all costs.
 - **Settings** (`⌘,`): every provider with its models and sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
 - Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models and commands, `⌘N` starts a session and `⌘O` opens a folder.

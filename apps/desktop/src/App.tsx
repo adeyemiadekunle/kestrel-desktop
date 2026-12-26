@@ -8,21 +8,24 @@ import {
   QuestionCard,
 } from "@kestrel-code/ui/react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChatView } from "./components/ChatView";
+import { ChatView, type Own } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
+import { GoBackDialog } from "./components/GoBackDialog";
 import { Inspector, type InspectorTab } from "./components/Inspector";
 import { SessionHeader } from "./components/SessionHeader";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar } from "./components/Sidebar";
 import { FirstMessage, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT } from "./lib/desk";
+import { messageNumber } from "./lib/goBack";
 import { errorText, isMac } from "./lib/names";
 import { loadProjects, saveProjects } from "./lib/projects";
 import { titleOf } from "./lib/sessions";
 import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
 import { useDesk } from "./lib/useDesk";
 import type {
+  BackgroundTask,
   InspectorSnapshot,
   ModelCatalogItem,
   OpenedSession,
@@ -32,7 +35,10 @@ import type {
 type Overlay =
   | { kind: "palette" }
   | { kind: "settings"; section: SettingsSection; wanted?: string }
+  | { kind: "goBack"; item: Own; number: number }
   | null;
+
+const NO_TASKS: BackgroundTask[] = [];
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
@@ -43,11 +49,14 @@ export function App() {
   /** Why the project could not be opened. */
   const [openError, setOpenError] = useState<string | null>(null);
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
+  const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [tab, setTab] = useState<InspectorTab>("changes");
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
   const [overlay, setOverlay] = useState<Overlay>(null);
+  /** Counts how often the user went back, after which the message box is new and has the focus. */
+  const [wentBack, setWentBack] = useState(0);
   /** Counts what the user opened, so that only the last of it comes on the screen. */
   const opening = useRef(0);
 
@@ -186,6 +195,31 @@ export function App() {
   }, [activeId, steps, running, readInspector]);
   const details = inspector?.id === activeId ? inspector.data : null;
 
+  // Commands in the background. They end by themselves, so they are looked at now and then.
+  const tasks = background?.id === activeId ? background.tasks : NO_TASKS;
+  const runningTasks = tasks.filter((task) => task.state === "running").length;
+  const isBusy = running || runningTasks > 0;
+  useEffect(() => {
+    if (!activeId) return;
+    let isLate = false;
+    const look = () =>
+      api.backgroundTasks(activeId).then(
+        (tasks) => !isLate && setBackground({ id: activeId, tasks }),
+        () => {},
+      );
+    void look();
+    const timer = isBusy ? window.setInterval(look, 2000) : undefined;
+    return () => {
+      isLate = true;
+      window.clearInterval(timer);
+    };
+  }, [activeId, isBusy]);
+  const stopTask = async (id: string) => {
+    if (!activeId) return;
+    const tasks = await attempt(api.stopTask(activeId, id));
+    if (tasks) setBackground({ id: activeId, tasks });
+  };
+
   // Titles and new sessions, once a turn is over, in whichever session.
   const runningNow = Object.values(state.sessions)
     .filter((session) => session.snapshot.running)
@@ -239,6 +273,35 @@ export function App() {
       text: [files, undone.note].filter(Boolean).join("\n"),
     });
     void readInspector(activeId);
+  };
+  const items = view?.items;
+  const askToGoBack = useCallback(
+    async (item: Own) => {
+      if (!activeId || !items) return;
+      const earlier = await attempt(api.earlierMessages(activeId));
+      if (!earlier) return;
+      const number = messageNumber(items, item.id, earlier);
+      if (number) setOverlay({ kind: "goBack", item, number });
+      else dispatch({ type: "failed", text: "Kestrel can no longer go back to this message." });
+    },
+    [activeId, items, attempt, dispatch],
+  );
+  const goBack = async (item: Own, number: number, keepFiles: boolean) => {
+    setOverlay(null);
+    if (!activeId || !snapshot) return;
+    const back = await attempt(api.goBack(activeId, number, item.text, keepFiles));
+    if (!back) return;
+    const files = back.files.length > 0 ? `Put back: ${back.files.join(", ")}.` : "";
+    dispatch({
+      type: "wentBack",
+      opened: back.opened,
+      message: { text: item.text, images: item.images },
+      note: [files, ...back.notes].filter(Boolean).join("\n"),
+    });
+    setWentBack((times) => times + 1);
+    void readInspector(activeId);
+    // The copy is new on the list.
+    readProject(snapshot.workspace).catch(() => {});
   };
   const fork = async () => {
     if (!activeId) return;
@@ -355,7 +418,7 @@ export function App() {
                     onChoose={(text) => setDraft({ ...(state.drafts[view.snapshot.sessionId] ?? EMPTY_DRAFT), text })}
                   />
                 ) : (
-                  <ChatView key={activeId} view={view} onOpenKeys={openModels} />
+                  <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-8 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[760px]" aria-live="polite">
                   {snapshot.untrustedSettings.length > 0 && (
@@ -391,6 +454,7 @@ export function App() {
                   )}
                 </div>
                 <Composer
+                  key={wentBack}
                   view={view}
                   draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
                   commands={details?.commands ?? []}
@@ -409,6 +473,11 @@ export function App() {
                     setTab("context");
                     setPanelOpen(true);
                   }}
+                  runningTasks={runningTasks}
+                  onShowTasks={() => {
+                    setTab("tasks");
+                    setPanelOpen(true);
+                  }}
                   onProblem={(text) => dispatch({ type: "failed", text })}
                 />
               </>
@@ -418,9 +487,11 @@ export function App() {
             <Inspector
               view={view}
               data={details}
+              tasks={tasks}
               tab={tab}
               onTab={setTab}
               onUndo={() => void undo()}
+              onStopTask={(id) => void stopTask(id)}
               onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
               onLoadUsage={loadUsage}
               onOpenSettings={(section) => setOverlay({ kind: "settings", section })}
@@ -457,6 +528,12 @@ export function App() {
             isBehind.current = true;
           }}
           onClose={() => void closeSettings()}
+        />
+      )}
+      {overlay?.kind === "goBack" && (
+        <GoBackDialog
+          onGoBack={(keepFiles) => void goBack(overlay.item, overlay.number, keepFiles)}
+          onClose={() => setOverlay(null)}
         />
       )}
       {overlay?.kind === "palette" && snapshot && (

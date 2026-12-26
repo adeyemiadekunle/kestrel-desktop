@@ -1,5 +1,5 @@
 import { formatDuration } from "@kestrel-code/ui/core";
-import { Button, ThinkingBlock, ToolCard, Trail } from "@kestrel-code/ui/react";
+import { Button, IconButton, ThinkingBlock, ToolCard, Trail } from "@kestrel-code/ui/react";
 import {
   ArrowDown,
   Check,
@@ -11,6 +11,7 @@ import {
   Pencil,
   Search,
   SquareTerminal,
+  Undo2,
   Users,
   Wrench,
 } from "lucide-react";
@@ -20,7 +21,7 @@ import { renderSafeMarkdown } from "../lib/markdown";
 import { isAboutKeys } from "../lib/names";
 import type { PromptImage } from "../types";
 
-type Own = Extract<ChatItem, { kind: "user" }>;
+export type Own = Extract<ChatItem, { kind: "user" }>;
 /** Something the user said, or everything that Kestrel did until the user said more. */
 type Run = { id: number; own?: Own; work: ChatItem[] };
 
@@ -40,9 +41,10 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
 export interface ChatViewProps {
   view: SessionView;
   onOpenKeys: () => void;
+  onGoBack: (item: Own) => void;
 }
 
-export function ChatView({ view, onOpenKeys }: ChatViewProps) {
+export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
@@ -63,7 +65,7 @@ export function ChatView({ view, onOpenKeys }: ChatViewProps) {
         <div className="can-select mx-auto flex max-w-[760px] flex-col gap-6">
           {runs.map((run, index) =>
             run.own ? (
-              <Said key={run.id} item={run.own} />
+              <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />
             ) : (
               <Trail key={run.id} working={index === runs.length - 1 && working}>
                 {run.work.map((item) => (
@@ -153,15 +155,33 @@ export function Images({ images }: { images: PromptImage[] }) {
   );
 }
 
-const Said = memo(function Said({ item }: { item: Own }) {
+interface SaidProps {
+  item: Own;
+  /** Missing while Kestrel works. */
+  onGoBack?: (item: Own) => void;
+}
+
+const Said = memo(function Said({ item, onGoBack }: SaidProps) {
   return (
-    <section aria-label="You" className="flex flex-col gap-2 rounded-k-lg bg-k-slate-soft px-4 py-3">
+    <section
+      aria-label="You"
+      className="group relative flex flex-col gap-2 rounded-k-lg bg-k-slate-soft py-3 pr-11 pl-4"
+    >
       <Images images={item.images} />
       {item.text && (
         <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">{item.text}</p>
       )}
       {item.steer === "waiting" && (
         <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
+      )}
+      {onGoBack && !item.steer && (
+        <IconButton
+          label="Go back to before this message"
+          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          onClick={() => onGoBack(item)}
+        >
+          <Undo2 size={14} />
+        </IconButton>
       )}
     </section>
   );

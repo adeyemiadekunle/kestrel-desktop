@@ -100,6 +100,8 @@ export type DeskAction =
       sessionId: string;
       messages: Array<{ text: string; images: PromptImage[] }>;
     }
+  /** The conversation went back to before a message, which is for the user to change. */
+  | { type: "wentBack"; opened: OpenedSession; message: Draft; note: string }
   | { type: "note"; sessionId: string; text: string }
   | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
   | { type: "answered"; requestId: number }
@@ -143,6 +145,15 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       });
     case "returned":
       return giveBack(state, action.sessionId, action.messages);
+    case "wentBack": {
+      const { snapshot, messages } = action.opened;
+      const back = change(takeSnapshot(state, snapshot), snapshot.sessionId, (chat) => {
+        chat.view.items = [];
+        hydrate(chat, messages);
+        if (action.note) chat.add({ kind: "note", text: action.note });
+      });
+      return giveBack(back, snapshot.sessionId, [action.message]);
+    }
     case "note":
       return change(state, action.sessionId, (chat) => chat.add({ kind: "note", text: action.text }));
     case "asked": {
