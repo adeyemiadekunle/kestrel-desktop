@@ -1,0 +1,48 @@
+/*
+ * @kestrel-code/ui — Tailwind CSS v4 Theme Mapping
+ * Maps Kestrel CSS tokens to first-class Tailwind utilities:
+ *   bg-k-bg, bg-k-surface, bg-k-surface-subtle, bg-k-surface-hover, bg-k-code,
+ *   bg-k-accent, bg-k-accent-soft, bg-k-good-soft, bg-k-warn-soft, bg-k-bad-soft,
+ *   text-k-text, text-k-muted, text-k-subtle, text-k-accent, text-k-good, text-k-warn, text-k-bad,
+ *   border-k-border, border-k-border-strong,
+ *   rounded-k-sm, rounded-k-md, rounded-k-lg,
+ *   shadow-k-sm, shadow-k-md, shadow-k-lg
+ */
+
+@theme {
+  --color-k-sky: var(--k-sky);
+  --color-k-bg: var(--k-bg);
+  --color-k-surface: var(--k-surface);
+  --color-k-surface-subtle: var(--k-surface-subtle);
+  --color-k-surface-hover: var(--k-surface-hover);
+  --color-k-ink: var(--k-ink);
+  --color-k-text: var(--k-text);
+  --color-k-muted: var(--k-text-muted);
+  --color-k-subtle: var(--k-text-subtle);
+  --color-k-border: var(--k-border);
+  --color-k-border-strong: var(--k-border-strong);
+
+  --color-k-accent: var(--k-accent);
+  --color-k-accent-hover: var(--k-accent-hover);
+  --color-k-accent-ink: var(--k-accent-ink);
+  --color-k-accent-soft: var(--k-accent-soft);
+
+  --color-k-good: var(--k-good);
+  --color-k-good-soft: var(--k-good-soft);
+  --color-k-warn: var(--k-warn);
+  --color-k-warn-soft: var(--k-warn-soft);
+  --color-k-bad: var(--k-bad);
+  --color-k-bad-soft: var(--k-bad-soft);
+  --color-k-code: var(--k-code-bg);
+
+  --radius-k-sm: var(--k-radius-sm);
+  --radius-k-md: var(--k-radius-md);
+  --radius-k-lg: var(--k-radius-lg);
+
+  --shadow-k-sm: var(--k-shadow-sm);
+  --shadow-k-md: var(--k-shadow-md);
+  --shadow-k-lg: var(--k-shadow-lg);
+
+  --font-sans: var(--k-font-sans);
+  --font-mono: var(--k-font-mono);
+}

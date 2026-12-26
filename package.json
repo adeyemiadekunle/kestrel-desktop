@@ -1,0 +1,14 @@
+{
+  "name": "kestrel-desktop-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "pnpm --filter kestrel-desktop dev",
+    "tauri:dev": "pnpm --filter kestrel-desktop tauri dev",
+    "tauri:build": "pnpm --filter kestrel-desktop tauri build",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}

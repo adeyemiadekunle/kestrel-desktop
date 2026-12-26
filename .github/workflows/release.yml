@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_ui_npm:
+        description: "Also publish @kestrel-code/ui to npm (requires NPM_TOKEN secret)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build Kestrel Desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-aarch64
+            os: macos-15
+            args: "--target aarch64-apple-darwin"
+          - platform: macos-x86_64
+            os: macos-15
+            args: "--target x86_64-apple-darwin"
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+            args: ""
+          - platform: windows-x86_64
+            os: windows-latest
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-x86_64' && 'x86_64-apple-darwin' || matrix.platform == 'macos-aarch64' && 'aarch64-apple-darwin' || '' }}
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install
+      - run: pnpm --filter @kestrel-code/ui build
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "Kestrel Desktop ${{ github.ref_name }}"
+          releaseBody: "Cross-platform Kestrel Desktop installers (macOS, Linux, Windows)."
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  publish-ui:
+    name: Publish @kestrel-code/ui to npm (Optional Secret-Gated)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || inputs.publish_ui_npm == true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - run: pnpm install
+      - run: pnpm --filter @kestrel-code/ui build
+      - name: Publish @kestrel-code/ui
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "Skipping npm publish: NPM_TOKEN secret is not configured."
+            exit 0
+          fi
+          cd packages/ui
+          npm publish --access public

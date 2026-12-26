@@ -1,0 +1,312 @@
+/*
+ * @kestrel-code/ui — Framework-Agnostic Component Styles
+ * Consumable directly by both vanilla TS apps (`examples/wasm-vite`) and React apps (`kestrel-desktop`).
+ */
+
+.k-focus:focus-visible,
+.k-btn:focus-visible,
+.k-input:focus-visible {
+  outline: 2px solid var(--k-accent);
+  outline-offset: 2px;
+}
+
+/* Animated Kestrel bird mark — wings beat while working */
+.k-bird {
+  display: inline-block;
+  overflow: visible;
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+.k-bird .k-wing-left,
+.k-bird .k-wing-right {
+  transform-origin: 8px 6.5px;
+}
+
+.k-bird-working .k-wing-left {
+  animation: k-beat-left 0.34s var(--k-ease) infinite alternate;
+}
+
+.k-bird-working .k-wing-right {
+  animation: k-beat-right 0.34s var(--k-ease) infinite alternate;
+}
+
+@keyframes k-beat-left {
+  from {
+    transform: rotate(14deg);
+  }
+  to {
+    transform: rotate(-18deg);
+  }
+}
+
+@keyframes k-beat-right {
+  from {
+    transform: rotate(-14deg);
+  }
+  to {
+    transform: rotate(18deg);
+  }
+}
+
+/* Buttons */
+.k-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--k-font-sans);
+  font-weight: 500;
+  border-radius: var(--k-radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background var(--k-fast) var(--k-ease),
+    border-color var(--k-fast) var(--k-ease),
+    color var(--k-fast) var(--k-ease),
+    opacity var(--k-fast) var(--k-ease);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.k-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.k-btn-sm {
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 10px;
+}
+
+.k-btn-md {
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 7px 13px;
+}
+
+.k-btn-primary {
+  background: var(--k-accent);
+  color: var(--k-accent-ink);
+}
+
+.k-btn-primary:hover:not(:disabled) {
+  background: var(--k-accent-hover);
+}
+
+.k-btn-secondary {
+  background: var(--k-surface-subtle);
+  border-color: var(--k-border);
+  color: var(--k-text);
+}
+
+.k-btn-secondary:hover:not(:disabled) {
+  background: var(--k-surface-hover);
+  border-color: var(--k-border-strong);
+}
+
+.k-btn-ghost {
+  background: transparent;
+  color: var(--k-text-muted);
+}
+
+.k-btn-ghost:hover:not(:disabled) {
+  background: var(--k-surface-hover);
+  color: var(--k-text);
+}
+
+.k-btn-danger {
+  background: var(--k-bad-soft);
+  border-color: color-mix(in srgb, var(--k-bad) 35%, transparent);
+  color: var(--k-bad);
+}
+
+.k-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--k-bad) 22%, transparent);
+}
+
+/* Badges */
+.k-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--k-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  border: 1px solid var(--k-border);
+  background: var(--k-surface-subtle);
+  color: var(--k-text-muted);
+}
+
+.k-badge-accent {
+  background: var(--k-accent-soft);
+  border-color: color-mix(in srgb, var(--k-accent) 30%, transparent);
+  color: var(--k-accent);
+}
+
+.k-badge-good {
+  background: var(--k-good-soft);
+  border-color: color-mix(in srgb, var(--k-good) 30%, transparent);
+  color: var(--k-good);
+}
+
+.k-badge-warn {
+  background: var(--k-warn-soft);
+  border-color: color-mix(in srgb, var(--k-warn) 30%, transparent);
+  color: var(--k-warn);
+}
+
+.k-badge-bad {
+  background: var(--k-bad-soft);
+  border-color: color-mix(in srgb, var(--k-bad) 30%, transparent);
+  color: var(--k-bad);
+}
+
+/* Cards */
+.k-card {
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-md);
+  box-shadow: var(--k-shadow-sm);
+}
+
+/* Tool & Thinking cards */
+.k-tool-card {
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-surface-subtle);
+  overflow: hidden;
+  font-size: 12.5px;
+}
+
+.k-tool-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: 0;
+  color: var(--k-text);
+  font-family: var(--k-font-mono);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.k-tool-header:hover {
+  background: var(--k-surface-hover);
+}
+
+.k-tool-body {
+  border-top: 1px solid var(--k-border);
+  background: var(--k-code-bg);
+  padding: 8px 10px;
+  font-family: var(--k-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+}
+
+/* Unified diff viewer */
+.k-diff {
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-sm);
+  overflow: hidden;
+  background: var(--k-code-bg);
+  font-family: var(--k-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.k-diff-file-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--k-surface-subtle);
+  border-bottom: 1px solid var(--k-border);
+  font-weight: 600;
+  color: var(--k-text);
+}
+
+.k-diff-line {
+  display: grid;
+  grid-template-columns: 38px 38px 18px 1fr;
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.k-diff-line-add {
+  background: var(--k-diff-add-bg);
+  color: var(--k-diff-add-text);
+}
+
+.k-diff-line-del {
+  background: var(--k-diff-del-bg);
+  color: var(--k-diff-del-text);
+}
+
+.k-diff-line-hunk {
+  background: var(--k-surface-subtle);
+  color: var(--k-text-subtle);
+  padding: 2px 10px;
+  font-size: 11px;
+}
+
+.k-diff-ln {
+  color: var(--k-text-subtle);
+  text-align: right;
+  padding-right: 8px;
+  user-select: none;
+  opacity: 0.7;
+}
+
+/* Context window meter */
+.k-meter-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--k-radius-pill);
+  background: var(--k-surface-hover);
+  overflow: hidden;
+}
+
+.k-meter-fill {
+  height: 100%;
+  border-radius: var(--k-radius-pill);
+  background: var(--k-accent);
+  transition: width var(--k-med) var(--k-ease);
+}
+
+.k-meter-fill-warn {
+  background: var(--k-warn);
+}
+
+.k-meter-fill-bad {
+  background: var(--k-bad);
+}
+
+/* Scrollbar polish */
+.k-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.k-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.k-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--k-text-subtle) 35%, transparent);
+  border-radius: var(--k-radius-pill);
+}
+
+.k-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--k-text-subtle) 55%, transparent);
+}
