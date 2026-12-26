@@ -1,7 +1,7 @@
 {
   "name": "@kestrel-code/ui",
   "version": "0.1.0",
-  "description": "Shared Kestrel design system — framework-agnostic CSS tokens & utilities for the browser demo plus React primitives for Kestrel Desktop",
+  "description": "The design system of Kestrel: colors, type and components, as plain CSS and for React",
   "license": "MIT",
   "type": "module",
   "repository": {

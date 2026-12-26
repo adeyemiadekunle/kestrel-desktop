@@ -1,53 +1,64 @@
 import React from "react";
-import { Badge } from "./Badge.js";
 import { Button } from "./Button.js";
 
 export type ApprovalChoice = "allow_once" | "always_session" | "always_save" | "deny";
 
 export interface ApprovalCardProps {
+  /** What Kestrel wants to do, such as "run command `npm test`". */
   actionSummary: string;
   onDecide: (choice: ApprovalChoice) => void;
+  /** What stays allowed for the rest of the session, such as "this exact command". */
+  alwaysLabel?: string;
+  /** What can stay allowed for good. Without this, it is not offered. */
+  saveLabel?: string | null;
+  disabled?: boolean;
 }
 
-export function ApprovalCard({ actionSummary, onDecide }: ApprovalCardProps) {
+export function ApprovalCard({
+  actionSummary,
+  onDecide,
+  alwaysLabel = "this",
+  saveLabel,
+  disabled,
+}: ApprovalCardProps) {
   return (
-    <div
-      className="k-card"
-      style={{
-        padding: 14,
-        borderColor: "var(--k-accent)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Badge tone="accent">Approval required</Badge>
-      </div>
-      <div
-        style={{
-          fontFamily: "var(--k-font-mono)",
-          fontSize: 12.5,
-          background: "var(--k-code-bg)",
-          padding: "8px 10px",
-          borderRadius: "var(--k-radius-sm)",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-word",
-        }}
-      >
+    <section className="k-ask" aria-label="Kestrel asks for your approval">
+      <h3 className="k-ask-title">
+        <span className="k-dot" />
+        May Kestrel do this?
+      </h3>
+      <pre className="k-ask-what k-scroll" tabIndex={0}>
         {actionSummary}
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <Button variant="primary" size="sm" onClick={() => onDecide("allow_once")}>
+      </pre>
+      <div className="k-ask-actions">
+        <Button variant="primary" disabled={disabled} onClick={() => onDecide("allow_once")}>
           Allow once
         </Button>
-        <Button variant="secondary" size="sm" onClick={() => onDecide("always_session")}>
-          Always for session
-        </Button>
-        <Button variant="danger" size="sm" onClick={() => onDecide("deny")}>
+        <Button disabled={disabled} onClick={() => onDecide("deny")}>
           Deny
         </Button>
       </div>
-    </div>
+      <div className="k-ask-actions k-ask-more">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          onClick={() => onDecide("always_session")}
+          title="Until this session is closed"
+        >
+          Allow {alwaysLabel} for this session
+        </Button>
+        {saveLabel && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onDecide("always_save")}
+          >
+            Always allow {saveLabel}
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }

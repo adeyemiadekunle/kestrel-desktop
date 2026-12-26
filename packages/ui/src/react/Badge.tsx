@@ -1,7 +1,7 @@
 import { clsx } from "clsx";
 import React from "react";
 
-export type BadgeTone = "neutral" | "accent" | "good" | "warn" | "bad";
+export type BadgeTone = "neutral" | "accent" | "slate" | "signal" | "good" | "warn" | "bad";
 
 export interface BadgeProps {
   tone?: BadgeTone;

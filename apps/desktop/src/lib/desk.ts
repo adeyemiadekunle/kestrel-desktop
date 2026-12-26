@@ -1,0 +1,566 @@
+/**
+ * Everything the interface knows, and how each event changes it.
+ *
+ * Kestrel can work in several sessions at once, so every event belongs to one of them, and none of
+ * them changes which one the user looks at. All of this is pure, so that it can be tested.
+ */
+import { formatTokenCount } from "@kestrel-code/ui/core";
+import type {
+  ApprovalRequest,
+  Delivery,
+  HarnessEvent,
+  HydratedMessage,
+  OpenedSession,
+  PromptImage,
+  QuestionRequest,
+  SessionSnapshot,
+} from "../types";
+
+export type ChatItem = { id: number } & (
+  | {
+      kind: "user";
+      text: string;
+      images: PromptImage[];
+      /** For a message to a turn that runs: whether the model has it yet. */
+      steer?: "waiting" | "seen";
+    }
+  /** `open` as long as the model still writes it. */
+  | { kind: "text" | "thinking"; text: string; open: boolean }
+  | {
+      kind: "step";
+      callId: string;
+      name: string;
+      args: Record<string, unknown>;
+      status: "running" | "ok" | "error";
+      output: string;
+      durationMs?: number;
+    }
+  | { kind: "helper"; helperId: number; role: string; steps: string[]; done: boolean }
+  | { kind: "note" | "error"; text: string }
+);
+type NewItem = ChatItem extends infer Item ? (Item extends ChatItem ? Omit<Item, "id"> : never) : never;
+
+export interface SessionView {
+  snapshot: SessionSnapshot;
+  items: ChatItem[];
+  /** What Kestrel does right now, in its own words. */
+  status: string;
+  /** When the turn began, in milliseconds since 1970. 0 if that is not known. */
+  since: number;
+  /** Whether what was said earlier has been loaded. */
+  loaded: boolean;
+  /** Whether a part of the turn is missing, as the window opened in the middle of it. */
+  partial: boolean;
+  /** Counts finished steps, after which files may be different. */
+  steps: number;
+}
+
+export interface Draft {
+  text: string;
+  images: PromptImage[];
+}
+
+export interface Failure {
+  id: number;
+  text: string;
+}
+
+export interface DeskState {
+  sessions: Record<string, SessionView>;
+  activeId: string | null;
+  approvals: ApprovalRequest[];
+  questions: QuestionRequest[];
+  /** What the user is writing, for each session. */
+  drafts: Record<string, Draft>;
+  failures: Failure[];
+  nextId: number;
+}
+
+export const EMPTY_DRAFT: Draft = { text: "", images: [] };
+export const EMPTY_DESK: DeskState = {
+  sessions: {},
+  activeId: null,
+  approvals: [],
+  questions: [],
+  drafts: {},
+  failures: [],
+  nextId: 1,
+};
+
+export type DeskAction =
+  | { type: "opened"; opened: OpenedSession; show: boolean }
+  | { type: "leave" }
+  | { type: "snapshot"; snapshot: SessionSnapshot }
+  | { type: "started"; sessionId: string; text: string; images: PromptImage[]; at: number }
+  | { type: "delivered"; sessionId: string; text: string; delivery: Delivery }
+  | { type: "harness"; sessionId: string; event: { type: string } }
+  | { type: "turnError"; sessionId: string; error: string }
+  | {
+      type: "returned";
+      sessionId: string;
+      messages: Array<{ text: string; images: PromptImage[] }>;
+    }
+  /** The conversation went back to before a message, which is for the user to change. */
+  | { type: "wentBack"; opened: OpenedSession; message: Draft; note: string }
+  | { type: "note"; sessionId: string; text: string }
+  | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
+  | { type: "answered"; requestId: number }
+  | { type: "draft"; sessionId: string; draft: Draft }
+  | { type: "failed"; text: string }
+  | { type: "dismissed"; id: number }
+  | { type: "many"; actions: DeskAction[] };
+
+export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
+  switch (action.type) {
+    case "many":
+      return action.actions.reduce(reduceDesk, state);
+    case "opened":
+      return open(state, action.opened, action.show);
+    case "leave":
+      return { ...state, activeId: null };
+    case "snapshot":
+      return takeSnapshot(state, action.snapshot);
+    case "started":
+      return change(state, action.sessionId, (chat) => {
+        chat.add({ kind: "user", text: action.text, images: action.images });
+        chat.view.status = "";
+        chat.view.since = action.at;
+      });
+    case "delivered":
+      if (action.delivery !== "steered") return state;
+      return change(state, action.sessionId, (chat) => {
+        // The model can have it before the answer to the command is here.
+        const seen = chat.items.some(
+          (item) => item.kind === "user" && item.steer === "seen" && item.text === action.text,
+        );
+        if (!seen) chat.add({ kind: "user", text: action.text, images: [], steer: "waiting" });
+      });
+    case "harness":
+      return change(state, action.sessionId, (chat) => takeEvent(chat, action.event as HarnessEvent));
+    case "turnError":
+      return change(state, action.sessionId, (chat) => {
+        chat.close();
+        chat.add({ kind: "error", text: action.error });
+        chat.view.status = "";
+      });
+    case "returned":
+      return giveBack(state, action.sessionId, action.messages);
+    case "wentBack": {
+      const { snapshot, messages } = action.opened;
+      const back = change(takeSnapshot(state, snapshot), snapshot.sessionId, (chat) => {
+        chat.view.items = [];
+        hydrate(chat, messages);
+        if (action.note) chat.add({ kind: "note", text: action.note });
+      });
+      return giveBack(back, snapshot.sessionId, [action.message]);
+    }
+    case "note":
+      return change(state, action.sessionId, (chat) => chat.add({ kind: "note", text: action.text }));
+    case "asked": {
+      const isNew =
+        <T extends { requestId: number }>(known: T[]) =>
+        (ask: T) =>
+          known.every((other) => other.requestId !== ask.requestId);
+      return {
+        ...state,
+        approvals: [...state.approvals, ...action.approvals.filter(isNew(state.approvals))],
+        questions: [...state.questions, ...action.questions.filter(isNew(state.questions))],
+      };
+    }
+    case "answered":
+      return {
+        ...state,
+        approvals: state.approvals.filter((ask) => ask.requestId !== action.requestId),
+        questions: state.questions.filter((ask) => ask.requestId !== action.requestId),
+      };
+    case "draft":
+      return { ...state, drafts: { ...state.drafts, [action.sessionId]: action.draft } };
+    case "failed": {
+      // The same problem twice is one problem.
+      const others = state.failures.filter((failure) => failure.text !== action.text);
+      const failures = [...others.slice(-2), { id: state.nextId, text: action.text }];
+      return { ...state, failures, nextId: state.nextId + 1 };
+    }
+    case "dismissed":
+      return { ...state, failures: state.failures.filter((failure) => failure.id !== action.id) };
+  }
+}
+
+/** The sessions in which Kestrel waits for the user. */
+export function waitingSessions(state: DeskState): Set<string> {
+  return new Set([...state.approvals, ...state.questions].map((ask) => ask.sessionId));
+}
+
+/** A copy of one session, with what changes it. */
+class Chat {
+  view: SessionView;
+  constructor(
+    view: SessionView,
+    private nextId: number,
+  ) {
+    this.view = { ...view, items: [...view.items] };
+  }
+  get items() {
+    return this.view.items;
+  }
+  get lastId() {
+    return this.nextId;
+  }
+  get last(): ChatItem | undefined {
+    return this.items[this.items.length - 1];
+  }
+  add(item: NewItem) {
+    this.items.push({ ...item, id: this.nextId++ } as ChatItem);
+  }
+  put(at: number, item: ChatItem) {
+    this.items[at] = item;
+  }
+  /** The model writes on, or starts something new. */
+  write(kind: "text" | "thinking", text: string) {
+    const last = this.last;
+    if (last?.kind === kind && last.open) {
+      this.put(this.items.length - 1, { ...last, text: last.text + text });
+    } else if (text) {
+      this.add({ kind, text, open: true });
+    }
+  }
+  /** What the model wrote is complete. */
+  closeText() {
+    for (let at = this.items.length - 1; at >= 0; at--) {
+      const item = this.items[at];
+      if (item.kind !== "text" && item.kind !== "thinking") {
+        if (item.kind === "user") return;
+      } else if (item.open) {
+        this.put(at, { ...item, open: false });
+      } else {
+        return;
+      }
+    }
+  }
+  /** The turn is over, so nothing goes on. */
+  close() {
+    this.closeText();
+    for (const [at, item] of this.items.entries()) {
+      if (item.kind === "step" && item.status === "running") {
+        this.put(at, { ...item, status: "error", output: "Ended before it was done." });
+      } else if (item.kind === "helper" && !item.done) {
+        this.put(at, { ...item, done: true });
+      }
+    }
+  }
+}
+
+function change(state: DeskState, sessionId: string, act: (chat: Chat) => void): DeskState {
+  const view = state.sessions[sessionId];
+  if (!view) return state;
+  const chat = new Chat(view, state.nextId);
+  act(chat);
+  return {
+    ...state,
+    nextId: chat.lastId,
+    sessions: { ...state.sessions, [sessionId]: chat.view },
+  };
+}
+
+function newView(snapshot: SessionSnapshot): SessionView {
+  return { snapshot, items: [], status: "", since: 0, loaded: false, partial: false, steps: 0 };
+}
+
+function takeSnapshot(state: DeskState, snapshot: SessionSnapshot): DeskState {
+  const id = snapshot.sessionId;
+  const view = state.sessions[id] ?? newView(snapshot);
+  if (view.snapshot.revision > snapshot.revision) return state;
+  const next = { ...state, sessions: { ...state.sessions, [id]: { ...view, snapshot } } };
+  if (snapshot.running || !view.snapshot.running) return next;
+  return change(next, id, (chat) => {
+    chat.close();
+    chat.view.status = "";
+  });
+}
+
+function open(state: DeskState, { snapshot, messages }: OpenedSession, show: boolean): DeskState {
+  const id = snapshot.sessionId;
+  let next = takeSnapshot(state, snapshot);
+  const { loaded, partial, items } = next.sessions[id];
+  const { running } = next.sessions[id].snapshot;
+  // What came in as events says more than what is saved, so it stays.
+  if (!loaded || (partial && !running)) {
+    next = change(next, id, (chat) => {
+      chat.view.items = [];
+      hydrate(chat, messages);
+      if (running) chat.items.push(...items);
+      chat.view.loaded = true;
+      chat.view.partial = running;
+    });
+  }
+  return show ? { ...next, activeId: id } : next;
+}
+
+function hydrate(chat: Chat, messages: HydratedMessage[]) {
+  for (const message of messages) {
+    if (message.role === "user") {
+      chat.add({ kind: "user", text: message.text, images: message.images });
+      continue;
+    }
+    if (message.role === "system") {
+      chat.add({ kind: "note", text: message.text });
+      continue;
+    }
+    if (message.thinking) chat.add({ kind: "thinking", text: message.thinking, open: false });
+    if (message.text) chat.add({ kind: "text", text: message.text, open: false });
+    for (const tool of message.tools) {
+      chat.add({
+        kind: "step",
+        callId: tool.id,
+        name: tool.name,
+        args: asRecord(tool.arguments),
+        status: tool.status,
+        output: tool.outputText ?? "",
+      });
+    }
+  }
+}
+
+function giveBack(
+  state: DeskState,
+  sessionId: string,
+  messages: Array<{ text: string; images: PromptImage[] }>,
+): DeskState {
+  const draft = state.drafts[sessionId] ?? EMPTY_DRAFT;
+  const texts = [...messages.map((message) => message.text), draft.text];
+  const drafts = {
+    ...state.drafts,
+    [sessionId]: {
+      text: texts.filter((text) => text.trim()).join("\n\n"),
+      images: [...messages.flatMap((message) => message.images), ...draft.images],
+    },
+  };
+  return change({ ...state, drafts }, sessionId, (chat) => {
+    // The model never saw them.
+    chat.view.items = chat.items.filter((item) => item.kind !== "user" || item.steer !== "waiting");
+  });
+}
+
+const OUTCOMES: Record<string, string> = {
+  step_limit: "Kestrel reached its limit of steps. Write “go on” to let it continue.",
+  spending_limit: "Kestrel reached the spending limit of this session.",
+  checks_failed: "Kestrel ended while the checks of the project still fail.",
+};
+
+function takeEvent(chat: Chat, event: HarnessEvent) {
+  const text = String(event.text ?? "");
+  const note = (words: string) => {
+    chat.closeText();
+    chat.add({ kind: "note", text: words });
+  };
+  switch (event.type) {
+    case "status":
+      chat.view.status = String(event.detail ?? "");
+      break;
+    case "text_delta":
+      chat.write("text", text);
+      break;
+    case "thinking_delta":
+      chat.write("thinking", text);
+      break;
+    case "step_started":
+      chat.closeText();
+      break;
+    case "reply_discarded":
+      // It starts again from the beginning.
+      chat.view.items = chat.items.filter(
+        (item) => !((item.kind === "text" || item.kind === "thinking") && item.open),
+      );
+      break;
+    case "tool_call_requested":
+      chat.closeText();
+      chat.add({
+        kind: "step",
+        callId: String(event.id ?? ""),
+        name: String(event.name ?? ""),
+        args: asRecord(event.arguments),
+        status: "running",
+        output: "",
+      });
+      break;
+    case "tool_call_completed": {
+      chat.view.steps += 1;
+      const at = chat.items.findIndex(
+        (item) => item.kind === "step" && item.status === "running" && item.callId === event.id,
+      );
+      const item = chat.items[at];
+      if (item?.kind !== "step") break;
+      chat.put(at, {
+        ...item,
+        status: event.is_error ? "error" : "ok",
+        output: String(event.preview ?? ""),
+        durationMs: Number(event.duration_ms ?? 0),
+      });
+      break;
+    }
+    case "subagent":
+      takeHelperEvent(chat, event);
+      break;
+    case "edits_checked":
+      if (event.passed) note("The checks of the project pass.");
+      else
+        chat.add({
+          kind: "step",
+          callId: "",
+          name: "check_edits",
+          args: {},
+          status: "error",
+          output: String(event.report ?? ""),
+        });
+      break;
+    case "architect_plan_generated":
+      chat.add({
+        kind: "step",
+        callId: "",
+        name: "plan",
+        args: { model: event.model },
+        status: "ok",
+        output: String(event.plan_preview ?? ""),
+      });
+      break;
+    case "context_compacted": {
+      const [before, after] = [event.before_est_tokens, event.after_est_tokens].map((count) =>
+        formatTokenCount(Number(count ?? 0)),
+      );
+      note(`Kestrel summarized older messages, from ${before} to ${after} tokens.`);
+      break;
+    }
+    case "retry_scheduled": {
+      const seconds = Math.ceil(Number(event.wait_ms ?? 0) / 1000);
+      chat.view.status = `Trying again in ${seconds} s: ${String(event.reason ?? "")}`;
+      break;
+    }
+    case "model_failover":
+      note(`Went on with ${event.to} in place of ${event.from}: ${event.reason}`);
+      break;
+    case "fallback_activated":
+      note(String(event.reason ?? ""));
+      break;
+    case "notice":
+      note(text);
+      break;
+    case "steered": {
+      const at = chat.items.findIndex(
+        (item) => item.kind === "user" && item.steer === "waiting" && item.text === text,
+      );
+      chat.closeText();
+      // Below everything that the model did without knowing it.
+      if (at >= 0) chat.view.items.splice(at, 1);
+      chat.add({ kind: "user", text, images: [], steer: "seen" });
+      break;
+    }
+    case "steering_blocked":
+      note(`Your message was not passed on: ${event.reason}`);
+      break;
+    case "turn_stopped":
+      chat.close();
+      note("You stopped Kestrel.");
+      break;
+    case "turn_finished": {
+      chat.close();
+      const words = OUTCOMES[String(event.outcome)];
+      if (words) note(words);
+      break;
+    }
+  }
+}
+
+function takeHelperEvent(chat: Chat, event: HarnessEvent) {
+  const inner = asRecord(event.event);
+  const helperId = Number(event.id ?? 0);
+  let at = chat.items.findIndex((item) => item.kind === "helper" && item.helperId === helperId);
+  if (at < 0) {
+    chat.closeText();
+    chat.add({ kind: "helper", helperId, role: String(event.role ?? ""), steps: [], done: false });
+    at = chat.items.length - 1;
+  }
+  const helper = chat.items[at];
+  if (helper.kind !== "helper") return;
+  if (inner.type === "tool_call_requested") {
+    const step = describeStep(String(inner.name ?? ""), asRecord(inner.arguments), "running");
+    chat.put(at, { ...helper, steps: [...helper.steps, `${step.verb} ${step.target}`.trim()] });
+  } else if (inner.type === "tool_call_completed") {
+    chat.view.steps += 1;
+  } else if (inner.type === "turn_finished") {
+    chat.put(at, { ...helper, done: true });
+  }
+}
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+export interface StepWords {
+  verb: string;
+  /** A path, a command or an address, as it was given to the tool. */
+  target: string;
+  /** Whether that is code. */
+  code: boolean;
+  icon: "read" | "edit" | "run" | "search" | "web" | "helper" | "plan" | "other";
+}
+
+/** The words for a step while it runs and afterwards, and the argument that says the most. */
+const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> = {
+  read_file: ["Reading", "Read", "path", "read"],
+  list_dir: ["Looking into", "Looked into", "path", "read"],
+  write_file: ["Writing", "Wrote", "path", "edit"],
+  edit_file: ["Editing", "Edited", "path", "edit"],
+  apply_patch: ["Editing files", "Edited files", null, "edit"],
+  bash: ["Running", "Ran", "command", "run"],
+  code_execute: ["Running a script", "Ran a script", null, "run"],
+  task_start: ["Starting in the background", "Started in the background", "command", "run"],
+  task_output: ["Reading the output of a command", "Read the output of a command", null, "run"],
+  task_status: ["Checking on a command", "Checked on a command", null, "run"],
+  task_stop: ["Stopping a command", "Stopped a command", null, "run"],
+  task_list: ["Listing running commands", "Listed running commands", null, "run"],
+  grep_search: ["Searching for", "Searched for", "pattern", "search"],
+  glob_files: ["Looking for files", "Looked for files", "pattern", "search"],
+  tool_search: ["Looking for a tool", "Looked for a tool", "query", "search"],
+  web_search: ["Searching the web for", "Searched the web for", "query", "web"],
+  web_fetch: ["Opening", "Opened", "url", "web"],
+  browser: ["Using the browser", "Used the browser", "url", "web"],
+  subagent: ["Asking a helper", "Asked a helper", null, "helper"],
+  subagents_parallel: ["Asking several helpers", "Asked several helpers", null, "helper"],
+  task_plan: ["Planning", "Planned the work", null, "plan"],
+  plan: ["Planning", "Planned the work", null, "plan"],
+  skill_load: ["Loading the skill", "Loaded the skill", "name", "other"],
+  skill_list: ["Looking for a skill", "Looked for a skill", null, "other"],
+  memory_save: ["Remembering", "Remembered", "content", "other"],
+  memory_search: ["Looking into its memory", "Looked into its memory", "query", "other"],
+  memory_delete: ["Forgetting something", "Forgot something", null, "other"],
+  check_edits: ["Checking the changes", "The checks of the project fail", null, "other"],
+};
+const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search"]);
+
+/** Says what a step does in words. `root` is left out of paths. */
+export function describeStep(
+  name: string,
+  args: Record<string, unknown>,
+  status: "running" | "ok" | "error",
+  root = "",
+): StepWords {
+  const words = STEPS[name];
+  if (!words) {
+    const mcp = name.match(/^mcp__(.+?)__(.+)$/);
+    const verb = status === "running" ? "Using" : "Used";
+    const target = mcp ? `${mcp[2]} of ${mcp[1]}` : name;
+    return { verb, target, code: true, icon: "other" };
+  }
+  const [now, done, argument, icon] = words;
+  let target = argument ? String(args[argument] ?? "").trim() : "";
+  if (argument === "path") {
+    if (root && target.startsWith(root)) target = target.slice(root.length).replace(/^[/\\]/, "");
+    if (target === "" || target === ".") target = "the project folder";
+  }
+  return {
+    verb: status === "running" ? now : done,
+    target: target.split("\n")[0],
+    code: !NOT_CODE.has(name) && target !== "the project folder",
+    icon,
+  };
+}

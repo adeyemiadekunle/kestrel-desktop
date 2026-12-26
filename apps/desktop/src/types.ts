@@ -1,9 +1,13 @@
+/** What the backend sends. The same as in `src-tauri/src/backend/types.rs`. */
+
 export interface SessionListItem {
   id: string;
   title: string;
   model: string;
   turns: number;
   isCopy: boolean;
+  /** Seconds since 1970 */
+  modifiedAt: number;
 }
 
 export interface WorkspaceSummary {
@@ -13,19 +17,90 @@ export interface WorkspaceSummary {
   sessions: SessionListItem[];
 }
 
+export interface QueuedMessage {
+  id: number;
+  text: string;
+  imageCount: number;
+}
+
+export type PermissionMode = "read-only" | "workspace-write" | "interactive";
+
 export interface SessionSnapshot {
   sessionId: string;
+  revision: number;
   workspace: string;
+  title: string | null;
   model: string;
-  permissionMode: "read-only" | "workspace-write" | "interactive" | string;
+  needsModel: boolean;
+  nextModel: string | null;
+  permissionMode: PermissionMode;
   thinkingLevel: string | null;
+  thinkingLevels: string[];
   contextWindow: number;
   usedTokens: number;
+  compactAt: number;
   totalCostUsd: number;
   turnsCompleted: number;
   running: boolean;
-  queuedCount: number;
+  stopping: boolean;
+  queue: QueuedMessage[];
   mcpProblems: string[];
+  notes: string[];
+  untrustedSettings: string[];
+}
+
+export interface HydratedMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string;
+  thinking: string | null;
+  tools: Array<{
+    id: string;
+    name: string;
+    arguments: unknown;
+    outputText: string | null;
+    status: "ok" | "error";
+  }>;
+  images: PromptImage[];
+}
+
+export interface OpenedSession {
+  snapshot: SessionSnapshot;
+  messages: HydratedMessage[];
+}
+
+export type Delivery = "started" | "steered" | "queued";
+
+/** A message of the user that the conversation can go back to. */
+export interface EarlierMessage {
+  text: string;
+  imageCount: number;
+}
+
+export interface WentBack {
+  opened: OpenedSession;
+  /** The files that were put back. */
+  files: string[];
+  notes: string[];
+}
+
+/** A command that goes on beside the conversation, such as a server. */
+export interface BackgroundTask {
+  id: string;
+  label: string | null;
+  command: string;
+  state: "running" | "ended" | "stopped";
+  exitCode: number | null;
+  /** Seconds since 1970 */
+  startedAt: number;
+  finishedAt: number | null;
+  /** The end of what it wrote. */
+  output: string;
+}
+
+export interface UndoneTurn {
+  files: string[];
+  note: string | null;
 }
 
 export interface SkillSummary {
@@ -48,25 +123,28 @@ export interface CommandSummary {
   source: string;
 }
 
-export interface McpSummary {
-  name: string;
-  target: string;
-}
-
 export interface InspectorSnapshot {
   diff: string;
-  usedTokens: number;
-  contextWindow: number;
-  totalCostUsd: number;
+  diffNote: string | null;
+  contextParts: Array<{ name: string; tokens: number }>;
   skills: SkillSummary[];
   plugins: PluginSummary[];
   commands: CommandSummary[];
-  mcpServers: McpSummary[];
+  mcpServers: Array<{ name: string; target: string }>;
   mcpProblems: string[];
+}
+
+export interface UsageReport {
+  days: number;
+  sessions: number;
+  total: { input_tokens?: number; output_tokens?: number; cost_usd?: number };
+  by_model: Array<{ name: string; cost_usd?: number }>;
 }
 
 export interface ModelCatalogItem {
   spec: string;
+  /** What to choose it by. */
+  choice: string;
   provider: string;
   contextWindow: number;
   supportsVision: boolean;
@@ -78,20 +156,113 @@ export interface ModelCatalogItem {
 export interface ProviderAuthStatus {
   provider: string;
   hasCredentials: boolean;
-  savedLocation: string | null;
-  defaultBaseUrl: string | null;
+  /** Where the key or the sign-in comes from. */
+  source: string | null;
+  /** Whether it is a key that Kestrel saved, and can remove. */
+  isSaved: boolean;
+  /** Where the user's models are, such as in which region. */
+  place: { variable: string; value: string | null; isFixed: boolean } | null;
 }
 
-export interface PromptImageInput {
+export type GitHubStatus =
+  | { state: "missing" }
+  | { state: "signedOut" }
+  | { state: "signedIn"; name: string };
+
+/** A session in which something was said that the user looks for. */
+export interface FoundInSession {
+  id: string;
+  excerpt: string;
+}
+
+export type SettingContent = string | number | boolean | string[] | null;
+
+/** What the settings are. The same as in `src-tauri/src/backend/settings.rs`. */
+export interface SettingsView {
+  file: string;
+  /** What the user's file says, what Kestrel does without it, and what holds in this project. */
+  values: Record<string, { own: SettingContent; usual: SettingContent; now: SettingContent }>;
+  servers: Array<{ name: string; target: string; isRemote: boolean; isOwn: boolean }>;
+  rules: Array<{
+    command: string;
+    action: RuleAction;
+    network: boolean;
+    everywhere: boolean;
+    isOwn: boolean;
+  }>;
+  skills: Array<{
+    name: string;
+    description: string;
+    /** Null for those that come with Kestrel. */
+    source: string | null;
+    isOn: boolean;
+    isFixed: boolean;
+  }>;
+  plugins: Array<{
+    name: string;
+    version: string;
+    description: string;
+    folder: string;
+    everywhere: boolean;
+    isOn: boolean;
+    runs: string[];
+    needsTrust: boolean;
+    digest: string;
+  }>;
+  memories: Array<{ id: string; text: string; everywhere: boolean }>;
+  models: Array<{ alias: string; spec: string; address: string | null; isOwn: boolean }>;
+  others: Array<{ kind: "hook" | "tool" | "helper"; name: string; about: string }>;
+  administrator: string[];
+}
+
+export type RuleAction = "allow" | "ask" | "deny";
+
+export type SettingsChange =
+  | { type: "set"; name: string; value: SettingContent }
+  | {
+      type: "addServer";
+      name: string;
+      target: string;
+      env: Record<string, string>;
+      keyVariable: string | null;
+    }
+  | { type: "removeServer"; name: string }
+  | { type: "signOut"; name: string }
+  | {
+      type: "addRule";
+      command: string;
+      action: RuleAction;
+      network: boolean;
+      everywhere: boolean;
+    }
+  | { type: "removeRule"; command: string }
+  | { type: "turnSkill"; name: string; on: boolean }
+  | { type: "installPlugin"; source: string }
+  | { type: "turnPlugin"; name: string; on: boolean }
+  | { type: "trustPlugin"; name: string; digest: string }
+  | { type: "removePlugin"; name: string }
+  | { type: "addMemory"; text: string; everywhere: boolean }
+  | { type: "removeMemory"; id: string }
+  | {
+      type: "addModel";
+      alias: string;
+      spec: string;
+      address: string | null;
+      key: string | null;
+    }
+  | { type: "removeModel"; alias: string };
+
+export interface PromptImage {
   mediaType: string;
   dataBase64: string;
-  name?: string;
 }
 
 export interface ApprovalRequest {
   requestId: number;
   sessionId: string;
   actionSummary: string;
+  alwaysLabel: string;
+  saveLabel: string | null;
 }
 
 export interface QuestionRequest {
@@ -103,21 +274,10 @@ export interface QuestionRequest {
   url: string | null;
 }
 
-export interface ToolActivity {
-  id: string;
-  name: string;
-  argumentsText: string;
-  outputText?: string;
-  status: "running" | "ok" | "error";
-  durationMs?: number;
+export interface OpenInteractions {
+  approvals: ApprovalRequest[];
+  questions: QuestionRequest[];
 }
 
-export interface ChatTurnItem {
-  id: string;
-  role: "user" | "assistant" | "system" | "error";
-  text: string;
-  thinking?: string;
-  tools?: ToolActivity[];
-  images?: PromptImageInput[];
-  streaming?: boolean;
-}
+/** An event of Kestrel. Its fields depend on its type. */
+export type HarnessEvent = { type: string } & Record<string, unknown>;

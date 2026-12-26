@@ -1,12 +1,6 @@
 /*
- * @kestrel-code/ui — Tailwind CSS v4 Theme Mapping
- * Maps Kestrel CSS tokens to first-class Tailwind utilities:
- *   bg-k-bg, bg-k-surface, bg-k-surface-subtle, bg-k-surface-hover, bg-k-code,
- *   bg-k-accent, bg-k-accent-soft, bg-k-good-soft, bg-k-warn-soft, bg-k-bad-soft,
- *   text-k-text, text-k-muted, text-k-subtle, text-k-accent, text-k-good, text-k-warn, text-k-bad,
- *   border-k-border, border-k-border-strong,
- *   rounded-k-sm, rounded-k-md, rounded-k-lg,
- *   shadow-k-sm, shadow-k-md, shadow-k-lg
+ * @kestrel-code/ui: the tokens as utilities of Tailwind CSS 4, such as `bg-k-surface`, `text-k-muted`,
+ * `border-k-border`, `rounded-k-md`, `shadow-k-lg` and `text-k-read`.
  */
 
 @theme {
@@ -27,6 +21,12 @@
   --color-k-accent-ink: var(--k-accent-ink);
   --color-k-accent-soft: var(--k-accent-soft);
 
+  --color-k-slate: var(--k-slate);
+  --color-k-slate-soft: var(--k-slate-soft);
+  --color-k-signal: var(--k-signal);
+  --color-k-signal-ink: var(--k-signal-ink);
+  --color-k-signal-soft: var(--k-signal-soft);
+
   --color-k-good: var(--k-good);
   --color-k-good-soft: var(--k-good-soft);
   --color-k-warn: var(--k-warn);
@@ -42,6 +42,12 @@
   --shadow-k-sm: var(--k-shadow-sm);
   --shadow-k-md: var(--k-shadow-md);
   --shadow-k-lg: var(--k-shadow-lg);
+
+  --text-k-small: var(--k-size-small);
+  --text-k-ui: var(--k-size-ui);
+  --text-k-read: var(--k-size-read);
+  --text-k-title: var(--k-size-title);
+  --text-k-hero: var(--k-size-hero);
 
   --font-sans: var(--k-font-sans);
   --font-mono: var(--k-font-mono);

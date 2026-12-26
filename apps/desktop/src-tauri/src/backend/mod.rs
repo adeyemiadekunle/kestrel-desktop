@@ -1,164 +1,60 @@
-//! Pluggable Kestrel engine backend.
+//! The agent behind the interface.
 //!
-//! [`EngineBackend`] defines the contract between the Tauri IPC layer and the underlying coding
-//! agent engine. [`EmbeddedKestrelBackend`] embeds `kestrel-sdk` in-process with zero IPC
-//! overhead; future backends (external `kestrel acp` or remote `kestrel serve --http`) can
-//! implement the same trait without changing the frontend.
+//! [`EngineBackend`] is what the commands of the interface use. [`EmbeddedKestrelBackend`] runs
+//! Kestrel in this process, through `kestrel-sdk`. Another one could talk to `kestrel acp` or to
+//! `kestrel serve --http`, and the interface would not change.
 
 pub mod approvals;
 pub mod events;
+pub mod github;
+mod history;
+mod project;
+mod providers;
+mod session;
+pub mod settings;
+pub mod types;
 
-use anyhow::{anyhow, Context, Result};
-use approvals::{ApprovalChoice, DesktopApprovalHandler, InteractionBroker, InteractionEmitter};
-use events::{EventForwarder, SessionErrorEvent, SessionEventSink};
-use kestrel::llm::capabilities::ProviderKind;
-use kestrel::llm::has_provider_credentials;
-use kestrel::turn::TurnControl;
-use kestrel_sdk::{
-    CatalogItem, ContentPart, HeadlessHarness, PermissionMode, Session, ThinkingLevel,
+use anyhow::{anyhow, ensure, Context, Result};
+use approvals::{
+    ApprovalChoice, DesktopApprovalHandler, InteractionBroker, InteractionEmitter, OpenInteractions,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use events::EventForwarder;
+use github::GitHub;
+use kestrel::plugins::TrustedPluginsStore;
+use kestrel::trust::{workspace_digest, WorkspaceTrust};
+use kestrel_sdk::{
+    HarnessConfig, HeadlessHarness, PermissionMode, Session, ThinkingLevel, UsageReport,
+};
+use session::ManagedSession;
+use settings::{Place, SettingsChange, SettingsView};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+pub use types::*;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceSummary {
-    pub path: String,
-    pub name: String,
-    pub branch: Option<String>,
-    pub sessions: Vec<SessionListItem>,
-}
+/// So many sessions stay open besides those that work. Each has its own MCP servers.
+const IDLE_SESSIONS: usize = 6;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionListItem {
-    pub id: String,
-    pub title: String,
-    pub model: String,
-    pub turns: usize,
-    pub is_copy: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionSnapshot {
-    pub session_id: String,
-    pub workspace: String,
-    pub model: String,
-    pub permission_mode: String,
-    pub thinking_level: Option<String>,
-    pub context_window: usize,
-    pub used_tokens: usize,
-    pub total_cost_usd: f64,
-    pub turns_completed: usize,
-    pub running: bool,
-    pub queued_count: usize,
-    pub mcp_problems: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InspectorSnapshot {
-    pub diff: String,
-    pub used_tokens: usize,
-    pub context_window: usize,
-    pub total_cost_usd: f64,
-    pub skills: Vec<SkillSummary>,
-    pub plugins: Vec<PluginSummary>,
-    pub commands: Vec<CommandSummary>,
-    pub mcp_servers: Vec<McpSummary>,
-    pub mcp_problems: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillSummary {
-    pub name: String,
-    pub description: String,
-    pub source: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginSummary {
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub enabled: bool,
-    pub trust: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommandSummary {
-    pub name: String,
-    pub description: String,
-    pub source: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpSummary {
-    pub name: String,
-    pub target: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelCatalogItem {
-    pub spec: String,
-    pub provider: String,
-    pub context_window: usize,
-    pub supports_vision: bool,
-    pub supports_thinking: bool,
-    pub has_credentials: bool,
-    pub notes: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderAuthStatus {
-    pub provider: String,
-    pub has_credentials: bool,
-    pub saved_location: Option<String>,
-    pub default_base_url: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptImageInput {
-    pub media_type: String,
-    pub data_base64: String,
-}
-
-/// Abstract backend trait so Desktop can support embedded `kestrel-sdk` today and pluggable
-/// `kestrel acp` / remote `kestrel serve --http` engines later.
 pub trait EngineBackend: Send + Sync {
     fn open_workspace(&self, path: &Path) -> Result<WorkspaceSummary>;
-    fn create_session(
-        &self,
-        workspace: &Path,
-        model: Option<String>,
-        mode: Option<PermissionMode>,
-    ) -> Result<SessionSnapshot>;
-    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<SessionSnapshot>;
-    fn session_snapshot(&self, session_id: &str) -> Result<SessionSnapshot>;
-    fn send_prompt(
-        &self,
-        session_id: &str,
-        prompt: String,
-        images: Vec<PromptImageInput>,
-    ) -> Result<()>;
-    fn steer(&self, session_id: &str, message: String) -> Result<bool>;
-    fn queue(
+    /// Accepts the settings of the project that the user was shown.
+    fn trust_workspace(&self, session_id: &str) -> Result<OpenedSession>;
+    fn create_session(&self, workspace: &Path) -> Result<OpenedSession>;
+    fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession>;
+    fn fork_session(&self, session_id: &str) -> Result<OpenedSession>;
+    fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()>;
+    fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()>;
+    fn export_session(&self, session_id: &str, to: &Path) -> Result<()>;
+    fn usage_report(&self, days: u32) -> Result<UsageReport>;
+    fn send_message(
         &self,
         session_id: &str,
-        message: String,
+        text: String,
         images: Vec<PromptImageInput>,
-    ) -> Result<usize>;
+        steer: bool,
+    ) -> Result<Delivery>;
+    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool>;
     fn stop(&self, session_id: &str) -> Result<bool>;
     fn switch_model(&self, session_id: &str, model: &str) -> Result<SessionSnapshot>;
     fn set_permission_mode(
@@ -171,31 +67,74 @@ pub trait EngineBackend: Send + Sync {
         session_id: &str,
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot>;
-    fn undo(&self, session_id: &str) -> Result<Vec<String>>;
+    fn undo(&self, session_id: &str) -> Result<UndoneTurn>;
+    /// The messages of the user that the conversation can go back to, the last one first.
+    fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>>;
+    /// Goes back to before one of them, where 1 is the last one, and keeps a copy of all.
+    fn go_back(
+        &self,
+        session_id: &str,
+        number: usize,
+        text: &str,
+        keep_files: bool,
+    ) -> Result<WentBack>;
+    fn background_tasks(&self, session_id: &str) -> Result<Vec<BackgroundTask>>;
+    fn stop_task(&self, session_id: &str, task: &str) -> Result<Vec<BackgroundTask>>;
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot>;
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>>;
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
+    fn open_interactions(&self) -> OpenInteractions;
     fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool;
     fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool;
-    fn auth_status(&self) -> Result<Vec<ProviderAuthStatus>>;
-    fn auth_save(&self, provider: &str, api_key: &str, base_url: Option<&str>) -> Result<String>;
-    fn auth_remove(&self, provider: &str, base_url: Option<&str>) -> Result<usize>;
+    /// The sessions of a project in which all of these words were said.
+    fn search_sessions(&self, workspace: &Path, words: &str) -> Result<Vec<FoundInSession>>;
+    /// Uses the settings as they are now, if they have changed.
+    fn renew_session(&self, session_id: &str) -> Result<OpenedSession>;
+    fn settings(&self, workspace: &Path) -> Result<SettingsView>;
+    fn settings_file(&self, workspace: &Path) -> PathBuf;
+    fn change_settings(&self, workspace: &Path, change: SettingsChange) -> Result<SettingsView>;
+    /// Lets the user sign in to an MCP server in their browser, and waits for that.
+    fn sign_in(&self, workspace: &Path, server: &str) -> Result<()>;
+    /// Starts an MCP server, and says what it offers or why it does not work.
+    fn try_server(&self, workspace: &Path, server: &str) -> Result<Vec<String>>;
+    fn auth_status(&self) -> Vec<ProviderAuthStatus>;
+    /// `address` is for a server of its own. With `check`, only a key that works is saved.
+    fn auth_save(
+        &self,
+        provider: &str,
+        key: &str,
+        address: Option<&str>,
+        check: bool,
+    ) -> Result<()>;
+    fn auth_remove(&self, provider: &str) -> Result<()>;
+    /// Lets the user sign in with their browser, and waits for that.
+    fn provider_sign_in(&self, provider: &str) -> Result<()>;
+    /// Says where the user's models are, such as in which region.
+    fn set_provider_place(&self, provider: &str, value: &str) -> Result<()>;
+    /// All models that the provider has for this user.
+    fn provider_models(&self, provider: &str) -> Result<Vec<ModelCatalogItem>>;
+    fn github(&self) -> &GitHub;
 }
 
-struct ManagedSession {
-    id: String,
-    workspace: PathBuf,
-    control: TurnControl,
-    queued: Mutex<VecDeque<(String, Vec<ContentPart>)>>,
-    harness: Mutex<HeadlessHarness>,
-    snapshot: Mutex<SessionSnapshot>,
+/// Where the settings come from. The defaults are those of the user.
+#[derive(Debug, Clone, Default)]
+pub struct BackendOptions {
+    /// Settings that come on top of the user's own.
+    pub config_path: Option<PathBuf>,
+    pub trust_store: Option<PathBuf>,
 }
 
 pub struct EmbeddedKestrelBackend {
     sessions: Mutex<HashMap<String, Arc<ManagedSession>>>,
+    /// Held while sessions open, so that one is not opened twice.
+    opening: Mutex<()>,
+    /// The settings of each project that the user was shown, as a hash.
+    shown_settings: Mutex<HashMap<PathBuf, String>>,
     broker: Arc<InteractionBroker>,
     interactions: Arc<dyn InteractionEmitter>,
     events: Arc<dyn EventForwarder>,
+    options: BackendOptions,
+    github: GitHub,
 }
 
 impl EmbeddedKestrelBackend {
@@ -203,344 +142,328 @@ impl EmbeddedKestrelBackend {
         interactions: Arc<dyn InteractionEmitter>,
         events: Arc<dyn EventForwarder>,
     ) -> Arc<Self> {
+        Self::with_options(interactions, events, BackendOptions::default())
+    }
+
+    pub fn with_options(
+        interactions: Arc<dyn InteractionEmitter>,
+        events: Arc<dyn EventForwarder>,
+        options: BackendOptions,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Mutex::default(),
+            opening: Mutex::default(),
+            shown_settings: Mutex::default(),
             broker: InteractionBroker::new(),
             interactions,
             events,
+            options,
+            github: GitHub::default(),
         })
     }
 
+    /// Stops all work, waits a moment until it is saved, and ends the MCP servers and commands.
     pub fn shutdown(&self) {
+        self.github.cancel();
+        let sessions = std::mem::take(&mut *self.sessions());
+        for session in sessions.values() {
+            session.stop();
+        }
         self.broker.cancel_all();
-        for sess in self.sessions.lock().unwrap().values() {
-            sess.control.stop();
+        let start = Instant::now();
+        while sessions.values().any(|session| session.is_running())
+            && start.elapsed() < Duration::from_secs(4)
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    fn get_session(&self, session_id: &str) -> Result<Arc<ManagedSession>> {
-        self.sessions
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("session '{session_id}' is not open"))
+    fn sessions(&self) -> MutexGuard<'_, HashMap<String, Arc<ManagedSession>>> {
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn build_snapshot(
-        harness: &HeadlessHarness,
-        running: bool,
-        queued_count: usize,
-    ) -> SessionSnapshot {
-        let inner = harness.inner();
-        let caps = &inner.client.capabilities;
-        let used = inner.session.total_usage.input_tokens as usize;
-        let thinking = inner
-            .thinking_level()
-            .and_then(|(_, got)| got)
-            .map(|l| format!("{l:?}").to_ascii_lowercase());
-        SessionSnapshot {
-            session_id: inner.session.id.clone(),
-            workspace: inner.policy.workspace_root.display().to_string(),
-            model: inner.client.spec.canonical_id(),
-            permission_mode: inner.policy.mode.as_str().to_string(),
-            thinking_level: thinking,
-            context_window: caps.context_window,
-            used_tokens: used,
-            total_cost_usd: inner.session.total_cost_usd,
-            turns_completed: inner.session.turns_completed,
-            running,
-            queued_count,
-            mcp_problems: harness.mcp_problems().to_vec(),
+    fn session(&self, id: &str) -> Result<Arc<ManagedSession>> {
+        let session = self.sessions().get(id).cloned();
+        session.ok_or_else(|| anyhow!("this session is not open any more. Choose it again."))
+    }
+
+    fn trust(&self) -> WorkspaceTrust {
+        match &self.options.trust_store {
+            Some(path) => WorkspaceTrust::Store(TrustedPluginsStore::new(path.clone())),
+            None => WorkspaceTrust::default(),
         }
     }
 
-    fn open_or_resume(
+    /// An agent with the settings as they are now, and the model it was told to use.
+    fn build(
         &self,
         workspace: &Path,
-        model: Option<String>,
-        mode: Option<PermissionMode>,
-        resume_id: Option<&str>,
-    ) -> Result<SessionSnapshot> {
-        let canon = workspace
-            .canonicalize()
-            .with_context(|| format!("workspace '{}' does not exist", workspace.display()))?;
+        earlier: Option<Session>,
+    ) -> Result<(HeadlessHarness, String)> {
+        // Before the settings are read, so that a change in between is not taken for known.
+        let digest = workspace_digest(workspace);
+        let config = HarnessConfig::load_with_trust(
+            self.options.config_path.as_deref(),
+            workspace,
+            &self.trust(),
+        )?;
+        self.shown_settings
+            .lock()
+            .unwrap()
+            .insert(workspace.into(), digest);
 
-        let mut builder = HeadlessHarness::builder(&canon)
-            .note_usage(true)
-            .permission_mode(mode.unwrap_or(PermissionMode::Interactive));
-        if let Some(m) = model {
-            builder = builder.model(m);
-        }
-        let mut harness = builder.build()?;
-        if let Some(id) = resume_id {
-            let _ = harness.resume_session(id)?;
-        }
-
-        let session_id = harness.inner().session.id.clone();
-        let approval_handler = DesktopApprovalHandler::new(
-            session_id.clone(),
-            self.broker.clone(),
-            self.interactions.clone(),
-        );
-        harness.inner_mut().policy.approval = approval_handler;
-
-        let control = harness.inner().control.clone();
-        let snap = Self::build_snapshot(&harness, false, 0);
-        let managed = Arc::new(ManagedSession {
-            id: session_id.clone(),
-            workspace: canon,
-            control,
-            queued: Mutex::new(VecDeque::new()),
-            harness: Mutex::new(harness),
-            snapshot: Mutex::new(snap.clone()),
-        });
-        self.sessions.lock().unwrap().insert(session_id, managed);
-        Ok(snap)
-    }
-
-    fn spawn_turn(
-        &self,
-        managed: Arc<ManagedSession>,
-        initial_prompt: String,
-        initial_images: Vec<ContentPart>,
-    ) {
-        let forwarder = self.events.clone();
-        std::thread::spawn(move || {
-            let mut next_prompt = Some((initial_prompt, initial_images));
-            while let Some((raw_prompt, mut images)) = next_prompt {
-                {
-                    let mut snap = managed.snapshot.lock().unwrap();
-                    snap.running = true;
-                    snap.queued_count = managed.queued.lock().unwrap().len();
-                }
-
-                managed.control.begin();
-                let sink = SessionEventSink::new(managed.id.clone(), forwarder.clone());
-
-                let run_result = {
-                    let mut harness = managed.harness.lock().unwrap();
-                    let expanded = if raw_prompt.trim().starts_with('/') {
-                        match harness.inner().commands.expand_slash_input_with_parts(
-                            &raw_prompt,
-                            &harness.inner().skills,
-                            Some(&harness.inner().policy.canonical_root),
-                        ) {
-                            Ok(Some((_, text, extra_imgs))) => {
-                                images.extend(extra_imgs);
-                                Ok(text)
-                            }
-                            Ok(None) => Ok(raw_prompt.clone()),
-                            Err(e) => Err(e),
-                        }
-                    } else {
-                        Ok(raw_prompt.clone())
-                    };
-                    match expanded {
-                        Ok(prompt_text) => {
-                            let res = harness.inner_mut().run_prompt(&prompt_text, images, &sink);
-                            let _ = harness.inner().session.save();
-                            let snap = Self::build_snapshot(
-                                &harness,
-                                false,
-                                managed.queued.lock().unwrap().len(),
-                            );
-                            *managed.snapshot.lock().unwrap() = snap;
-                            res.map(|_| ())
-                        }
-                        Err(e) => {
-                            let snap = Self::build_snapshot(
-                                &harness,
-                                false,
-                                managed.queued.lock().unwrap().len(),
-                            );
-                            *managed.snapshot.lock().unwrap() = snap;
-                            Err(e)
-                        }
-                    }
-                };
-
-                if let Err(err) = run_result {
-                    forwarder.emit_turn_error(SessionErrorEvent {
-                        session_id: managed.id.clone(),
-                        error: format!("{err:#}"),
-                    });
-                }
-
-                // Drain any steering messages that weren't picked up plus queued follow-ups.
-                let unsent = managed.control.take_unsent();
-                if !unsent.is_empty() {
-                    let mut q = managed.queued.lock().unwrap();
-                    for msg in unsent.into_iter().rev() {
-                        q.push_front((msg, Vec::new()));
-                    }
-                }
-                next_prompt = managed.queued.lock().unwrap().pop_front();
-                managed.snapshot.lock().unwrap().queued_count =
-                    managed.queued.lock().unwrap().len();
+        let of_session = earlier.as_ref();
+        let of_session = of_session.and_then(|s| config.model_of_session(&s.model_spec));
+        let model = of_session.unwrap_or_else(|| config.default_model.clone());
+        let mut mode = self.first_mode(workspace, &config);
+        // The file of a session can come with the project, so it can only make this stricter.
+        if let Some(earlier) = earlier.as_ref().and_then(|s| s.mode) {
+            if earlier.is_stricter_than(mode) {
+                mode = earlier;
             }
+        }
+        let mut builder = HeadlessHarness::builder(workspace)
+            .note_usage(true)
+            .permission_mode(mode)
+            .model(&model)
+            // Tells MCP servers that somebody is there to ask. The real handler comes below.
+            .on_question(|_| None);
+        if let Some(path) = &self.options.config_path {
+            builder = builder.config_path(path);
+        }
+        if let Some(path) = &self.options.trust_store {
+            builder = builder.trust_store_path(path);
+        }
+        let mut agent = builder.build()?;
+        let inner = agent.inner_mut();
+        // Saves after each step, so that nothing is lost if the computer goes off, and lets the user
+        // undo a turn after a restart.
+        inner.save_each_step = true;
+        inner.undo_dir = kestrel::undo_store::default_dir();
+        if let Some(earlier) = earlier {
+            inner.resume(earlier);
+        }
+        let id = inner.session.id.clone();
+        inner.policy.approval =
+            DesktopApprovalHandler::new(id, self.broker.clone(), self.interactions.clone());
+        Ok((agent, model))
+    }
 
-            managed.snapshot.lock().unwrap().running = false;
+    /// The mode of a new session: the user's own choice, or one that asks before it changes files.
+    fn first_mode(&self, workspace: &Path, config: &HarnessConfig) -> PermissionMode {
+        let careful = PermissionMode::Interactive;
+        let user_file = HarnessConfig::default_user_config_path(workspace, false);
+        let files = [Some(user_file), self.options.config_path.clone()];
+        let has_choice = files.into_iter().flatten().any(|file| {
+            std::fs::read_to_string(file).is_ok_and(|text| {
+                text.lines()
+                    .filter_map(|line| line.split_once('='))
+                    .any(|(name, _)| name.trim() == "default_mode")
+            })
         });
+        // The settings of a project do not make it less careful.
+        if has_choice || config.default_mode.is_stricter_than(careful) {
+            config.default_mode
+        } else {
+            careful
+        }
+    }
+
+    fn add(&self, agent: HeadlessHarness, model: String) -> Arc<ManagedSession> {
+        let session = ManagedSession::new(agent, model, self.events.clone());
+        let mut sessions = self.sessions();
+        sessions.insert(session.id.clone(), session.clone());
+        let mut idle: Vec<_> = sessions
+            .values()
+            .filter(|other| other.id != session.id && !other.is_running())
+            .cloned()
+            .collect();
+        idle.sort_by_key(|other| std::cmp::Reverse(other.used_at()));
+        let mut old: Vec<_> = idle.split_off(idle.len().min(IDLE_SESSIONS));
+        old.retain(|other| !other.has_background_work());
+        for other in &old {
+            sessions.remove(&other.id);
+        }
+        drop(sessions);
+        // Their MCP servers may take a while to end.
+        std::thread::spawn(move || drop(old));
+        session
     }
 }
 
-fn detect_git_branch(workspace: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(workspace)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!branch.is_empty()).then_some(branch)
-}
-
-fn git_diff_fallback(workspace: &Path) -> String {
-    let out = Command::new("git")
-        .args(["diff", "HEAD"])
-        .current_dir(workspace)
-        .output();
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => String::new(),
+fn opened(session: &ManagedSession) -> OpenedSession {
+    session.touch();
+    OpenedSession {
+        snapshot: session.snapshot(),
+        messages: session.messages(),
     }
 }
 
-fn convert_images(images: Vec<PromptImageInput>) -> Vec<ContentPart> {
-    images
-        .into_iter()
-        .map(|img| ContentPart::Image {
-            media_type: img.media_type,
-            data_base64: img.data_base64,
-        })
-        .collect()
-}
-
-fn parse_provider(name: &str) -> Result<ProviderKind> {
-    let lower = name.trim().to_ascii_lowercase();
-    ProviderKind::all()
-        .iter()
-        .copied()
-        .find(|p| p.as_str().eq_ignore_ascii_case(&lower))
-        .ok_or_else(|| anyhow!("unknown provider '{name}'"))
-}
-
-fn map_catalog_item(item: CatalogItem) -> ModelCatalogItem {
-    let spec = kestrel::llm::capabilities::ModelSpec::parse(&item.spec);
-    let caps = kestrel::llm::capabilities::ModelCapabilities::infer(&spec);
-    let has_creds = has_provider_credentials(spec.provider);
-    ModelCatalogItem {
-        spec: item.spec,
-        provider: spec.provider.as_str().to_string(),
-        context_window: item.context_window,
-        supports_vision: caps.supports_vision,
-        supports_thinking: caps.supports_thinking,
-        has_credentials: has_creds,
-        notes: item.notes,
-    }
+fn canonical(path: &Path) -> Result<PathBuf> {
+    let folder = kestrel::paths::PathExt::canonical(path)
+        .with_context(|| format!("the folder {} cannot be opened", path.display()))?;
+    ensure!(folder.is_dir(), "{} is not a folder", path.display());
+    Ok(folder)
 }
 
 impl EngineBackend for EmbeddedKestrelBackend {
     fn open_workspace(&self, path: &Path) -> Result<WorkspaceSummary> {
-        let canon = path
-            .canonicalize()
-            .with_context(|| format!("workspace '{}' not found", path.display()))?;
-        let name = canon
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("workspace")
-            .to_string();
-        let sessions = Session::overview(&canon)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| SessionListItem {
+        let folder = canonical(path)?;
+        let name = folder.file_name().map(|name| name.to_string_lossy().into());
+        let sessions = Session::overview(&folder)?.into_iter().map(|s| {
+            let modified = s.modified.duration_since(std::time::UNIX_EPOCH);
+            SessionListItem {
                 id: s.id,
                 title: s.title,
                 model: s.model,
                 turns: s.turns,
                 is_copy: s.is_copy,
-            })
-            .collect();
+                modified_at: modified.unwrap_or_default().as_secs(),
+            }
+        });
         Ok(WorkspaceSummary {
-            path: canon.display().to_string(),
-            name,
-            branch: detect_git_branch(&canon),
-            sessions,
+            path: folder.display().to_string(),
+            name: name.unwrap_or_else(|| folder.display().to_string()),
+            branch: project::branch(&folder),
+            sessions: sessions.collect(),
         })
     }
 
-    fn create_session(
-        &self,
-        workspace: &Path,
-        model: Option<String>,
-        mode: Option<PermissionMode>,
-    ) -> Result<SessionSnapshot> {
-        self.open_or_resume(workspace, model, mode, None)
+    fn trust_workspace(&self, session_id: &str) -> Result<OpenedSession> {
+        let session = self.session(session_id)?;
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        ensure!(
+            !session.is_running(),
+            "Kestrel is still working in this session. Trust the project when it is done."
+        );
+        let folder = session.workspace.clone();
+        let shown = self.shown_settings.lock().unwrap().get(&folder).cloned();
+        let shown = shown.context("the settings of this project were not shown yet")?;
+        if let WorkspaceTrust::Store(store) = self.trust() {
+            // If they have changed since, they stay untrusted, and are shown again.
+            store.trust_workspace(&folder, &shown)?;
+        }
+        let same_project: Vec<_> = self
+            .sessions()
+            .values()
+            .filter(|other| other.workspace == folder && !other.is_running())
+            .cloned()
+            .collect();
+        for other in same_project {
+            self.renew(&other)?;
+        }
+        Ok(opened(&session))
     }
 
-    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<SessionSnapshot> {
-        self.open_or_resume(workspace, None, None, Some(session_id))
+    fn create_session(&self, workspace: &Path) -> Result<OpenedSession> {
+        let folder = canonical(workspace)?;
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let blank = self
+            .sessions()
+            .values()
+            .find(|s| s.workspace == folder && s.is_blank())
+            .cloned();
+        let session = match blank {
+            Some(session) => {
+                self.renew_if_stale(&session)?;
+                session
+            }
+            None => {
+                let (agent, model) = self.build(&folder, None)?;
+                self.add(agent, model)
+            }
+        };
+        Ok(opened(&session))
     }
 
-    fn session_snapshot(&self, session_id: &str) -> Result<SessionSnapshot> {
-        let managed = self.get_session(session_id)?;
-        let snap = managed.snapshot.lock().unwrap().clone();
-        Ok(snap)
+    fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession> {
+        let folder = canonical(workspace)?;
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(session) = self.session(session_id) {
+            self.renew_if_stale(&session)?;
+            return Ok(opened(&session));
+        }
+        let earlier = Session::find(&folder, session_id)?;
+        let (agent, model) = self.build(&folder, Some(earlier))?;
+        Ok(opened(&self.add(agent, model)))
     }
 
-    fn send_prompt(
-        &self,
-        session_id: &str,
-        prompt: String,
-        images: Vec<PromptImageInput>,
-    ) -> Result<()> {
-        let managed = self.get_session(session_id)?;
-        let parts = convert_images(images);
-        if managed.control.is_running() {
-            managed.queued.lock().unwrap().push_back((prompt, parts));
-            managed.snapshot.lock().unwrap().queued_count = managed.queued.lock().unwrap().len();
+    fn fork_session(&self, session_id: &str) -> Result<OpenedSession> {
+        let session = self.session(session_id)?;
+        let copy = session.with_agent(HeadlessHarness::fork)?;
+        self.open_session(&session.workspace, &copy)
+    }
+
+    fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        ensure!(!name.is_empty(), "a session needs a name");
+        if let Ok(session) = self.session(session_id) {
+            session.with_agent(|agent| agent.save_session(Some(name)))?;
             return Ok(());
         }
-        self.spawn_turn(managed, prompt, parts);
+        let mut session = Session::find(&canonical(workspace)?, session_id)?;
+        session.name = Some(name.into());
+        session.save()?;
         Ok(())
     }
 
-    fn steer(&self, session_id: &str, message: String) -> Result<bool> {
-        let managed = self.get_session(session_id)?;
-        Ok(managed.control.steer(message))
+    fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()> {
+        self.session(session_id)?.compact(focus)
     }
 
-    fn queue(
+    fn export_session(&self, session_id: &str, to: &Path) -> Result<()> {
+        let session = self.session(session_id)?;
+        let text = session.with_agent(|agent| Ok(agent.export_markdown()))?;
+        std::fs::write(to, text).with_context(|| format!("{} cannot be written", to.display()))
+    }
+
+    fn usage_report(&self, days: u32) -> Result<UsageReport> {
+        let dir = kestrel::usage::default_dir().context("there is no folder for local data")?;
+        kestrel::usage::report(&dir, days, None)
+    }
+
+    fn send_message(
         &self,
         session_id: &str,
-        message: String,
+        text: String,
         images: Vec<PromptImageInput>,
-    ) -> Result<usize> {
-        let managed = self.get_session(session_id)?;
-        let mut q = managed.queued.lock().unwrap();
-        q.push_back((message, convert_images(images)));
-        let count = q.len();
-        managed.snapshot.lock().unwrap().queued_count = count;
-        Ok(count)
+        steer: bool,
+    ) -> Result<Delivery> {
+        let session = self.session(session_id)?;
+        if session.is_stale() {
+            let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            self.renew_if_stale(&session)?;
+        }
+        ensure!(
+            !text.trim().is_empty() || !images.is_empty(),
+            "there is nothing to send"
+        );
+        ensure!(
+            !session.snapshot().needs_model,
+            "Choose a model first, then send your message."
+        );
+        Ok(session.deliver(text, images, steer))
+    }
+
+    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool> {
+        Ok(self.session(session_id)?.unqueue(message_id))
     }
 
     fn stop(&self, session_id: &str) -> Result<bool> {
-        let managed = self.get_session(session_id)?;
-        managed.queued.lock().unwrap().clear();
-        managed.snapshot.lock().unwrap().queued_count = 0;
-        Ok(managed.control.stop())
+        Ok(self.session(session_id)?.stop())
     }
 
     fn switch_model(&self, session_id: &str, model: &str) -> Result<SessionSnapshot> {
-        let managed = self.get_session(session_id)?;
-        let mut harness = managed.harness.lock().unwrap();
-        harness.switch_model(model)?;
-        let snap = Self::build_snapshot(&harness, false, managed.queued.lock().unwrap().len());
-        *managed.snapshot.lock().unwrap() = snap.clone();
-        Ok(snap)
+        let session = self.session(session_id)?;
+        session.config().check_model(model)?;
+        let is_first = session.snapshot().needs_model;
+        session.switch_model(model)?;
+        if is_first && self.options.config_path.is_none() {
+            // As when Kestrel is set up in the terminal: the first choice holds for all sessions.
+            let file = HarnessConfig::default_user_config_path(&session.workspace, false);
+            HarnessConfig::set_default_model(&file, model)?;
+        }
+        Ok(session.snapshot())
     }
 
     fn set_permission_mode(
@@ -548,17 +471,9 @@ impl EngineBackend for EmbeddedKestrelBackend {
         session_id: &str,
         mode: PermissionMode,
     ) -> Result<SessionSnapshot> {
-        let managed = self.get_session(session_id)?;
-        managed.control.set_mode(mode);
-        if let Ok(mut harness) = managed.harness.try_lock() {
-            harness.set_permission_mode(mode);
-            let snap = Self::build_snapshot(&harness, false, managed.queued.lock().unwrap().len());
-            *managed.snapshot.lock().unwrap() = snap.clone();
-            return Ok(snap);
-        }
-        let mut snap = managed.snapshot.lock().unwrap();
-        snap.permission_mode = mode.as_str().to_string();
-        Ok(snap.clone())
+        let session = self.session(session_id)?;
+        session.set_mode(mode)?;
+        Ok(session.snapshot())
     }
 
     fn set_thinking_level(
@@ -566,125 +481,78 @@ impl EngineBackend for EmbeddedKestrelBackend {
         session_id: &str,
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot> {
-        let managed = self.get_session(session_id)?;
-        let mut harness = managed.harness.lock().unwrap();
-        harness.set_thinking_level(level);
-        let snap = Self::build_snapshot(&harness, false, managed.queued.lock().unwrap().len());
-        *managed.snapshot.lock().unwrap() = snap.clone();
-        Ok(snap)
+        let session = self.session(session_id)?;
+        session.set_thinking(level)?;
+        Ok(session.snapshot())
     }
 
-    fn undo(&self, session_id: &str) -> Result<Vec<String>> {
-        let managed = self.get_session(session_id)?;
-        let mut harness = managed.harness.lock().unwrap();
-        let restored = harness.undo()?;
-        Ok(restored
-            .into_iter()
-            .map(|p| p.display().to_string())
-            .collect())
+    fn undo(&self, session_id: &str) -> Result<UndoneTurn> {
+        let session = self.session(session_id)?;
+        let undone = session.with_agent(|agent| agent.inner_mut().undo())?;
+        Ok(UndoneTurn {
+            files: session.names_of(&undone.restored),
+            note: undone.note(),
+        })
+    }
+
+    fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>> {
+        self.session(session_id)?.earlier_messages()
+    }
+
+    fn go_back(
+        &self,
+        session_id: &str,
+        number: usize,
+        text: &str,
+        keep_files: bool,
+    ) -> Result<WentBack> {
+        self.session(session_id)?.go_back(number, text, keep_files)
+    }
+
+    fn background_tasks(&self, session_id: &str) -> Result<Vec<BackgroundTask>> {
+        Ok(self.session(session_id)?.background_tasks())
+    }
+
+    fn stop_task(&self, session_id: &str, task: &str) -> Result<Vec<BackgroundTask>> {
+        let session = self.session(session_id)?;
+        session.tasks().stop(task)?;
+        Ok(session.background_tasks())
     }
 
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot> {
-        let managed = self.get_session(session_id)?;
-        let harness = managed.harness.lock().unwrap();
-        let inner = harness.inner();
-        let mut diff = inner.checkpoints.diff_current_vs_last_turn().join("\n");
-        if diff.trim().is_empty() {
-            diff = git_diff_fallback(&managed.workspace);
-        }
-        let skills = harness
-            .skills()
-            .list()
-            .into_iter()
-            .map(|s| SkillSummary {
-                name: s.meta.name.clone(),
-                description: s.meta.description.clone(),
-                source: s.source.label(),
-            })
-            .collect();
-        let plugins = harness
-            .plugins()
-            .list()
-            .into_iter()
-            .map(|p| PluginSummary {
-                name: p.manifest.name.clone(),
-                version: p.manifest.version.clone(),
-                description: p.manifest.description.clone(),
-                enabled: p.enabled,
-                trust: p.trust.label().to_string(),
-            })
-            .collect();
-        let commands = harness
-            .commands()
-            .list()
-            .into_iter()
-            .map(|c| CommandSummary {
-                name: c.name.clone(),
-                description: c.description.clone(),
-                source: c.source.label(),
-            })
-            .collect();
-        let mcp_servers = harness
-            .config()
-            .mcp_servers
-            .iter()
-            .map(|m| McpSummary {
-                name: m.name.clone(),
-                target: m
-                    .url
-                    .clone()
-                    .or_else(|| m.command.clone())
-                    .unwrap_or_default(),
-            })
-            .collect();
-
+        let session = self.session(session_id)?;
+        let (diff, diff_note) = match project::changes(&session.workspace) {
+            Ok(Some(changes)) => (changes.diff, changes.note),
+            Ok(None) => {
+                let changes = session.checkpoints().changes_of_last_turn();
+                let diff = project::changes_of_turn(&session.workspace, &changes);
+                let note = "This folder is not under Git, so only the last turn is shown.";
+                (diff, Some(note.into()))
+            }
+            Err(e) => (String::new(), Some(format!("{e:#}"))),
+        };
         Ok(InspectorSnapshot {
             diff,
-            used_tokens: inner.session.total_usage.input_tokens as usize,
-            context_window: inner.client.capabilities.context_window,
-            total_cost_usd: inner.session.total_cost_usd,
-            skills,
-            plugins,
-            commands,
-            mcp_servers,
-            mcp_problems: harness.mcp_problems().to_vec(),
+            diff_note,
+            details: session.details(),
         })
     }
 
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>> {
-        if let Some(id) = session_id {
-            if let Ok(managed) = self.get_session(id) {
-                if let Ok(harness) = managed.harness.try_lock() {
-                    return Ok(harness
-                        .list_models()
-                        .into_iter()
-                        .map(map_catalog_item)
-                        .collect());
-                }
-            }
-        }
-        let cfg = kestrel::config::HarnessConfig::default();
-        Ok(cfg.all_models().into_iter().map(map_catalog_item).collect())
+        let session = session_id.and_then(|id| self.session(id).ok());
+        let models = match session {
+            Some(session) => session.config().all_models(),
+            None => HarnessConfig::default().all_models(),
+        };
+        Ok(providers::known(models))
     }
 
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>> {
-        let q = query.trim().to_ascii_lowercase();
-        let out = Command::new("git")
-            .args(["ls-files"])
-            .current_dir(workspace)
-            .output();
-        let mut files: Vec<String> = match out {
-            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect(),
-            _ => Vec::new(),
-        };
-        if !q.is_empty() {
-            files.retain(|f| f.to_ascii_lowercase().contains(&q));
-        }
-        files.truncate(40);
-        Ok(files)
+        Ok(project::find_files(&canonical(workspace)?, query, 40))
+    }
+
+    fn open_interactions(&self) -> OpenInteractions {
+        self.broker.open()
     }
 
     fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool {
@@ -695,45 +563,153 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.broker.resolve_question(request_id, answer)
     }
 
-    fn auth_status(&self) -> Result<Vec<ProviderAuthStatus>> {
-        let mut out = Vec::new();
-        for &provider in ProviderKind::all() {
-            if matches!(
-                provider,
-                ProviderKind::Ollama
-                    | ProviderKind::Command
-                    | ProviderKind::Mock
-                    | ProviderKind::OpenAiResponses
-            ) {
-                continue;
-            }
-            let base = provider.default_base_url();
-            let saved = base
-                .and_then(|u| kestrel::credentials::find(provider, u))
-                .map(|k| k.location);
-            out.push(ProviderAuthStatus {
-                provider: provider.as_str().to_string(),
-                has_credentials: has_provider_credentials(provider),
-                saved_location: saved,
-                default_base_url: base.map(str::to_string),
-            });
+    fn search_sessions(&self, workspace: &Path, words: &str) -> Result<Vec<FoundInSession>> {
+        let found = Session::search(&canonical(workspace)?, words)?.into_iter();
+        Ok(found
+            .map(|found| FoundInSession {
+                id: found.session.id,
+                excerpt: found.excerpt,
+            })
+            .collect())
+    }
+
+    fn renew_session(&self, session_id: &str) -> Result<OpenedSession> {
+        let session = self.session(session_id)?;
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        self.renew_if_stale(&session)?;
+        Ok(opened(&session))
+    }
+
+    fn settings(&self, workspace: &Path) -> Result<SettingsView> {
+        self.place(&canonical(workspace)?)?.view()
+    }
+
+    fn settings_file(&self, workspace: &Path) -> PathBuf {
+        let own = || HarnessConfig::default_user_config_path(workspace, false);
+        self.options.config_path.clone().unwrap_or_else(own)
+    }
+
+    fn change_settings(&self, workspace: &Path, change: SettingsChange) -> Result<SettingsView> {
+        let folder = canonical(workspace)?;
+        self.place(&folder)?.change(change)?;
+        self.settings_changed();
+        self.settings(&folder)
+    }
+
+    fn sign_in(&self, workspace: &Path, server: &str) -> Result<()> {
+        let folder = canonical(workspace)?;
+        let options = kestrel::mcp::keys::LoginOptions {
+            no_verify: false,
+            // There is no terminal to type a key into.
+            force_oauth: true,
+            force_token: false,
+            no_browser: false,
+        };
+        kestrel::mcp::keys::login(&self.place(&folder)?.config, server, options)?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    fn try_server(&self, workspace: &Path, server: &str) -> Result<Vec<String>> {
+        let folder = canonical(workspace)?;
+        let config = self.place(&folder)?.config;
+        let wanted = config.mcp_servers.iter().find(|s| s.name == server);
+        let wanted = wanted.context("this server is gone")?.clone();
+        let lines = kestrel::mcp::keys::try_out(&config, wanted);
+        // The first two are its name and its address.
+        let lines = lines.iter().skip(2).map(|line| line.trim().to_string());
+        Ok(lines.collect())
+    }
+
+    fn auth_status(&self) -> Vec<ProviderAuthStatus> {
+        providers::all()
+    }
+
+    fn auth_save(
+        &self,
+        provider: &str,
+        key: &str,
+        address: Option<&str>,
+        check: bool,
+    ) -> Result<()> {
+        providers::save_key(provider, key, address, check)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn auth_remove(&self, provider: &str) -> Result<()> {
+        providers::remove_key(provider)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn provider_sign_in(&self, provider: &str) -> Result<()> {
+        providers::sign_in(provider)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn set_provider_place(&self, provider: &str, value: &str) -> Result<()> {
+        providers::set_place(provider, value)?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    fn provider_models(&self, provider: &str) -> Result<Vec<ModelCatalogItem>> {
+        providers::models(provider)
+    }
+
+    fn github(&self) -> &GitHub {
+        &self.github
+    }
+}
+
+impl EmbeddedKestrelBackend {
+    fn place<'a>(&self, workspace: &'a Path) -> Result<Place<'a>> {
+        let own = self.options.config_path.as_deref();
+        let trust_store = &self.options.trust_store;
+        let trust_store = trust_store.clone();
+        let config = HarnessConfig::load_with_trust(own, workspace, &self.trust())?;
+        Ok(Place {
+            file: self.settings_file(workspace),
+            workspace,
+            first_mode: self.first_mode(workspace, &config),
+            config,
+            plugin_trust: TrustedPluginsStore::new(
+                trust_store.unwrap_or_else(TrustedPluginsStore::default_path),
+            ),
+        })
+    }
+
+    /// Open sessions follow the new settings the next time they are used.
+    fn settings_changed(&self) {
+        for session in self.sessions().values() {
+            session.mark_stale();
         }
-        Ok(out)
     }
 
-    fn auth_save(&self, provider: &str, api_key: &str, base_url: Option<&str>) -> Result<String> {
-        let kind = parse_provider(provider)?;
-        let clean = kestrel::credentials::clean_key(api_key)?;
-        let url = base_url
-            .or_else(|| kind.default_base_url())
-            .ok_or_else(|| anyhow!("provider '{provider}' requires a base_url"))?;
-        let saved = kestrel::credentials::save(kind, url, &clean)?;
-        Ok(saved.location)
+    fn renew_if_stale(&self, session: &ManagedSession) -> Result<()> {
+        // A command in the background would end with the old agent.
+        if !session.is_stale() || session.is_running() || session.has_background_work() {
+            return Ok(());
+        }
+        self.renew(session)
     }
 
-    fn auth_remove(&self, provider: &str, base_url: Option<&str>) -> Result<usize> {
-        let kind = parse_provider(provider)?;
-        let removed = kestrel::credentials::remove(kind, base_url)?;
-        Ok(removed.len())
+    fn renew(&self, session: &ManagedSession) -> Result<()> {
+        let earlier = (!session.is_blank())
+            .then(|| Session::find(&session.workspace, &session.id))
+            .transpose()?;
+        let (agent, model) = self.build(&session.workspace, earlier)?;
+        session.replace_agent(agent, model)
+    }
+
+    /// Sessions that are open already use a key from now on, too.
+    fn renew_keys(&self) {
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        for session in sessions {
+            // The key is saved. A session that cannot use it says so with its next message.
+            let _ = session.renew_keys();
+        }
     }
 }

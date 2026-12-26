@@ -1,30 +1,32 @@
-/**
- * Brand palette constants matching `tokens.css` (Kestrel slate-sky + warm terracotta).
- */
+/** The main colours of `tokens.css`, for what cannot read CSS, such as a canvas. */
 export const KESTREL_PALETTE = {
   light: {
-    sky: "#cfe0ea",
-    bg: "#f4f8fa",
+    sky: "#d3e1eb",
+    bg: "#f3f7fa",
     surface: "#ffffff",
-    ink: "#1c2731",
-    muted: "#4f6170",
-    border: "#c6d4dd",
-    accent: "#9a4119",
-    good: "#2f6b2a",
-    warn: "#9a6700",
-    bad: "#ab2f22",
+    ink: "#17232e",
+    muted: "#465968",
+    border: "#d2dde6",
+    accent: "#a3441a",
+    slate: "#2c5a7d",
+    signal: "#e5a50a",
+    good: "#2b6a33",
+    warn: "#875a00",
+    bad: "#b3261e",
   },
   dark: {
-    sky: "#26394a",
-    bg: "#121c25",
-    surface: "#17222c",
-    ink: "#0e161d",
-    muted: "#a3b5c2",
-    border: "#2c3e4c",
-    accent: "#f2a06c",
-    good: "#97c987",
-    warn: "#f0c36d",
-    bad: "#f39586",
+    sky: "#0e1820",
+    bg: "#121d26",
+    surface: "#16222c",
+    ink: "#0b1319",
+    muted: "#a9bac6",
+    border: "#2b3d4b",
+    accent: "#f0996a",
+    slate: "#92bfde",
+    signal: "#f2bf4b",
+    good: "#8fca86",
+    warn: "#eabf66",
+    bad: "#f59a8c",
   },
 } as const;
 
@@ -43,13 +45,24 @@ export function kestrelBirdSvg(options: { size?: number; working?: boolean } = {
 }
 
 export function formatTokenCount(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
-  return String(tokens);
+  const short = (value: number) => value.toFixed(value < 10 ? 1 : 0).replace(/\.0$/, "");
+  // From here on the thousands would round up to 1000k.
+  if (tokens >= 999_500) return `${short(tokens / 1_000_000)}M`;
+  if (tokens >= 1_000) return `${short(tokens / 1_000)}k`;
+  return String(Math.round(tokens));
 }
 
 export function formatUsd(usd: number): string {
-  if (usd <= 0) return "$0.00";
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (!(usd > 0)) return "$0.00";
+  if (usd < 0.01) return "under $0.01";
   return `$${usd.toFixed(2)}`;
+}
+
+/** How long something took, in words that fit in a line: `340 ms`, `8 s`, `2 min 5 s`. */
+export function formatDuration(ms: number): string {
+  if (ms < 950) return `${Math.round(ms)} ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const rest = seconds % 60;
+  return rest ? `${Math.floor(seconds / 60)} min ${rest} s` : `${seconds / 60} min`;
 }

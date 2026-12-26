@@ -1,0 +1,134 @@
+import type { ThemeMode } from "@kestrel-code/ui/core";
+import { Button, Dialog } from "@kestrel-code/ui/react";
+import React, { useCallback, useEffect, useState } from "react";
+import { errorText } from "../lib/names";
+import { api } from "../lib/tauri";
+import type { SettingsView } from "../types";
+import { IntegrationsPanel } from "./settings/IntegrationsPanel";
+import { ModelsPanel, type ModelsPanelProps } from "./settings/ModelsPanel";
+import { Data, General, Memory, Permissions, Skills } from "./settings/panels";
+import type { PanelProps } from "./settings/parts";
+
+const SECTIONS = [
+  { id: "general", label: "General" },
+  { id: "models", label: "Models" },
+  { id: "permissions", label: "Permissions" },
+  { id: "integrations", label: "Integrations" },
+  { id: "skills", label: "Skills" },
+  { id: "memory", label: "Memory" },
+  { id: "data", label: "Data" },
+] as const;
+
+export type SettingsSection = (typeof SECTIONS)[number]["id"];
+
+export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
+  section: SettingsSection;
+  onSection: (section: SettingsSection) => void;
+  /** The open project, whose own settings are taken into account. */
+  workspace: string | null;
+  projectName: string;
+  theme: ThemeMode;
+  onTheme: (theme: ThemeMode) => void;
+  onClose: () => void;
+  /** Called when something was changed, so that open sessions follow. */
+  onChanged: () => void;
+}
+
+export function SettingsDialog(props: SettingsDialogProps) {
+  const { section, onSection, workspace, projectName, wanted, onClose, onChanged } = props;
+  const [view, setView] = useState<SettingsView | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  const read = useCallback(async () => {
+    if (!workspace) return;
+    try {
+      setView(await api.getSettings(workspace));
+      setProblem(null);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }, [workspace]);
+  useEffect(() => void read(), [read]);
+
+  const work: PanelProps["work"] = async (act) => {
+    setIsBusy(true);
+    setProblem(null);
+    try {
+      return await act();
+    } catch (error) {
+      setProblem(errorText(error));
+      return undefined;
+    } finally {
+      setIsBusy(false);
+    }
+  };
+  const change: PanelProps["change"] = async (wanted) => {
+    if (!workspace) return false;
+    const next = await work(() => api.changeSettings(workspace, wanted));
+    if (!next) return false;
+    setView(next);
+    onChanged();
+    return true;
+  };
+
+  // Without a project, models can be connected. The rest depends on where Kestrel works.
+  const sections = workspace ? SECTIONS : SECTIONS.filter((s) => s.id === "models");
+  const panel = view && workspace ? { view, workspace, projectName, isBusy, change, work } : null;
+  return (
+    <Dialog
+      title="Settings"
+      onClose={onClose}
+      className="h-[min(680px,calc(100vh-48px))] w-[min(820px,calc(100vw-48px))]!"
+    >
+      <div className="flex min-h-0 flex-1 border-t border-k-border">
+        <nav aria-label="Settings" className="w-40 shrink-0 border-r border-k-border p-2">
+          {sections.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className="k-row"
+              aria-current={id === section}
+              // To connect a provider, the focus is on the field for its key.
+              data-autofocus={id === section && !wanted ? true : undefined}
+              onClick={() => {
+                setProblem(null);
+                onSection(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="k-scroll min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          {problem && (
+            <div role="alert" className="k-notice k-notice-bad mb-5">
+              <p className="can-select whitespace-pre-wrap">{problem}</p>
+              {!view && workspace && (
+                <>
+                  <Button size="sm" onClick={() => void work(() => api.showInFolder(workspace, "settings"))}>
+                    Show the file
+                  </Button>
+                  <Button size="sm" onClick={() => void read()}>
+                    Try again
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {section === "models" && <ModelsPanel {...props} key={wanted} panel={panel} />}
+          {panel && (
+            <div key={`${workspace} ${section}`} className="flex flex-col">
+              {section === "general" && <General {...panel} theme={props.theme} onTheme={props.onTheme} />}
+              {section === "permissions" && <Permissions {...panel} />}
+              {section === "integrations" && <IntegrationsPanel {...panel} onChanged={onChanged} />}
+              {section === "skills" && <Skills {...panel} />}
+              {section === "memory" && <Memory {...panel} />}
+              {section === "data" && <Data {...panel} />}
+            </div>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}

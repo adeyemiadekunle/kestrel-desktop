@@ -1,261 +1,411 @@
-//! Typed Tauri IPC commands delegating cleanly to [`EngineBackend`].
+//! The commands of the interface.
+//!
+//! None of them runs on the thread of the window: some wait for Git, for an MCP server or for the
+//! system's credential store, and the window would stand still meanwhile.
 
-use crate::backend::approvals::ApprovalChoice;
+use crate::backend::approvals::{ApprovalChoice, OpenInteractions};
+use crate::backend::github::{GitHubCode, GitHubStatus};
+use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
-    EngineBackend, InspectorSnapshot, ModelCatalogItem, PromptImageInput, ProviderAuthStatus,
-    SessionSnapshot, WorkspaceSummary,
+    BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
+    ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionSnapshot,
+    UndoneTurn, WentBack, WorkspaceSummary,
 };
-use kestrel_sdk::{PermissionMode, ThinkingLevel};
+use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub backend: Arc<dyn EngineBackend>,
 }
 
-fn parse_mode(raw: &str) -> Result<PermissionMode, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "read-only" | "readonly" => Ok(PermissionMode::ReadOnly),
-        "workspace-write" | "workspacewrite" => Ok(PermissionMode::WorkspaceWrite),
+type Reply<T> = Result<T, String>;
+
+async fn run<T: Send + 'static>(
+    state: State<'_, AppState>,
+    act: impl FnOnce(&dyn EngineBackend) -> anyhow::Result<T> + Send + 'static,
+) -> Reply<T> {
+    let backend = state.backend.clone();
+    tauri::async_runtime::spawn_blocking(move || act(&*backend))
+        .await
+        .map_err(|_| "Kestrel ran into a mistake of its own".to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+fn parse_mode(raw: &str) -> Reply<PermissionMode> {
+    match raw {
+        "read-only" => Ok(PermissionMode::ReadOnly),
+        "workspace-write" => Ok(PermissionMode::WorkspaceWrite),
         "interactive" => Ok(PermissionMode::Interactive),
         other => Err(format!("unknown permission mode '{other}'")),
     }
 }
 
-fn parse_thinking(raw: Option<String>) -> Result<Option<ThinkingLevel>, String> {
-    let Some(s) = raw
-        .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| !v.is_empty() && v != "default")
-    else {
-        return Ok(None);
-    };
-    s.parse::<ThinkingLevel>()
-        .map(Some)
-        .map_err(|e| format!("{e:#}"))
+#[tauri::command]
+pub async fn open_workspace(state: State<'_, AppState>, path: PathBuf) -> Reply<WorkspaceSummary> {
+    run(state, move |b| b.open_workspace(&path)).await
 }
 
 #[tauri::command]
-pub fn open_workspace(
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<WorkspaceSummary, String> {
-    state
-        .backend
-        .open_workspace(&PathBuf::from(path))
-        .map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-pub fn create_session(
-    state: State<'_, AppState>,
-    workspace: String,
-    model: Option<String>,
-    permission_mode: Option<String>,
-) -> Result<SessionSnapshot, String> {
-    let mode = match permission_mode {
-        Some(m) => Some(parse_mode(&m)?),
-        None => None,
-    };
-    state
-        .backend
-        .create_session(&PathBuf::from(workspace), model, mode)
-        .map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-pub fn resume_session(
-    state: State<'_, AppState>,
-    workspace: String,
-    session_id: String,
-) -> Result<SessionSnapshot, String> {
-    state
-        .backend
-        .resume_session(&PathBuf::from(workspace), &session_id)
-        .map_err(|e| format!("{e:#}"))
-}
-
-#[tauri::command]
-pub fn session_snapshot(
+pub async fn trust_workspace(
     state: State<'_, AppState>,
     session_id: String,
-) -> Result<SessionSnapshot, String> {
-    state
-        .backend
-        .session_snapshot(&session_id)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<OpenedSession> {
+    run(state, move |b| b.trust_workspace(&session_id)).await
 }
 
 #[tauri::command]
-pub fn send_prompt(
+pub async fn create_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+) -> Reply<OpenedSession> {
+    run(state, move |b| b.create_session(&workspace)).await
+}
+
+#[tauri::command]
+pub async fn open_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+) -> Reply<OpenedSession> {
+    run(state, move |b| b.open_session(&workspace, &session_id)).await
+}
+
+#[tauri::command]
+pub async fn fork_session(state: State<'_, AppState>, session_id: String) -> Reply<OpenedSession> {
+    run(state, move |b| b.fork_session(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn rename_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+    name: String,
+) -> Reply<()> {
+    run(state, move |b| {
+        b.rename_session(&workspace, &session_id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn compact_session(
     state: State<'_, AppState>,
     session_id: String,
-    prompt: String,
-    images: Option<Vec<PromptImageInput>>,
-) -> Result<(), String> {
-    state
-        .backend
-        .send_prompt(&session_id, prompt, images.unwrap_or_default())
-        .map_err(|e| format!("{e:#}"))
+    focus: Option<String>,
+) -> Reply<()> {
+    run(state, move |b| b.compact_session(&session_id, focus)).await
 }
 
 #[tauri::command]
-pub fn steer_turn(
+pub async fn export_session(
     state: State<'_, AppState>,
     session_id: String,
-    message: String,
-) -> Result<bool, String> {
-    state
-        .backend
-        .steer(&session_id, message)
-        .map_err(|e| format!("{e:#}"))
+    path: PathBuf,
+) -> Reply<()> {
+    run(state, move |b| b.export_session(&session_id, &path)).await
 }
 
 #[tauri::command]
-pub fn queue_message(
+pub async fn get_usage_report(state: State<'_, AppState>, days: u32) -> Reply<UsageReport> {
+    run(state, move |b| b.usage_report(days)).await
+}
+
+#[tauri::command]
+pub async fn send_message(
     state: State<'_, AppState>,
     session_id: String,
-    message: String,
-    images: Option<Vec<PromptImageInput>>,
-) -> Result<usize, String> {
-    state
-        .backend
-        .queue(&session_id, message, images.unwrap_or_default())
-        .map_err(|e| format!("{e:#}"))
+    text: String,
+    images: Vec<PromptImageInput>,
+    steer: bool,
+) -> Reply<Delivery> {
+    run(state, move |b| {
+        b.send_message(&session_id, text, images, steer)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn stop_turn(state: State<'_, AppState>, session_id: String) -> Result<bool, String> {
-    state
-        .backend
-        .stop(&session_id)
-        .map_err(|e| format!("{e:#}"))
+pub async fn unqueue_message(
+    state: State<'_, AppState>,
+    session_id: String,
+    message_id: u64,
+) -> Reply<bool> {
+    run(state, move |b| b.unqueue_message(&session_id, message_id)).await
 }
 
 #[tauri::command]
-pub fn switch_model(
+pub async fn stop_turn(state: State<'_, AppState>, session_id: String) -> Reply<bool> {
+    run(state, move |b| b.stop(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn switch_model(
     state: State<'_, AppState>,
     session_id: String,
     model: String,
-) -> Result<SessionSnapshot, String> {
-    state
-        .backend
-        .switch_model(&session_id, &model)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<SessionSnapshot> {
+    run(state, move |b| b.switch_model(&session_id, &model)).await
 }
 
 #[tauri::command]
-pub fn set_permission_mode(
+pub async fn set_permission_mode(
     state: State<'_, AppState>,
     session_id: String,
     mode: String,
-) -> Result<SessionSnapshot, String> {
-    let parsed = parse_mode(&mode)?;
-    state
-        .backend
-        .set_permission_mode(&session_id, parsed)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<SessionSnapshot> {
+    let mode = parse_mode(&mode)?;
+    run(state, move |b| b.set_permission_mode(&session_id, mode)).await
 }
 
 #[tauri::command]
-pub fn set_thinking_level(
+pub async fn set_thinking_level(
     state: State<'_, AppState>,
     session_id: String,
     level: Option<String>,
-) -> Result<SessionSnapshot, String> {
-    let parsed = parse_thinking(level)?;
-    state
-        .backend
-        .set_thinking_level(&session_id, parsed)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<SessionSnapshot> {
+    let level = level.map(|level| level.parse::<ThinkingLevel>());
+    let level = level.transpose().map_err(|e| format!("{e:#}"))?;
+    run(state, move |b| b.set_thinking_level(&session_id, level)).await
 }
 
 #[tauri::command]
-pub fn undo_turn(state: State<'_, AppState>, session_id: String) -> Result<Vec<String>, String> {
-    state
-        .backend
-        .undo(&session_id)
-        .map_err(|e| format!("{e:#}"))
+pub async fn undo_turn(state: State<'_, AppState>, session_id: String) -> Reply<UndoneTurn> {
+    run(state, move |b| b.undo(&session_id)).await
 }
 
 #[tauri::command]
-pub fn get_inspector(
+pub async fn earlier_messages(
     state: State<'_, AppState>,
     session_id: String,
-) -> Result<InspectorSnapshot, String> {
-    state
-        .backend
-        .inspector(&session_id)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<Vec<EarlierMessage>> {
+    run(state, move |b| b.earlier_messages(&session_id)).await
 }
 
 #[tauri::command]
-pub fn list_models(
+pub async fn go_back(
+    state: State<'_, AppState>,
+    session_id: String,
+    number: usize,
+    text: String,
+    keep_files: bool,
+) -> Reply<WentBack> {
+    run(state, move |b| {
+        b.go_back(&session_id, number, &text, keep_files)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn background_tasks(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Reply<Vec<BackgroundTask>> {
+    run(state, move |b| b.background_tasks(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn stop_task(
+    state: State<'_, AppState>,
+    session_id: String,
+    task: String,
+) -> Reply<Vec<BackgroundTask>> {
+    run(state, move |b| b.stop_task(&session_id, &task)).await
+}
+
+#[tauri::command]
+pub async fn get_inspector(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Reply<InspectorSnapshot> {
+    run(state, move |b| b.inspector(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn list_models(
     state: State<'_, AppState>,
     session_id: Option<String>,
-) -> Result<Vec<ModelCatalogItem>, String> {
-    state
-        .backend
-        .list_models(session_id.as_deref())
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<Vec<ModelCatalogItem>> {
+    run(state, move |b| b.list_models(session_id.as_deref())).await
 }
 
 #[tauri::command]
-pub fn list_workspace_files(
+pub async fn list_workspace_files(
     state: State<'_, AppState>,
-    workspace: String,
+    workspace: PathBuf,
     query: String,
-) -> Result<Vec<String>, String> {
-    state
-        .backend
-        .list_files(&PathBuf::from(workspace), &query)
-        .map_err(|e| format!("{e:#}"))
+) -> Reply<Vec<String>> {
+    run(state, move |b| b.list_files(&workspace, &query)).await
 }
 
 #[tauri::command]
-pub fn answer_approval(
+pub async fn open_interactions(state: State<'_, AppState>) -> Reply<OpenInteractions> {
+    run(state, |b| Ok(b.open_interactions())).await
+}
+
+#[tauri::command]
+pub async fn answer_approval(
     state: State<'_, AppState>,
     request_id: u64,
     choice: ApprovalChoice,
-) -> bool {
-    state.backend.resolve_approval(request_id, choice)
+) -> Reply<bool> {
+    run(state, move |b| Ok(b.resolve_approval(request_id, choice))).await
 }
 
 #[tauri::command]
-pub fn answer_question(
+pub async fn answer_question(
     state: State<'_, AppState>,
     request_id: u64,
     answer: Option<String>,
-) -> bool {
-    state.backend.resolve_question(request_id, answer)
+) -> Reply<bool> {
+    run(state, move |b| Ok(b.resolve_question(request_id, answer))).await
 }
 
 #[tauri::command]
-pub fn auth_status(state: State<'_, AppState>) -> Result<Vec<ProviderAuthStatus>, String> {
-    state.backend.auth_status().map_err(|e| format!("{e:#}"))
+pub async fn auth_status(state: State<'_, AppState>) -> Reply<Vec<ProviderAuthStatus>> {
+    run(state, |b| Ok(b.auth_status())).await
 }
 
 #[tauri::command]
-pub fn auth_save(
+pub async fn auth_save(
     state: State<'_, AppState>,
     provider: String,
-    api_key: String,
-    base_url: Option<String>,
-) -> Result<String, String> {
-    state
-        .backend
-        .auth_save(&provider, &api_key, base_url.as_deref())
-        .map_err(|e| format!("{e:#}"))
+    key: String,
+    check: bool,
+) -> Reply<()> {
+    run(state, move |b| b.auth_save(&provider, &key, None, check)).await
 }
 
 #[tauri::command]
-pub fn auth_remove(
+pub async fn auth_remove(state: State<'_, AppState>, provider: String) -> Reply<()> {
+    run(state, move |b| b.auth_remove(&provider)).await
+}
+
+#[tauri::command]
+pub async fn provider_sign_in(state: State<'_, AppState>, provider: String) -> Reply<()> {
+    run(state, move |b| b.provider_sign_in(&provider)).await
+}
+
+#[tauri::command]
+pub async fn set_provider_place(
     state: State<'_, AppState>,
     provider: String,
-    base_url: Option<String>,
-) -> Result<usize, String> {
-    state
-        .backend
-        .auth_remove(&provider, base_url.as_deref())
-        .map_err(|e| format!("{e:#}"))
+    value: String,
+) -> Reply<()> {
+    run(state, move |b| b.set_provider_place(&provider, &value)).await
+}
+
+#[tauri::command]
+pub async fn provider_models(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Reply<Vec<ModelCatalogItem>> {
+    run(state, move |b| b.provider_models(&provider)).await
+}
+
+#[tauri::command]
+pub async fn github_status(state: State<'_, AppState>) -> Reply<GitHubStatus> {
+    run(state, |b| b.github().status()).await
+}
+
+#[tauri::command]
+pub async fn github_start(state: State<'_, AppState>) -> Reply<GitHubCode> {
+    run(state, |b| b.github().start()).await
+}
+
+#[tauri::command]
+pub async fn github_finish(state: State<'_, AppState>) -> Reply<GitHubStatus> {
+    run(state, |b| b.github().finish()).await
+}
+
+#[tauri::command]
+pub async fn github_cancel(state: State<'_, AppState>) -> Reply<()> {
+    run(state, |b| {
+        b.github().cancel();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn search_sessions(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    words: String,
+) -> Reply<Vec<FoundInSession>> {
+    run(state, move |b| b.search_sessions(&workspace, &words)).await
+}
+
+#[tauri::command]
+pub async fn renew_session(state: State<'_, AppState>, session_id: String) -> Reply<OpenedSession> {
+    run(state, move |b| b.renew_session(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>, workspace: PathBuf) -> Reply<SettingsView> {
+    run(state, move |b| b.settings(&workspace)).await
+}
+
+#[tauri::command]
+pub async fn change_settings(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    change: SettingsChange,
+) -> Reply<SettingsView> {
+    run(state, move |b| b.change_settings(&workspace, change)).await
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Shown {
+    Settings,
+    Sessions,
+}
+
+/// Shows where something is in the Finder, or whatever shows files here.
+#[tauri::command]
+pub async fn show_in_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    what: Shown,
+) -> Reply<()> {
+    run(state, move |b| {
+        let place = match what {
+            Shown::Settings => b.settings_file(&workspace),
+            Shown::Sessions => kestrel_sdk::Session::sessions_dir(&workspace),
+        };
+        if !place.exists() {
+            if let Some(folder) = place.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            match what {
+                Shown::Settings => std::fs::write(&place, "")?,
+                Shown::Sessions => std::fs::create_dir(&place)?,
+            }
+        }
+        Ok(app.opener().reveal_item_in_dir(place)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sign_in_to_server(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    server: String,
+) -> Reply<()> {
+    run(state, move |b| b.sign_in(&workspace, &server)).await
+}
+
+#[tauri::command]
+pub async fn try_server(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    server: String,
+) -> Reply<Vec<String>> {
+    run(state, move |b| b.try_server(&workspace, &server)).await
 }

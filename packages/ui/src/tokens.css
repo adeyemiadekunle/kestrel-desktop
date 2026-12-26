@@ -1,61 +1,86 @@
 /*
- * @kestrel-code/ui — Design Tokens
- * The colours of a kestrel, and of the sky it hovers in.
- * Shared across Kestrel Desktop and the Kestrel Browser Demo (`examples/wasm-vite`).
+ * @kestrel-code/ui: design tokens
+ *
+ * The colours of a kestrel, and of the sky it hovers in. Each has one job:
+ *
+ *   sky      the frame of the window, and what the user says
+ *   surface  the sheet on it, where the work is
+ *   accent   the rufous back: the one thing to do next
+ *   slate    the blue-grey head: what is chosen, and links
+ *   signal   the yellow ring around the eye: Kestrel waits for the user. Nothing else is yellow
+ *   good, warn, bad: how something went
+ *
+ * `test/tokens.test.ts` checks that text can be read on every surface it is used on.
  */
 
 :root {
-  /* Brand & semantic palette (Light — default) */
-  --k-sky: #cfe0ea;
-  --k-bg: #f4f8fa;
+  --k-sky: #d3e1eb;
+  --k-bg: #f3f7fa;
   --k-surface: #ffffff;
-  --k-surface-subtle: #edf3f7;
-  --k-surface-hover: #e5eef4;
-  --k-ink: #1c2731;
-  --k-text: #1c2731;
-  --k-text-muted: #4f6170;
-  --k-text-subtle: #6e808f;
-  --k-border: #c6d4dd;
-  --k-border-strong: #9fb4c3;
-
-  --k-accent: #9a4119;
-  --k-accent-hover: #7f3413;
+  --k-surface-subtle: #f3f7fa;
+  --k-surface-hover: #e6eef4;
+  --k-ink: #17232e;
+  --k-text: #17232e;
+  --k-text-muted: #465968;
+  --k-text-subtle: #5c6e7c;
+  --k-border: #d2dde6;
+  --k-border-strong: #8397a6;
+  --k-accent: #a3441a;
+  --k-accent-hover: #85360f;
   --k-accent-ink: #ffffff;
-  --k-accent-soft: rgba(154, 65, 25, 0.11);
+  --k-accent-soft: #f9e8de;
+  --k-slate: #2c5a7d;
+  --k-slate-soft: #e0ebf3;
+  --k-signal: #e5a50a;
+  --k-signal-ink: #694600;
+  --k-signal-soft: #fdf2d3;
+  --k-good: #2b6a33;
+  --k-good-soft: #e2f0e2;
+  --k-warn: #875a00;
+  --k-warn-soft: #fbf0d6;
+  --k-bad: #b3261e;
+  --k-bad-soft: #fbe6e3;
+  --k-code-bg: #f3f7fa;
+  --k-diff-add-bg: #e3f3e3;
+  --k-diff-add-text: #1d5225;
+  --k-diff-del-bg: #fce9e6;
+  --k-diff-del-text: #8f1f18;
+  color-scheme: light;
 
-  --k-good: #2f6b2a;
-  --k-good-soft: rgba(47, 107, 42, 0.12);
-  --k-warn: #9a6700;
-  --k-warn-soft: rgba(154, 103, 0, 0.12);
-  --k-bad: #ab2f22;
-  --k-bad-soft: rgba(171, 47, 34, 0.12);
+  --k-shadow-sm: 0 1px 2px rgba(23, 35, 46, 0.07);
+  --k-shadow-md: 0 6px 20px rgba(23, 35, 46, 0.13);
+  --k-shadow-lg: 0 20px 56px rgba(23, 35, 46, 0.24);
 
-  /* Code & diff surfaces */
-  --k-code-bg: #eef3f7;
-  --k-diff-add-bg: rgba(47, 107, 42, 0.12);
-  --k-diff-add-text: #1f511c;
-  --k-diff-del-bg: rgba(171, 47, 34, 0.12);
-  --k-diff-del-text: #8c2318;
+  /* Type. Text in the monospaced font is code, a path or a command, never a label. */
+  --k-font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --k-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Code", Consolas, "Liberation Mono", monospace;
+  --k-size-small: 12px;
+  --k-size-ui: 13px;
+  --k-size-read: 14.5px;
+  --k-size-title: 17px;
+  --k-size-hero: 26px;
+  --k-line-ui: 1.4;
+  --k-line-read: 1.6;
 
-  /* Typography */
-  --k-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --k-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* Space, in steps of 4 */
+  --k-space-1: 4px;
+  --k-space-2: 8px;
+  --k-space-3: 12px;
+  --k-space-4: 16px;
+  --k-space-6: 24px;
+  --k-space-8: 32px;
 
-  /* Radii & elevation */
-  --k-radius-sm: 6px;
-  --k-radius-md: 10px;
+  /* What is inside something has the smaller radius. */
+  --k-radius-sm: 5px;
+  --k-radius-md: 8px;
   --k-radius-lg: 14px;
   --k-radius-pill: 999px;
-  --k-shadow-sm: 0 1px 2px rgba(14, 22, 29, 0.06);
-  --k-shadow-md: 0 8px 24px rgba(14, 22, 29, 0.1);
-  --k-shadow-lg: 0 18px 48px rgba(14, 22, 29, 0.18);
 
-  /* Motion */
   --k-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --k-fast: 120ms;
-  --k-med: 220ms;
+  --k-fast: 110ms;
+  --k-med: 200ms;
 
-  /* Compatibility aliases for examples/wasm-vite */
+  /* Names that `examples/wasm-vite` in Kestrel's own repository uses */
   --sky: var(--k-sky);
   --back: var(--k-bg);
   --ink: var(--k-ink);
@@ -66,84 +91,83 @@
   --accent: var(--k-accent);
   --good: var(--k-good);
   --bad: var(--k-bad);
-
-  color-scheme: light;
 }
 
+/* Dark, once for the system's setting and once for the user's own choice. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --k-sky: #26394a;
-    --k-bg: #121c25;
-    --k-surface: #17222c;
-    --k-surface-subtle: #1d2b37;
-    --k-surface-hover: #243544;
-    --k-ink: #0e161d;
-    --k-text: #e6eef3;
-    --k-text-muted: #a3b5c2;
-    --k-text-subtle: #768b9b;
-    --k-border: #2c3e4c;
-    --k-border-strong: #41596b;
-
-    --k-accent: #f2a06c;
-    --k-accent-hover: #f7b387;
-    --k-accent-ink: #1a120c;
-    --k-accent-soft: rgba(242, 160, 108, 0.14);
-
-    --k-good: #97c987;
-    --k-good-soft: rgba(151, 201, 135, 0.14);
-    --k-warn: #f0c36d;
-    --k-warn-soft: rgba(240, 195, 109, 0.14);
-    --k-bad: #f39586;
-    --k-bad-soft: rgba(243, 149, 134, 0.15);
-
-    --k-code-bg: #0e161d;
-    --k-diff-add-bg: rgba(151, 201, 135, 0.14);
-    --k-diff-add-text: #b7e1a9;
-    --k-diff-del-bg: rgba(243, 149, 134, 0.15);
-    --k-diff-del-text: #f9b6ab;
-
+    --k-sky: #0e1820;
+    --k-bg: #121d26;
+    --k-surface: #16222c;
+    --k-surface-subtle: #1c2a36;
+    --k-surface-hover: #253645;
+    --k-ink: #0b1319;
+    --k-text: #e4edf3;
+    --k-text-muted: #a9bac6;
+    --k-text-subtle: #8b9fad;
+    --k-border: #2b3d4b;
+    --k-border-strong: #5f788a;
+    --k-accent: #f0996a;
+    --k-accent-hover: #f6b08a;
+    --k-accent-ink: #241106;
+    --k-accent-soft: #3a281f;
+    --k-slate: #92bfde;
+    --k-slate-soft: #20374a;
+    --k-signal: #f2bf4b;
+    --k-signal-ink: #f6d27e;
+    --k-signal-soft: #352b15;
+    --k-good: #8fca86;
+    --k-good-soft: #1f3524;
+    --k-warn: #eabf66;
+    --k-warn-soft: #352b15;
+    --k-bad: #f59a8c;
+    --k-bad-soft: #40231f;
+    --k-code-bg: #111b23;
+    --k-diff-add-bg: #1b3222;
+    --k-diff-add-text: #b3e2ab;
+    --k-diff-del-bg: #3b2220;
+    --k-diff-del-text: #f9bcb2;
     --k-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --k-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
-    --k-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.6);
-
+    --k-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
+    --k-shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.55);
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --k-sky: #26394a;
-  --k-bg: #121c25;
-  --k-surface: #17222c;
-  --k-surface-subtle: #1d2b37;
-  --k-surface-hover: #243544;
-  --k-ink: #0e161d;
-  --k-text: #e6eef3;
-  --k-text-muted: #a3b5c2;
-  --k-text-subtle: #768b9b;
-  --k-border: #2c3e4c;
-  --k-border-strong: #41596b;
-
-  --k-accent: #f2a06c;
-  --k-accent-hover: #f7b387;
-  --k-accent-ink: #1a120c;
-  --k-accent-soft: rgba(242, 160, 108, 0.14);
-
-  --k-good: #97c987;
-  --k-good-soft: rgba(151, 201, 135, 0.14);
-  --k-warn: #f0c36d;
-  --k-warn-soft: rgba(240, 195, 109, 0.14);
-  --k-bad: #f39586;
-  --k-bad-soft: rgba(243, 149, 134, 0.15);
-
-  --k-code-bg: #0e161d;
-  --k-diff-add-bg: rgba(151, 201, 135, 0.14);
-  --k-diff-add-text: #b7e1a9;
-  --k-diff-del-bg: rgba(243, 149, 134, 0.15);
-  --k-diff-del-text: #f9b6ab;
-
+  --k-sky: #0e1820;
+  --k-bg: #121d26;
+  --k-surface: #16222c;
+  --k-surface-subtle: #1c2a36;
+  --k-surface-hover: #253645;
+  --k-ink: #0b1319;
+  --k-text: #e4edf3;
+  --k-text-muted: #a9bac6;
+  --k-text-subtle: #8b9fad;
+  --k-border: #2b3d4b;
+  --k-border-strong: #5f788a;
+  --k-accent: #f0996a;
+  --k-accent-hover: #f6b08a;
+  --k-accent-ink: #241106;
+  --k-accent-soft: #3a281f;
+  --k-slate: #92bfde;
+  --k-slate-soft: #20374a;
+  --k-signal: #f2bf4b;
+  --k-signal-ink: #f6d27e;
+  --k-signal-soft: #352b15;
+  --k-good: #8fca86;
+  --k-good-soft: #1f3524;
+  --k-warn: #eabf66;
+  --k-warn-soft: #352b15;
+  --k-bad: #f59a8c;
+  --k-bad-soft: #40231f;
+  --k-code-bg: #111b23;
+  --k-diff-add-bg: #1b3222;
+  --k-diff-add-text: #b3e2ab;
+  --k-diff-del-bg: #3b2220;
+  --k-diff-del-text: #f9bcb2;
   --k-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --k-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
-  --k-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.6);
-
+  --k-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
+  --k-shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
 }

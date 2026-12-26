@@ -1,27 +1,26 @@
 import React from "react";
-import { nextThemeMode, type ThemeMode } from "../core/theme.js";
-import { Button } from "./Button.js";
+import type { ThemeMode } from "../core/theme.js";
+import { Select, type SelectProps } from "./Select.js";
 
-export interface ThemeToggleProps {
+export interface ThemeToggleProps extends Pick<SelectProps, "size" | "variant"> {
   mode: ThemeMode;
   onChange: (mode: ThemeMode) => void;
 }
 
-const LABELS: Record<ThemeMode, string> = {
-  system: "Theme: Auto",
-  dark: "Theme: Dark",
-  light: "Theme: Light",
-};
+const OPTIONS = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 
-export function ThemeToggle({ mode, onChange }: ThemeToggleProps) {
+export function ThemeToggle({ mode, onChange, ...look }: ThemeToggleProps) {
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      onClick={() => onChange(nextThemeMode(mode))}
-      title="Cycle theme (Auto / Dark / Light)"
-    >
-      {LABELS[mode]}
-    </Button>
+    <Select
+      {...look}
+      label="Theme"
+      value={mode}
+      options={OPTIONS}
+      onChange={(value) => onChange(value as ThemeMode)}
+    />
   );
 }

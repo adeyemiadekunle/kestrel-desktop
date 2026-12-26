@@ -1,419 +1,552 @@
 import { applyTheme, readStoredTheme, type ThemeMode } from "@kestrel-code/ui/core";
-import { type ApprovalChoice, Badge, Button } from "@kestrel-code/ui/react";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
-import { AuthModal } from "./components/AuthModal";
-import { ChatView } from "./components/ChatView";
+import {
+  ApprovalCard,
+  type ApprovalChoice,
+  Button,
+  CloseIcon,
+  IconButton,
+  QuestionCard,
+} from "@kestrel-code/ui/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChatView, type Own } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
-import { Inspector } from "./components/Inspector";
-import { Sidebar } from "./components/Sidebar";
-import { isTauriRuntime, kestrelApi, pickWorkspaceFolder, subscribeDesktopEvents } from "./lib/tauri";
+import { GoBackDialog } from "./components/GoBackDialog";
+import { Inspector, type InspectorTab } from "./components/Inspector";
+import { SessionHeader } from "./components/SessionHeader";
+import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
+import { type Project, projectName, Sidebar } from "./components/Sidebar";
+import { FirstMessage, Welcome } from "./components/Welcome";
+import { type Draft, EMPTY_DRAFT } from "./lib/desk";
+import { messageNumber } from "./lib/goBack";
+import { errorText, isMac } from "./lib/names";
+import { loadProjects, saveProjects } from "./lib/projects";
+import { titleOf } from "./lib/sessions";
+import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
+import { useDesk } from "./lib/useDesk";
 import type {
-  ApprovalRequest,
-  ChatTurnItem,
+  BackgroundTask,
   InspectorSnapshot,
   ModelCatalogItem,
-  PromptImageInput,
+  OpenedSession,
   ProviderAuthStatus,
-  QuestionRequest,
-  SessionSnapshot,
-  WorkspaceSummary,
 } from "./types";
 
-function uid(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
+type Overlay =
+  | { kind: "palette" }
+  | { kind: "settings"; section: SettingsSection; wanted?: string }
+  | { kind: "goBack"; item: Own; number: number }
+  | null;
+
+const NO_TASKS: BackgroundTask[] = [];
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
-  const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(null);
-  const [session, setSession] = useState<SessionSnapshot | null>(null);
-  const [chatBySession, setChatBySession] = useState<Record<string, ChatTurnItem[]>>({});
-  const [statusDetail, setStatusDetail] = useState("");
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
+  const [projects, setProjects] = useState<Project[]>(() =>
+    loadProjects().map((path) => ({ path, summary: null })),
+  );
+  const [activePath, setActivePath] = useState<string | null>(null);
+  /** Why the project could not be opened. */
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
+  const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
+  const [tab, setTab] = useState<InspectorTab>("changes");
+  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
-  const [pendingQuestion, setPendingQuestion] = useState<QuestionRequest | null>(null);
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  /** Counts how often the user went back, after which the message box is new and has the focus. */
+  const [wentBack, setWentBack] = useState(0);
+  /** Counts what the user opened, so that only the last of it comes on the screen. */
+  const opening = useRef(0);
 
+  const start = useRef(() => {});
+  const { state, dispatch, attempt } = useDesk(() => start.current());
+  const view = state.activeId ? state.sessions[state.activeId] : null;
+  const activeId = state.activeId;
+  const project = projects.find((p) => p.path === activePath) ?? null;
+  const snapshot = view?.snapshot ?? null;
+
+  useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+    // The one in use comes first, so that the app opens with it the next time.
+    const paths = projects.map((p) => p.path);
+    saveProjects(paths.sort((a, b) => Number(b === activePath) - Number(a === activePath)));
+  }, [projects, activePath]);
 
-  // Global Cmd/Ctrl+K shortcut for unified Model & Command palette.
+  const readProject = useCallback(async (path: string) => {
+    const summary = await api.openWorkspace(path);
+    setProjects((all) => {
+      const isKnown = all.some((p) => p.path === path || p.path === summary.path);
+      if (!isKnown) return [{ path: summary.path, summary }, ...all];
+      const read = all.map((p) => (p.path === path ? { path: summary.path, summary } : p));
+      // Two ways to write the same folder are one project.
+      return read.filter((p, at) => read.findIndex((other) => other.path === p.path) === at);
+    });
+    return summary;
+  }, []);
+
+  /** Shows a session, unless the user has opened something else meanwhile. */
+  const show = useCallback(
+    async (path: string, open: (path: string) => Promise<OpenedSession>) => {
+      const turn = ++opening.current;
+      setOpenError(null);
+      try {
+        const summary = await readProject(path);
+        if (turn !== opening.current) return;
+        setActivePath(summary.path);
+        const opened = await open(summary.path);
+        dispatch({ type: "opened", opened, show: turn === opening.current });
+      } catch (error) {
+        if (turn !== opening.current) return;
+        setActivePath(path);
+        dispatch({ type: "leave" });
+        setOpenError(errorText(error));
+      }
+    },
+    [dispatch, readProject],
+  );
+  const newSession = useCallback((path: string) => show(path, api.createSession), [show]);
+
+  const readModels = useCallback(async () => {
+    const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
+    setProviders(auth);
+    setModels(list);
+  }, [activeId]);
+  useEffect(() => {
+    readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
+  }, [readModels, dispatch]);
+
+  start.current = () => {
+    if (projects.length === 0) return;
+    void newSession(projects[0].path);
+    // A folder that is gone, such as on a drive that is not connected, stays on the list.
+    for (const other of projects.slice(1)) readProject(other.path).catch(() => {});
+  };
+
+  const openFolder = async () => {
+    const path = await attempt(pickFolder());
+    if (path) void newSession(path);
+  };
+  const forget = (path: string) => {
+    const rest = projects.filter((p) => p.path !== path);
+    setProjects(rest);
+    if (rest.length > 0) {
+      void newSession(rest[0].path);
+      return;
+    }
+    opening.current++;
+    setActivePath(null);
+    setOpenError(null);
+    dispatch({ type: "leave" });
+  };
+
+  // Shortcuts that work wherever the focus is.
+  const shortcuts = useRef<Record<string, () => void>>({});
+  shortcuts.current = {
+    k: () => view && setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
+    n: () => activePath && void newSession(activePath),
+    o: () => void openFolder(),
+    ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      }
+      if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const act = shortcuts.current[e.key.toLowerCase()];
+      if (!act) return;
+      e.preventDefault();
+      act();
     };
+    // Links open in the browser. This window shows nothing but the app.
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as Element).closest?.("a[href]");
+      if (!link) return;
+      e.preventDefault();
+      void attempt(openPage(link.getAttribute("href") ?? ""));
+    };
+    // A file that is dropped beside the composer would replace the app.
+    const onDrop = (e: DragEvent) => e.preventDefault();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const refreshAuthAndModels = useCallback(async (sessionId?: string) => {
-    if (!isTauriRuntime()) return;
-    try {
-      const [auth, catalog] = await Promise.all([
-        kestrelApi.authStatus(),
-        kestrelApi.listModels(sessionId),
-      ]);
-      setProviders(auth);
-      setModels(catalog);
-    } catch {
-      // Non-fatal in preview environments.
-    }
-  }, []);
-
-  const refreshInspector = useCallback(async (sessionId: string) => {
-    if (!isTauriRuntime()) return;
-    try {
-      const snap = await kestrelApi.getInspector(sessionId);
-      setInspector(snap);
-    } catch {
-      // Ignore transient lock while busy.
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshAuthAndModels();
-  }, [refreshAuthAndModels]);
-
-  // Subscribe to streaming Kestrel backend events.
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void subscribeDesktopEvents({
-      onHarnessEvent: (sessionId, ev) => {
-        const kind = String(ev.type ?? "");
-        setChatBySession((prev) => {
-          const list = [...(prev[sessionId] ?? [])];
-          const ensureAssistant = () => {
-            const last = list[list.length - 1];
-            if (last && last.role === "assistant" && last.streaming) {
-              return { ...last, tools: [...(last.tools ?? [])] };
-            }
-            const fresh: ChatTurnItem = {
-              id: uid(),
-              role: "assistant",
-              text: "",
-              thinking: "",
-              tools: [],
-              streaming: true,
-            };
-            list.push(fresh);
-            return fresh;
-          };
-
-          const updateLastAssistant = (mut: (a: ChatTurnItem) => void) => {
-            const cur = ensureAssistant();
-            mut(cur);
-            list[list.length - 1] = cur;
-          };
-
-          if (kind === "text_delta") {
-            updateLastAssistant((a) => {
-              a.text += String(ev.text ?? "");
-            });
-          } else if (kind === "thinking_delta") {
-            updateLastAssistant((a) => {
-              a.thinking = (a.thinking ?? "") + String(ev.text ?? "");
-            });
-          } else if (kind === "status") {
-            setStatusDetail(String(ev.detail ?? ""));
-          } else if (kind === "tool_call_requested") {
-            updateLastAssistant((a) => {
-              a.tools = [
-                ...(a.tools ?? []),
-                {
-                  id: String(ev.id ?? uid()),
-                  name: String(ev.name ?? "tool"),
-                  argumentsText: JSON.stringify(ev.arguments ?? {}, null, 2),
-                  status: "running",
-                },
-              ];
-            });
-          } else if (kind === "tool_call_completed") {
-            updateLastAssistant((a) => {
-              const id = String(ev.id ?? "");
-              a.tools = (a.tools ?? []).map((t) =>
-                t.id === id
-                  ? {
-                      ...t,
-                      status: ev.is_error ? "error" : "ok",
-                      outputText: String(ev.preview ?? ""),
-                      durationMs: Number(ev.duration_ms ?? 0),
-                    }
-                  : t,
-              );
-            });
-          } else if (kind === "notice") {
-            list.push({ id: uid(), role: "system", text: String(ev.text ?? "") });
-          } else if (kind === "turn_finished") {
-            if (list.length > 0 && list[list.length - 1].role === "assistant") {
-              list[list.length - 1] = { ...list[list.length - 1], streaming: false };
-            }
-            setStatusDetail("");
-            void kestrelApi.sessionSnapshot(sessionId).then(setSession).catch(() => {});
-            void refreshInspector(sessionId);
-          }
-
-          return { ...prev, [sessionId]: list };
-        });
-      },
-      onTurnError: (sessionId, error) => {
-        setStatusDetail("");
-        setChatBySession((prev) => ({
-          ...prev,
-          [sessionId]: [...(prev[sessionId] ?? []), { id: uid(), role: "error", text: error }],
-        }));
-        void kestrelApi.sessionSnapshot(sessionId).then(setSession).catch(() => {});
-      },
-      onApprovalRequest: (req) => setPendingApproval(req),
-      onQuestionRequest: (req) => setPendingQuestion(req),
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    window.addEventListener("click", onClick);
+    window.addEventListener("dragover", onDrop);
+    window.addEventListener("drop", onDrop);
     return () => {
-      unlisten?.();
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onClick);
+      window.removeEventListener("dragover", onDrop);
+      window.removeEventListener("drop", onDrop);
     };
-  }, [refreshInspector]);
+  }, [attempt]);
 
-  const handleOpenFolder = async () => {
-    const path = await pickWorkspaceFolder();
-    if (!path || !isTauriRuntime()) return;
-    const summary = await kestrelApi.openWorkspace(path);
-    setWorkspaces((prev) => {
-      const rest = prev.filter((w) => w.path !== summary.path);
-      return [summary, ...rest];
-    });
-    setActiveWorkspacePath(summary.path);
-    const snap = await kestrelApi.createSession(summary.path);
-    setSession(snap);
-    await Promise.all([refreshAuthAndModels(snap.sessionId), refreshInspector(snap.sessionId)]);
-  };
-
-  const handleSelectWorkspace = async (path: string) => {
-    setActiveWorkspacePath(path);
-    if (!isTauriRuntime()) return;
-    const summary = await kestrelApi.openWorkspace(path);
-    setWorkspaces((prev) => prev.map((w) => (w.path === summary.path ? summary : w)));
-    const snap = await kestrelApi.createSession(summary.path);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
-  };
-
-  const handleNewSession = async () => {
-    if (!activeWorkspacePath || !isTauriRuntime()) return;
-    const snap = await kestrelApi.createSession(activeWorkspacePath);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
-  };
-
-  const handleResumeSession = async (sessionId: string) => {
-    if (!activeWorkspacePath || !isTauriRuntime()) return;
-    const snap = await kestrelApi.resumeSession(activeWorkspacePath, sessionId);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
-  };
-
-  const activeItems = session ? (chatBySession[session.sessionId] ?? []) : [];
-
-  const handleSend = async (prompt: string, images: PromptImageInput[]) => {
-    if (!session) return;
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        { id: uid(), role: "user", text: prompt, images },
-      ],
-    }));
-    setSession((s) => (s ? { ...s, running: true } : s));
-    await kestrelApi.sendPrompt(session.sessionId, prompt, images);
-  };
-
-  const handleSteer = async (message: string) => {
-    if (!session) return;
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        { id: uid(), role: "system", text: `Steered: ${message}` },
-      ],
-    }));
-    await kestrelApi.steerTurn(session.sessionId, message);
-  };
-
-  const handleQueue = async (message: string, images: PromptImageInput[]) => {
-    if (!session) return;
-    const queuedCount = await kestrelApi.queueMessage(session.sessionId, message, images);
-    setSession((s) => (s ? { ...s, queuedCount } : s));
-  };
-
-  const handleStop = async () => {
-    if (!session) return;
-    await kestrelApi.stopTurn(session.sessionId);
-  };
-
-  const handleDecideApproval = async (requestId: number, choice: ApprovalChoice) => {
-    setPendingApproval(null);
-    await kestrelApi.answerApproval(requestId, choice);
-  };
-
-  const handleAnswerQuestion = async (requestId: number, answer: string | null) => {
-    setPendingQuestion(null);
-    await kestrelApi.answerQuestion(requestId, answer);
-  };
-
-  const handleSwitchModel = async (spec: string) => {
-    if (!session) return;
-    const snap = await kestrelApi.switchModel(session.sessionId, spec);
-    setSession(snap);
-  };
-
-  const handleModeChange = async (mode: string) => {
-    if (!session) return;
-    const snap = await kestrelApi.setPermissionMode(session.sessionId, mode);
-    setSession(snap);
-  };
-
-  const handleThinkingChange = async (level: string | null) => {
-    if (!session) return;
-    const snap = await kestrelApi.setThinkingLevel(session.sessionId, level);
-    setSession(snap);
-  };
-
-  const handleUndo = async () => {
-    if (!session) return;
-    const restored = await kestrelApi.undoTurn(session.sessionId);
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        {
-          id: uid(),
-          role: "system",
-          text:
-            restored.length > 0
-              ? `Reverted ${restored.length} file(s): ${restored.join(", ")}`
-              : "Nothing to undo.",
-        },
-      ],
-    }));
-    await refreshInspector(session.sessionId);
-  };
-
-  const lookupFiles = useCallback(
-    async (query: string) => {
-      if (!activeWorkspacePath || !isTauriRuntime()) return [];
-      return kestrelApi.listWorkspaceFiles(activeWorkspacePath, query);
+  // Changes and context, whenever they can be different.
+  const steps = view?.steps;
+  const running = snapshot?.running;
+  const readInspector = useCallback(
+    async (id: string) => {
+      const data = await attempt(api.getInspector(id));
+      if (data) setInspector((now) => (now && now.id !== id && id !== activeId ? now : { id, data }));
     },
-    [activeWorkspacePath],
+    [activeId, attempt],
+  );
+  useEffect(() => {
+    if (!activeId) return;
+    const timer = window.setTimeout(() => void readInspector(activeId), 250);
+    return () => window.clearTimeout(timer);
+  }, [activeId, steps, running, readInspector]);
+  const details = inspector?.id === activeId ? inspector.data : null;
+
+  // Commands in the background. They end by themselves, so they are looked at now and then.
+  const tasks = background?.id === activeId ? background.tasks : NO_TASKS;
+  const runningTasks = tasks.filter((task) => task.state === "running").length;
+  const isBusy = running || runningTasks > 0;
+  useEffect(() => {
+    if (!activeId) return;
+    let isLate = false;
+    const look = () =>
+      api.backgroundTasks(activeId).then(
+        (tasks) => !isLate && setBackground({ id: activeId, tasks }),
+        () => {},
+      );
+    void look();
+    const timer = isBusy ? window.setInterval(look, 2000) : undefined;
+    return () => {
+      isLate = true;
+      window.clearInterval(timer);
+    };
+  }, [activeId, isBusy]);
+  const stopTask = async (id: string) => {
+    if (!activeId) return;
+    const tasks = await attempt(api.stopTask(activeId, id));
+    if (tasks) setBackground({ id: activeId, tasks });
+  };
+
+  // Titles and new sessions, once a turn is over, in whichever session.
+  const runningNow = Object.values(state.sessions)
+    .filter((session) => session.snapshot.running)
+    .map((session) => session.snapshot.sessionId)
+    .join();
+  useEffect(() => {
+    if (activePath) readProject(activePath).catch(() => {});
+  }, [runningNow, activePath, readProject]);
+
+  // The window opened in the middle of a turn. Now all of it is saved.
+  const isPartial = view?.partial && !running;
+  useEffect(() => {
+    if (!isPartial || !activeId || !snapshot) return;
+    void attempt(api.openSession(snapshot.workspace, activeId)).then((opened) => {
+      if (opened) dispatch({ type: "opened", opened, show: false });
+    });
+  }, [isPartial, activeId, snapshot, attempt, dispatch]);
+
+  const workspace = snapshot?.workspace;
+  const lookupFiles = useCallback(
+    (query: string) => (workspace ? api.listFiles(workspace, query) : Promise.resolve([])),
+    [workspace],
+  );
+  const loadUsage = useCallback(() => api.getUsageReport(30), []);
+
+  const setDraft = (draft: Draft) => {
+    if (activeId) dispatch({ type: "draft", sessionId: activeId, draft });
+  };
+  const send = async (steer: boolean) => {
+    if (!activeId) return;
+    const sessionId = activeId;
+    const { text, images } = state.drafts[sessionId] ?? EMPTY_DRAFT;
+    dispatch({ type: "draft", sessionId, draft: EMPTY_DRAFT });
+    const delivery = await attempt(api.sendMessage(sessionId, text.trim(), images, steer));
+    if (delivery) dispatch({ type: "delivered", sessionId, text: text.trim(), delivery });
+    else dispatch({ type: "returned", sessionId, messages: [{ text, images }] });
+  };
+  /** For a command that answers with the session as it is now. */
+  const change = async (work: Promise<NonNullable<typeof snapshot>>) => {
+    const next = await attempt(work);
+    if (next) dispatch({ type: "snapshot", snapshot: next });
+  };
+  const undo = async () => {
+    if (!activeId) return;
+    const undone = await attempt(api.undoTurn(activeId));
+    if (!undone) return;
+    const files = undone.files.length > 0 ? `Put back: ${undone.files.join(", ")}.` : "Nothing to put back.";
+    dispatch({
+      type: "note",
+      sessionId: activeId,
+      text: [files, undone.note].filter(Boolean).join("\n"),
+    });
+    void readInspector(activeId);
+  };
+  const items = view?.items;
+  const askToGoBack = useCallback(
+    async (item: Own) => {
+      if (!activeId || !items) return;
+      const earlier = await attempt(api.earlierMessages(activeId));
+      if (!earlier) return;
+      const number = messageNumber(items, item.id, earlier);
+      if (number) setOverlay({ kind: "goBack", item, number });
+      else dispatch({ type: "failed", text: "Kestrel can no longer go back to this message." });
+    },
+    [activeId, items, attempt, dispatch],
+  );
+  const goBack = async (item: Own, number: number, keepFiles: boolean) => {
+    setOverlay(null);
+    if (!activeId || !snapshot) return;
+    const back = await attempt(api.goBack(activeId, number, item.text, keepFiles));
+    if (!back) return;
+    const files = back.files.length > 0 ? `Put back: ${back.files.join(", ")}.` : "";
+    dispatch({
+      type: "wentBack",
+      opened: back.opened,
+      message: { text: item.text, images: item.images },
+      note: [files, ...back.notes].filter(Boolean).join("\n"),
+    });
+    setWentBack((times) => times + 1);
+    void readInspector(activeId);
+    // The copy is new on the list.
+    readProject(snapshot.workspace).catch(() => {});
+  };
+  const fork = async () => {
+    if (!activeId) return;
+    const opened = await attempt(api.forkSession(activeId));
+    if (opened) dispatch({ type: "opened", opened, show: true });
+  };
+  const exportSession = async () => {
+    if (!activeId || !snapshot) return;
+    const path = await attempt(pickExportFile(titleOf(snapshot)));
+    if (path) await attempt(api.exportSession(activeId, path));
+  };
+  const rename = async (name: string) => {
+    if (!activeId || !snapshot) return;
+    await attempt(api.renameSession(snapshot.workspace, activeId, name));
+    readProject(snapshot.workspace).catch(() => {});
+  };
+  const trust = async () => {
+    if (!activeId) return;
+    const opened = await attempt(api.trustWorkspace(activeId));
+    if (opened) dispatch({ type: "opened", opened, show: false });
+    void readInspector(activeId);
+  };
+  const answerApproval = (requestId: number, choice: ApprovalChoice) => {
+    dispatch({ type: "answered", requestId });
+    void attempt(api.answerApproval(requestId, choice));
+  };
+  const answerQuestion = (requestId: number, answer: string | null) => {
+    dispatch({ type: "answered", requestId });
+    void attempt(api.answerQuestion(requestId, answer));
+  };
+
+  const approval = state.approvals.find((ask) => ask.sessionId === activeId);
+  const question = state.questions.find((ask) => ask.sessionId === activeId);
+  const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
+  const connect = useCallback((wanted?: string) => {
+    setOverlay({ kind: "settings", section: "models", wanted });
+  }, []);
+  const openModels = useCallback(() => connect(), [connect]);
+  const searchSessions = useCallback(
+    (words: string) => (activePath ? api.searchSessions(activePath, words) : Promise.resolve([])),
+    [activePath],
   );
 
+  /** Whether settings were changed that the open session does not follow yet. */
+  const isBehind = useRef(false);
+  const closeSettings = async () => {
+    setOverlay(null);
+    if (!isBehind.current) return;
+    isBehind.current = false;
+    // One that works follows with its next message.
+    if (activeId && !running) {
+      const opened = await attempt(api.renewSession(activeId));
+      if (opened) dispatch({ type: "opened", opened, show: false });
+      void readInspector(activeId);
+    }
+    void attempt(readModels());
+  };
+
   return (
-    <div className="flex h-full w-full overflow-hidden">
-      <Sidebar
-        workspaces={workspaces}
-        activeWorkspacePath={activeWorkspacePath}
-        activeSessionId={session?.sessionId ?? null}
-        running={Boolean(session?.running)}
-        theme={theme}
-        onThemeChange={setTheme}
-        onOpenFolder={() => void handleOpenFolder()}
-        onSelectWorkspace={(p) => void handleSelectWorkspace(p)}
-        onNewSession={() => void handleNewSession()}
-        onResumeSession={(id) => void handleResumeSession(id)}
-        onOpenAuth={() => setAuthOpen(true)}
-      />
-
-      <main className="flex-1 min-w-0 flex flex-col h-full">
-        {/* Top workspace bar */}
-        <header
-          data-tauri-drag-region
-          className="flex items-center justify-between px-5 pt-3 pb-2.5 shrink-0 border-b border-k-border bg-k-surface"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-sm truncate">
-              {workspaces.find((w) => w.path === activeWorkspacePath)?.name ?? "Kestrel Desktop"}
-            </span>
-            {session && <Badge tone="accent">{session.permissionMode}</Badge>}
-            {session && <Badge>{session.turnsCompleted} turns</Badge>}
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setInspectorOpen((v) => !v)}
-            title="Toggle Inspector"
-          >
-            {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-          </Button>
-        </header>
-
-        <ChatView
-          items={activeItems}
-          running={Boolean(session?.running)}
-          statusDetail={statusDetail}
-          pendingApproval={pendingApproval}
-          pendingQuestion={pendingQuestion}
-          onDecideApproval={(id, choice) => void handleDecideApproval(id, choice)}
-          onAnswerQuestion={(id, ans) => void handleAnswerQuestion(id, ans)}
-          hasWorkspace={Boolean(activeWorkspacePath)}
-          onOpenFolder={() => void handleOpenFolder()}
-        />
-
-        <Composer
-          session={session}
-          commands={inspector?.commands ?? []}
-          onLookupFiles={lookupFiles}
-          onSend={(p, imgs) => void handleSend(p, imgs)}
-          onSteer={(m) => void handleSteer(m)}
-          onQueue={(m, imgs) => void handleQueue(m, imgs)}
-          onStop={() => void handleStop()}
-          onModeChange={(m) => void handleModeChange(m)}
-          onThinkingChange={(l) => void handleThinkingChange(l)}
-          onOpenPalette={() => setPaletteOpen(true)}
-        />
-      </main>
-
-      {inspectorOpen && (
-        <Inspector
-          data={inspector}
-          onRefresh={() => {
-            if (session) void refreshInspector(session.sessionId);
-          }}
-          onUndo={() => void handleUndo()}
+    <div className="flex h-full overflow-hidden">
+      {projects.length > 0 && (
+        <Sidebar
+          projects={projects}
+          active={project}
+          desk={state}
+          onOpenFolder={() => void openFolder()}
+          onSelectProject={(path) => void newSession(path)}
+          onForgetProject={forget}
+          onNewSession={() => activePath && void newSession(activePath)}
+          onOpenSession={(id) =>
+            activePath && void show(activePath, (path) => api.openSession(path, id))
+          }
+          onSearch={searchSessions}
+          onOpenSettings={() =>
+            setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
+          }
         />
       )}
+      {projects.length === 0 && (
+        <Welcome
+          hasKey={providers.some((p) => p.hasCredentials)}
+          onOpenFolder={() => void openFolder()}
+          onOpenKeys={openModels}
+        />
+      )}
+      {projects.length > 0 && (
+        <main className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-k-lg bg-k-surface shadow-k-sm">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <SessionHeader
+              key={activeId}
+              view={view}
+              panelOpen={panelOpen}
+              onTogglePanel={() => setPanelOpen(!panelOpen)}
+              onRename={(name) => void rename(name)}
+              onFork={() => void fork()}
+              onExport={() => void exportSession()}
+            />
+            {openError && project && (
+              <div className="flex flex-1 flex-col items-start justify-center gap-4 px-[12%]">
+                <h2 className="text-k-hero leading-tight font-semibold">
+                  {projectName(project)} could not be opened
+                </h2>
+                <p className="can-select max-w-[70ch] whitespace-pre-wrap text-k-muted">{openError}</p>
+                <Button variant="primary" onClick={() => void newSession(project.path)}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {view && snapshot && (
+              <>
+                {view.items.length === 0 && !running ? (
+                  <FirstMessage
+                    project={project ? projectName(project) : "this project"}
+                    onChoose={(text) => setDraft({ ...(state.drafts[view.snapshot.sessionId] ?? EMPTY_DRAFT), text })}
+                  />
+                ) : (
+                  <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
+                )}
+                <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-8 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[760px]" aria-live="polite">
+                  {snapshot.untrustedSettings.length > 0 && (
+                    <div className="k-notice">
+                      <p>
+                        This project comes with settings that Kestrel leaves out until you trust it:{" "}
+                        {snapshot.untrustedSettings.join(", ")}.
+                      </p>
+                      <Button size="sm" disabled={running} onClick={() => void trust()}>
+                        Trust these settings
+                      </Button>
+                    </div>
+                  )}
+                  {approval && (
+                    <ApprovalCard
+                      key={approval.requestId}
+                      actionSummary={approval.actionSummary}
+                      alwaysLabel={approval.alwaysLabel}
+                      saveLabel={approval.saveLabel}
+                      onDecide={(choice) => answerApproval(approval.requestId, choice)}
+                    />
+                  )}
+                  {question && (
+                    <QuestionCard
+                      key={question.requestId}
+                      text={question.text}
+                      options={question.options}
+                      server={question.server ?? undefined}
+                      url={question.url ?? undefined}
+                      onOpenPage={(url) => void attempt(openPage(url))}
+                      onAnswer={(answer) => answerQuestion(question.requestId, answer)}
+                    />
+                  )}
+                </div>
+                <Composer
+                  key={wentBack}
+                  view={view}
+                  draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
+                  commands={details?.commands ?? []}
+                  cannotSee={model?.supportsVision === false}
+                  onDraft={setDraft}
+                  onLookupFiles={lookupFiles}
+                  onSend={(steer) => void send(steer)}
+                  onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}
+                  onStop={() => void attempt(api.stopTurn(snapshot.sessionId))}
+                  onModeChange={(mode) => void change(api.setPermissionMode(snapshot.sessionId, mode))}
+                  onThinkingChange={(level) =>
+                    void change(api.setThinkingLevel(snapshot.sessionId, level))
+                  }
+                  onChooseModel={() => setOverlay({ kind: "palette" })}
+                  onShowContext={() => {
+                    setTab("context");
+                    setPanelOpen(true);
+                  }}
+                  runningTasks={runningTasks}
+                  onShowTasks={() => {
+                    setTab("tasks");
+                    setPanelOpen(true);
+                  }}
+                  onProblem={(text) => dispatch({ type: "failed", text })}
+                />
+              </>
+            )}
+          </div>
+          {panelOpen && view && snapshot && (
+            <Inspector
+              view={view}
+              data={details}
+              tasks={tasks}
+              tab={tab}
+              onTab={setTab}
+              onUndo={() => void undo()}
+              onStopTask={(id) => void stopTask(id)}
+              onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
+              onLoadUsage={loadUsage}
+              onOpenSettings={(section) => setOverlay({ kind: "settings", section })}
+            />
+          )}
+        </main>
+      )}
 
-      <AuthModal
-        open={authOpen}
-        providers={providers}
-        onClose={() => setAuthOpen(false)}
-        onSaveKey={async (provider, key) => {
-          await kestrelApi.authSave(provider, key);
-          await refreshAuthAndModels(session?.sessionId);
-        }}
-        onRemoveKey={async (provider) => {
-          await kestrelApi.authRemove(provider);
-          await refreshAuthAndModels(session?.sessionId);
-        }}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        models={models}
-        commands={inspector?.commands ?? []}
-        activeModel={session?.model ?? null}
-        onClose={() => setPaletteOpen(false)}
-        onSelectModel={(spec) => void handleSwitchModel(spec)}
-        onSelectCommand={(name) => void handleSend(`/${name}`, [])}
-      />
+      {state.failures.length > 0 && (
+        <div role="alert" className="fixed top-3 left-1/2 z-40 flex w-[min(560px,90vw)] -translate-x-1/2 flex-col gap-2">
+          {state.failures.map((failure) => (
+            <div key={failure.id} className="k-notice k-notice-bad flex-nowrap! shadow-k-md">
+              <p className="can-select">{failure.text}</p>
+              <IconButton label="Close" onClick={() => dispatch({ type: "dismissed", id: failure.id })}>
+                <CloseIcon />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+      {overlay?.kind === "settings" && (
+        <SettingsDialog
+          section={overlay.section}
+          onSection={(section) => setOverlay({ kind: "settings", section })}
+          workspace={openError ? null : activePath}
+          projectName={project ? projectName(project) : ""}
+          theme={theme}
+          onTheme={setTheme}
+          providers={providers}
+          models={models}
+          wanted={overlay.wanted ?? null}
+          onConnected={readModels}
+          onChanged={() => {
+            isBehind.current = true;
+          }}
+          onClose={() => void closeSettings()}
+        />
+      )}
+      {overlay?.kind === "goBack" && (
+        <GoBackDialog
+          onGoBack={(keepFiles) => void goBack(overlay.item, overlay.number, keepFiles)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "palette" && snapshot && (
+        <CommandPalette
+          models={models}
+          commands={details?.commands ?? []}
+          activeModel={snapshot.nextModel ?? snapshot.model}
+          onClose={() => setOverlay(null)}
+          onSelectModel={(spec) => void change(api.switchModel(snapshot.sessionId, spec))}
+          onNeedsKey={connect}
+          onSelectCommand={(name) => setDraft({ ...EMPTY_DRAFT, text: `/${name} ` })}
+        />
+      )}
     </div>
   );
 }

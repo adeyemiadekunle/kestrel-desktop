@@ -1,14 +1,37 @@
-# `@kestrel-code/ui`
+# @kestrel-code/ui
 
-Shared design system for **Kestrel Desktop** and the **Kestrel Browser Demo** (`examples/wasm-vite`).
+The design system of [Kestrel Desktop](https://github.com/adeyemiadekunle/kestrel-desktop). Its colors are those of a kestrel, and of the sky it hovers in.
 
-## Two-Layer Architecture
+| Color | Its one job |
+|---|---|
+| `sky` | The frame of the window, around the work |
+| `surface` | The sheet that the work is on |
+| `accent`, the rufous back | The one thing to do next, and the bird |
+| `slate`, the blue-grey head | What is chosen, and links |
+| `signal`, the yellow ring of the eye | Kestrel waits for the user. Nothing else is yellow |
+| `good`, `warn`, `bad` | How something went |
 
-1. **Framework-agnostic Core** (zero React dependency — ideal for `examples/wasm-vite` and vanilla TS/WebViews):
-   - `@kestrel-code/ui/tokens.css` — Kestrel slate-sky & warm terracotta tokens (`light`, `dark`, `system`), plus compatibility aliases (`--sky`, `--back`, `--accent`, etc.).
-   - `@kestrel-code/ui/tailwind.css` — Tailwind CSS v4 `@theme` mapping (`bg-k-surface`, `text-k-accent`, `border-k-border`, `rounded-k-md`, `shadow-k-lg`, etc.).
-   - `@kestrel-code/ui/components.css` — Shared styles for buttons, badges, cards, tool/thinking blocks, unified diffs, context meters, and the animated Kestrel bird mark.
-   - `@kestrel-code/ui/core` — Unified diff parser (`parseUnifiedDiff`), theme controller (`applyTheme`, `readStoredTheme`), brand constants, and `kestrelBirdSvg()`.
+Text in the monospaced font is code, a path or a command. Labels are in sentence case, and buttons say what they do. A step is one line on the *trail*, the line that shows what Kestrel did in its order, with the bird at its end while it works.
 
-2. **React Primitives** (`@kestrel-code/ui/react`, optional peer dependency `react >= 18`):
-   - `KestrelMark`, `Button`, `Badge`, `ToolCard`, `ThinkingBlock`, `DiffView`, `ContextMeter`, `ApprovalCard`, `QuestionCard`, `ThemeToggle`.
+## Use it
+
+Without a framework:
+
+```css
+@import "@kestrel-code/ui/tokens.css";
+@import "@kestrel-code/ui/components.css";
+```
+
+With Tailwind CSS 4, which gets utilities such as `bg-k-surface`, `text-k-muted` and `rounded-k-md`:
+
+```css
+@import "tailwindcss";
+@import "@kestrel-code/ui/tokens.css";
+@import "@kestrel-code/ui/tailwind.css";
+@import "@kestrel-code/ui/components.css" layer(components);
+```
+
+- `@kestrel-code/ui/core` needs no framework: `parseUnifiedDiff`, `applyTheme`, `readStoredTheme`, `kestrelBirdSvg`, `KESTREL_PALETTE`, and what formats tokens, costs and times.
+- `@kestrel-code/ui/react` has `Button`, `IconButton`, `Select`, `Switch`, `Badge`, `Tabs`, `Dialog`, `Trail`, `ToolCard`, `ThinkingBlock`, `DiffView`, `ContextMeter`, `ApprovalCard`, `QuestionCard`, `ThemeToggle` and `KestrelMark`.
+
+The theme follows the system. `data-theme="light"` or `"dark"` on the `html` element overrides it. The tests check that all text can be read in both.
