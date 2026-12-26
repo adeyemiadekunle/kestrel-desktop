@@ -13,3 +13,4 @@ export * from "./ThinkingBlock.js";
 export * from "./ToolCard.js";
 export * from "./Trail.js";
 export { ChevronIcon, CloseIcon } from "./icons.js";
+export { Switch, type SwitchProps } from "./Switch.js";

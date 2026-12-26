@@ -185,6 +185,36 @@
 .k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 20%, transparent); }
 .k-row[aria-current="true"] { font-weight: 600; }
 
+/* On or off */
+.k-switch {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--k-border-strong);
+  border-radius: 10px;
+  background: var(--k-surface);
+  cursor: pointer;
+  transition: background 120ms var(--k-ease);
+}
+.k-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--k-border-strong);
+  transition: transform 120ms var(--k-ease);
+}
+.k-switch:checked { border-color: var(--k-slate); background: var(--k-slate); }
+.k-switch:checked::before { transform: translateX(14px); background: var(--k-surface); }
+.k-switch:focus-visible { outline: 2px solid var(--k-slate); outline-offset: 2px; }
+.k-switch:disabled { opacity: 0.5; cursor: default; }
+
 /* Tabs */
 .k-tabs { display: flex; gap: 16px; }
 .k-tab {

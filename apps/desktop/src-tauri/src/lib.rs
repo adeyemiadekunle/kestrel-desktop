@@ -95,9 +95,23 @@ pub fn run() {
             commands::open_interactions,
             commands::answer_approval,
             commands::answer_question,
+            commands::search_sessions,
+            commands::renew_session,
+            commands::get_settings,
+            commands::change_settings,
+            commands::show_in_folder,
+            commands::sign_in_to_server,
+            commands::try_server,
             commands::auth_status,
             commands::auth_save,
             commands::auth_remove,
+            commands::provider_sign_in,
+            commands::set_provider_place,
+            commands::provider_models,
+            commands::github_status,
+            commands::github_start,
+            commands::github_finish,
+            commands::github_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("Kestrel Desktop could not be started")

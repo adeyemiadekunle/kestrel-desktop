@@ -1,12 +1,11 @@
-import type { ThemeMode } from "@kestrel-code/ui/core";
-import { Button, IconButton, KestrelMark, ThemeToggle } from "@kestrel-code/ui/react";
-import { ChevronsUpDown, FolderOpen, FolderX, KeyRound, SquarePen } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import { Button, IconButton, KestrelMark } from "@kestrel-code/ui/react";
+import { ChevronsUpDown, FolderOpen, FolderX, Settings, SquarePen } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
 import { isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
 import { usePopover } from "../lib/usePopover";
-import type { WorkspaceSummary } from "../types";
+import type { FoundInSession, WorkspaceSummary } from "../types";
 
 export interface Project {
   path: string;
@@ -22,23 +21,44 @@ export interface SidebarProps {
   projects: Project[];
   active: Project | null;
   desk: DeskState;
-  theme: ThemeMode;
-  onThemeChange: (mode: ThemeMode) => void;
   onOpenFolder: () => void;
   onSelectProject: (path: string) => void;
   onForgetProject: (path: string) => void;
   onNewSession: () => void;
   onOpenSession: (sessionId: string) => void;
-  onOpenKeys: () => void;
+  /** Finds sessions by what was said in them. */
+  onSearch: (words: string) => Promise<FoundInSession[]>;
+  onOpenSettings: () => void;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { active, desk, theme, onThemeChange, onNewSession, onOpenSession, onOpenKeys } = props;
+  const { active, desk, onNewSession, onOpenSession, onSearch, onOpenSettings } = props;
   const [query, setQuery] = useState("");
   const saved = active?.summary?.sessions;
   const path = active?.path ?? "";
   const groups = useMemo(() => sessionGroups(saved ?? [], desk, path, query), [saved, desk, path, query]);
   const waiting = waitingSessions(desk);
+
+  const [found, setFound] = useState<FoundInSession[]>([]);
+  useEffect(() => {
+    setFound([]);
+    // A letter or two are in every session.
+    if (query.trim().length < 3) return;
+    let isLate = false;
+    const timer = window.setTimeout(() => {
+      onSearch(query).then(
+        (list) => !isLate && setFound(list),
+        () => {},
+      );
+    }, 250);
+    return () => {
+      isLate = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, onSearch]);
+  const byTitle = new Set(groups.flatMap((group) => group.rows.map((row) => row.id)));
+  const bySaid = found.filter((session) => !byTitle.has(session.id));
+  const titles = new Map(saved?.map((session) => [session.id, session.title]));
 
   return (
     <nav aria-label="Projects and sessions" className="flex w-[248px] shrink-0 flex-col">
@@ -90,16 +110,37 @@ export function Sidebar(props: SidebarProps) {
             })}
           </section>
         ))}
-        {active && groups.length === 0 && query && (
-          <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in its title.</p>
+        {bySaid.length > 0 && (
+          <section aria-label="Said in the session">
+            <h3 className="px-2 pt-3 pb-1 text-k-small text-k-muted">Said in the session</h3>
+            {bySaid.map((session) => (
+              <button
+                key={session.id}
+                type="button"
+                className="k-row"
+                aria-current={session.id === desk.activeId}
+                title={session.excerpt}
+                onClick={() => onOpenSession(session.id)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{titles.get(session.id) || "Untitled session"}</span>
+                  <span className="block truncate text-k-small font-normal text-k-muted">
+                    {session.excerpt}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </section>
+        )}
+        {active && groups.length === 0 && bySaid.length === 0 && query && (
+          <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in it.</p>
         )}
       </div>
       <div className="flex items-center justify-between px-3 py-2">
-        <Button variant="ghost" size="sm" onClick={onOpenKeys}>
-          <KeyRound size={14} />
-          API keys
+        <Button variant="ghost" size="sm" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
+          <Settings size={14} />
+          Settings
         </Button>
-        <ThemeToggle mode={theme} onChange={onThemeChange} />
       </div>
     </nav>
   );
@@ -113,7 +154,7 @@ function ProjectMenu({
   onOpenFolder,
   onSelectProject,
   onForgetProject,
-}: SidebarProps & { waiting: Set<string> }) {
+}: Omit<SidebarProps, "onSearch" | "onOpenSettings"> & { waiting: Set<string> }) {
   const menu = usePopover<HTMLDivElement>();
   const waitsIn = (path: string) =>
     [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);

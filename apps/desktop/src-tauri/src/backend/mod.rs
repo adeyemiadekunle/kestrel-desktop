@@ -6,26 +6,27 @@
 
 pub mod approvals;
 pub mod events;
+pub mod github;
 mod history;
 mod project;
+mod providers;
 mod session;
+pub mod settings;
 pub mod types;
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use approvals::{
     ApprovalChoice, DesktopApprovalHandler, InteractionBroker, InteractionEmitter, OpenInteractions,
 };
 use events::EventForwarder;
-use kestrel::config::NO_MODEL;
-use kestrel::llm::capabilities::{ModelCapabilities, ModelSpec, ProviderKind};
-use kestrel::llm::has_provider_credentials;
+use github::GitHub;
 use kestrel::plugins::TrustedPluginsStore;
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
 use kestrel_sdk::{
-    CatalogItem, HarnessConfig, HeadlessHarness, PermissionMode, Session, ThinkingLevel,
-    UsageReport,
+    HarnessConfig, HeadlessHarness, PermissionMode, Session, ThinkingLevel, UsageReport,
 };
 use session::ManagedSession;
+use settings::{Place, SettingsChange, SettingsView};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -73,9 +74,34 @@ pub trait EngineBackend: Send + Sync {
     fn open_interactions(&self) -> OpenInteractions;
     fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool;
     fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool;
-    fn auth_status(&self) -> Result<Vec<ProviderAuthStatus>>;
-    fn auth_save(&self, provider: &str, api_key: &str, base_url: Option<&str>) -> Result<String>;
-    fn auth_remove(&self, provider: &str, base_url: Option<&str>) -> Result<usize>;
+    /// The sessions of a project in which all of these words were said.
+    fn search_sessions(&self, workspace: &Path, words: &str) -> Result<Vec<FoundInSession>>;
+    /// Uses the settings as they are now, if they have changed.
+    fn renew_session(&self, session_id: &str) -> Result<OpenedSession>;
+    fn settings(&self, workspace: &Path) -> Result<SettingsView>;
+    fn settings_file(&self, workspace: &Path) -> PathBuf;
+    fn change_settings(&self, workspace: &Path, change: SettingsChange) -> Result<SettingsView>;
+    /// Lets the user sign in to an MCP server in their browser, and waits for that.
+    fn sign_in(&self, workspace: &Path, server: &str) -> Result<()>;
+    /// Starts an MCP server, and says what it offers or why it does not work.
+    fn try_server(&self, workspace: &Path, server: &str) -> Result<Vec<String>>;
+    fn auth_status(&self) -> Vec<ProviderAuthStatus>;
+    /// `address` is for a server of its own. With `check`, only a key that works is saved.
+    fn auth_save(
+        &self,
+        provider: &str,
+        key: &str,
+        address: Option<&str>,
+        check: bool,
+    ) -> Result<()>;
+    fn auth_remove(&self, provider: &str) -> Result<()>;
+    /// Lets the user sign in with their browser, and waits for that.
+    fn provider_sign_in(&self, provider: &str) -> Result<()>;
+    /// Says where the user's models are, such as in which region.
+    fn set_provider_place(&self, provider: &str, value: &str) -> Result<()>;
+    /// All models that the provider has for this user.
+    fn provider_models(&self, provider: &str) -> Result<Vec<ModelCatalogItem>>;
+    fn github(&self) -> &GitHub;
 }
 
 /// Where the settings come from. The defaults are those of the user.
@@ -96,6 +122,7 @@ pub struct EmbeddedKestrelBackend {
     interactions: Arc<dyn InteractionEmitter>,
     events: Arc<dyn EventForwarder>,
     options: BackendOptions,
+    github: GitHub,
 }
 
 impl EmbeddedKestrelBackend {
@@ -119,11 +146,13 @@ impl EmbeddedKestrelBackend {
             interactions,
             events,
             options,
+            github: GitHub::default(),
         })
     }
 
     /// Stops all work, waits a moment until it is saved, and ends the MCP servers and commands.
     pub fn shutdown(&self) {
+        self.github.cancel();
         let sessions = std::mem::take(&mut *self.sessions());
         for session in sessions.values() {
             session.stop();
@@ -265,26 +294,6 @@ fn canonical(path: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
-fn parse_provider(name: &str) -> Result<ProviderKind> {
-    let mut all = ProviderKind::all().iter().copied();
-    all.find(|p| p.as_str().eq_ignore_ascii_case(name.trim()))
-        .ok_or_else(|| anyhow!("unknown provider '{name}'"))
-}
-
-fn catalog_item(item: CatalogItem) -> ModelCatalogItem {
-    let spec = ModelSpec::parse(&item.spec);
-    let caps = ModelCapabilities::infer(&spec);
-    ModelCatalogItem {
-        provider: spec.provider.as_str().to_string(),
-        context_window: item.context_window,
-        supports_vision: caps.supports_vision,
-        supports_thinking: caps.supports_thinking,
-        has_credentials: has_provider_credentials(spec.provider),
-        notes: item.notes,
-        spec: item.spec,
-    }
-}
-
 impl EngineBackend for EmbeddedKestrelBackend {
     fn open_workspace(&self, path: &Path) -> Result<WorkspaceSummary> {
         let folder = canonical(path)?;
@@ -329,10 +338,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
             .cloned()
             .collect();
         for other in same_project {
-            let earlier = (!other.is_blank())
-                .then(|| Session::find(&folder, &other.id))
-                .transpose()?;
-            other.replace_agent(self.build(&folder, earlier)?.0)?;
+            self.renew(&other)?;
         }
         Ok(opened(&session))
     }
@@ -346,7 +352,10 @@ impl EngineBackend for EmbeddedKestrelBackend {
             .find(|s| s.workspace == folder && s.is_blank())
             .cloned();
         let session = match blank {
-            Some(session) => session,
+            Some(session) => {
+                self.renew_if_stale(&session)?;
+                session
+            }
             None => {
                 let (agent, model) = self.build(&folder, None)?;
                 self.add(agent, model)
@@ -359,6 +368,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
         let folder = canonical(workspace)?;
         let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(session) = self.session(session_id) {
+            self.renew_if_stale(&session)?;
             return Ok(opened(&session));
         }
         let earlier = Session::find(&folder, session_id)?;
@@ -408,6 +418,10 @@ impl EngineBackend for EmbeddedKestrelBackend {
         steer: bool,
     ) -> Result<Delivery> {
         let session = self.session(session_id)?;
+        if session.is_stale() {
+            let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            self.renew_if_stale(&session)?;
+        }
         ensure!(
             !text.trim().is_empty() || !images.is_empty(),
             "there is nothing to send"
@@ -498,8 +512,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
             Some(session) => session.config().all_models(),
             None => HarnessConfig::default().all_models(),
         };
-        let models = models.into_iter().filter(|item| item.spec != NO_MODEL);
-        Ok(models.map(catalog_item).collect())
+        Ok(providers::known(models))
     }
 
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>> {
@@ -518,50 +531,147 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.broker.resolve_question(request_id, answer)
     }
 
-    fn auth_status(&self) -> Result<Vec<ProviderAuthStatus>> {
-        let has_key = |provider: &ProviderKind| {
-            !matches!(
-                provider,
-                ProviderKind::Ollama
-                    | ProviderKind::Command
-                    | ProviderKind::Mock
-                    | ProviderKind::OpenAiResponses
-            )
-        };
-        let all = ProviderKind::all().iter().copied().filter(has_key);
-        Ok(all
-            .map(|provider| {
-                let base = provider.default_base_url();
-                let saved = base.and_then(|url| kestrel::credentials::find(provider, url));
-                ProviderAuthStatus {
-                    provider: provider.as_str().to_string(),
-                    has_credentials: has_provider_credentials(provider),
-                    saved_location: saved.map(|key| key.location),
-                    default_base_url: base.map(str::to_string),
-                }
+    fn search_sessions(&self, workspace: &Path, words: &str) -> Result<Vec<FoundInSession>> {
+        let found = Session::search(&canonical(workspace)?, words)?.into_iter();
+        Ok(found
+            .map(|found| FoundInSession {
+                id: found.session.id,
+                excerpt: found.excerpt,
             })
             .collect())
     }
 
-    fn auth_save(&self, provider: &str, api_key: &str, base_url: Option<&str>) -> Result<String> {
-        let kind = parse_provider(provider)?;
-        let key = kestrel::credentials::clean_key(api_key)?;
-        let Some(url) = base_url.or_else(|| kind.default_base_url()) else {
-            bail!("{provider} needs the address of its server too");
-        };
-        let saved = kestrel::credentials::save(kind, url, &key)?;
-        self.renew_keys();
-        Ok(saved.location)
+    fn renew_session(&self, session_id: &str) -> Result<OpenedSession> {
+        let session = self.session(session_id)?;
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        self.renew_if_stale(&session)?;
+        Ok(opened(&session))
     }
 
-    fn auth_remove(&self, provider: &str, base_url: Option<&str>) -> Result<usize> {
-        let removed = kestrel::credentials::remove(parse_provider(provider)?, base_url)?;
+    fn settings(&self, workspace: &Path) -> Result<SettingsView> {
+        self.place(&canonical(workspace)?)?.view()
+    }
+
+    fn settings_file(&self, workspace: &Path) -> PathBuf {
+        let own = || HarnessConfig::default_user_config_path(workspace, false);
+        self.options.config_path.clone().unwrap_or_else(own)
+    }
+
+    fn change_settings(&self, workspace: &Path, change: SettingsChange) -> Result<SettingsView> {
+        let folder = canonical(workspace)?;
+        self.place(&folder)?.change(change)?;
+        self.settings_changed();
+        self.settings(&folder)
+    }
+
+    fn sign_in(&self, workspace: &Path, server: &str) -> Result<()> {
+        let folder = canonical(workspace)?;
+        let options = kestrel::mcp::keys::LoginOptions {
+            no_verify: false,
+            // There is no terminal to type a key into.
+            force_oauth: true,
+            force_token: false,
+            no_browser: false,
+        };
+        kestrel::mcp::keys::login(&self.place(&folder)?.config, server, options)?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    fn try_server(&self, workspace: &Path, server: &str) -> Result<Vec<String>> {
+        let folder = canonical(workspace)?;
+        let config = self.place(&folder)?.config;
+        let wanted = config.mcp_servers.iter().find(|s| s.name == server);
+        let wanted = wanted.context("this server is gone")?.clone();
+        let lines = kestrel::mcp::keys::try_out(&config, wanted);
+        // The first two are its name and its address.
+        let lines = lines.iter().skip(2).map(|line| line.trim().to_string());
+        Ok(lines.collect())
+    }
+
+    fn auth_status(&self) -> Vec<ProviderAuthStatus> {
+        providers::all()
+    }
+
+    fn auth_save(
+        &self,
+        provider: &str,
+        key: &str,
+        address: Option<&str>,
+        check: bool,
+    ) -> Result<()> {
+        providers::save_key(provider, key, address, check)?;
         self.renew_keys();
-        Ok(removed.len())
+        Ok(())
+    }
+
+    fn auth_remove(&self, provider: &str) -> Result<()> {
+        providers::remove_key(provider)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn provider_sign_in(&self, provider: &str) -> Result<()> {
+        providers::sign_in(provider)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn set_provider_place(&self, provider: &str, value: &str) -> Result<()> {
+        providers::set_place(provider, value)?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    fn provider_models(&self, provider: &str) -> Result<Vec<ModelCatalogItem>> {
+        providers::models(provider)
+    }
+
+    fn github(&self) -> &GitHub {
+        &self.github
     }
 }
 
 impl EmbeddedKestrelBackend {
+    fn place<'a>(&self, workspace: &'a Path) -> Result<Place<'a>> {
+        let own = self.options.config_path.as_deref();
+        let trust_store = &self.options.trust_store;
+        let trust_store = trust_store.clone();
+        let config = HarnessConfig::load_with_trust(own, workspace, &self.trust())?;
+        Ok(Place {
+            file: self.settings_file(workspace),
+            workspace,
+            first_mode: self.first_mode(workspace, &config),
+            config,
+            plugin_trust: TrustedPluginsStore::new(
+                trust_store.unwrap_or_else(TrustedPluginsStore::default_path),
+            ),
+        })
+    }
+
+    /// Open sessions follow the new settings the next time they are used.
+    fn settings_changed(&self) {
+        for session in self.sessions().values() {
+            session.mark_stale();
+        }
+    }
+
+    fn renew_if_stale(&self, session: &ManagedSession) -> Result<()> {
+        // A command in the background would end with the old agent.
+        if !session.is_stale() || session.is_running() || session.has_background_work() {
+            return Ok(());
+        }
+        self.renew(session)
+    }
+
+    fn renew(&self, session: &ManagedSession) -> Result<()> {
+        let earlier = (!session.is_blank())
+            .then(|| Session::find(&session.workspace, &session.id))
+            .transpose()?;
+        let (agent, model) = self.build(&session.workspace, earlier)?;
+        session.replace_agent(agent, model)
+    }
+
     /// Sessions that are open already use a key from now on, too.
     fn renew_keys(&self) {
         let sessions: Vec<_> = self.sessions().values().cloned().collect();

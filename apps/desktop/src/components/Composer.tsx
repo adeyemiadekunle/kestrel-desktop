@@ -303,25 +303,29 @@ export function Composer(props: ComposerProps) {
               onChange={(mode) => props.onModeChange(mode as PermissionMode)}
             />
             <div className="flex-1" />
-            {running && (
-              <Button size="sm" disabled={stopping} onClick={onStop} title="Stop (Esc)">
-                <Square size={11} fill="currentColor" />
-                Stop
-              </Button>
-            )}
             {running && canSend && (
-              <Button size="sm" onClick={() => send(false)} title="Send it once this turn is over (Tab)">
-                Queue
-              </Button>
+              <span className="text-k-small text-k-muted">Enter to add, Tab to queue</span>
             )}
-            <IconButton
-              label={running ? "Send, for Kestrel’s next step (Enter)" : "Send (Enter)"}
-              variant="primary"
-              disabled={!canSend}
-              onClick={() => send(true)}
-            >
-              <ArrowUp size={16} strokeWidth={2.5} />
-            </IconButton>
+            {/* One place for both, as only one of them makes sense at a time. */}
+            {running ? (
+              <IconButton
+                label="Stop (Esc)"
+                variant="primary"
+                disabled={stopping}
+                onClick={onStop}
+              >
+                <Square size={12} fill="currentColor" />
+              </IconButton>
+            ) : (
+              <IconButton
+                label="Send (Enter)"
+                variant="primary"
+                disabled={!canSend}
+                onClick={() => send(true)}
+              >
+                <ArrowUp size={16} strokeWidth={2.5} />
+              </IconButton>
+            )}
           </div>
         </div>
         <div className="flex justify-end pt-1">

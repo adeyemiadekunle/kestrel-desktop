@@ -199,7 +199,7 @@ const Entry = memo(function Entry({ item, root, onOpenKeys }: EntryProps) {
           <p className="whitespace-pre-wrap">{item.text}</p>
           {isAboutKeys(item.text) && (
             <Button size="sm" onClick={onOpenKeys}>
-              Open API keys
+              Open models
             </Button>
           )}
         </div>

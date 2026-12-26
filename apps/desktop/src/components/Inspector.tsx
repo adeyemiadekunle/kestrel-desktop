@@ -16,6 +16,7 @@ export interface InspectorProps {
   onUndo: () => void;
   onCompact: () => void;
   onLoadUsage: () => Promise<UsageReport>;
+  onOpenSettings: (section: "integrations" | "skills") => void;
 }
 
 const TABS: Array<{ id: InspectorTab; label: string }> = [
@@ -34,7 +35,7 @@ export function Inspector(props: InspectorProps) {
       <Tabs label="Changes and context" tabs={TABS} active={tab} onChange={onTab}>
         {tab === "changes" && <Changes {...props} />}
         {tab === "context" && <Context {...props} />}
-        {tab === "tools" && data && <Tools data={data} notes={view.snapshot.notes} />}
+        {tab === "tools" && data && <Tools data={data} notes={view.snapshot.notes} onOpenSettings={props.onOpenSettings} />}
       </Tabs>
     </aside>
   );
@@ -141,7 +142,11 @@ function Context({ view, data, onCompact, onLoadUsage }: InspectorProps) {
   );
 }
 
-function Tools({ data, notes }: { data: InspectorSnapshot; notes: string[] }) {
+function Tools({ data, notes, onOpenSettings }: {
+  data: InspectorSnapshot;
+  notes: string[];
+  onOpenSettings: InspectorProps["onOpenSettings"];
+}) {
   const problems = [...data.mcpProblems, ...notes];
   return (
     <div className="flex flex-col gap-7">
@@ -154,17 +159,17 @@ function Tools({ data, notes }: { data: InspectorSnapshot; notes: string[] }) {
           </div>
         </div>
       )}
-      <Section title="MCP servers" empty="None yet. Add them to kestrel.toml, in the project or for all projects.">
+      <Section title="MCP servers" empty="None yet." onManage={() => onOpenSettings("integrations")}>
         {data.mcpServers.map((server) => (
           <Line key={server.name} name={server.name} about={server.target} />
         ))}
       </Section>
-      <Section title="Skills" empty="None yet.">
+      <Section title="Skills" empty="None yet." onManage={() => onOpenSettings("skills")}>
         {data.skills.map((skill) => (
           <Line key={skill.name} name={skill.name} about={skill.description} badge={skill.source} />
         ))}
       </Section>
-      <Section title="Plugins" empty="None yet. Install them with kestrel plugin in a terminal.">
+      <Section title="Plugins" empty="None yet." onManage={() => onOpenSettings("integrations")}>
         {data.plugins.map((plugin) => (
           <Line
             key={plugin.name}
@@ -178,10 +183,20 @@ function Tools({ data, notes }: { data: InspectorSnapshot; notes: string[] }) {
   );
 }
 
-function Section(props: { title: string; empty: string; children: React.ReactNode[] }) {
+function Section(props: {
+  title: string;
+  empty: string;
+  onManage: () => void;
+  children: React.ReactNode[];
+}) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="font-semibold">{props.title}</h2>
+      <div className="k-between">
+        <h2 className="font-semibold">{props.title}</h2>
+        <Button variant="ghost" size="sm" onClick={props.onManage} aria-label={`Change ${props.title}`}>
+          Change
+        </Button>
+      </div>
       {props.children.length > 0 ? (
         <ul className="flex flex-col gap-2.5">{props.children}</ul>
       ) : (

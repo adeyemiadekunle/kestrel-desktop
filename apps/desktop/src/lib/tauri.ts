@@ -5,6 +5,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Delivery,
+  FoundInSession,
+  GitHubStatus,
   InspectorSnapshot,
   ModelCatalogItem,
   OpenedSession,
@@ -13,6 +15,8 @@ import type {
   PromptImage,
   ProviderAuthStatus,
   SessionSnapshot,
+  SettingsChange,
+  SettingsView,
   UndoneTurn,
   UsageReport,
   WorkspaceSummary,
@@ -55,10 +59,32 @@ export const api = {
     invoke<boolean>("answer_approval", { requestId, choice }),
   answerQuestion: (requestId: number, answer: string | null) =>
     invoke<boolean>("answer_question", { requestId, answer }),
+  searchSessions: (workspace: string, words: string) =>
+    invoke<FoundInSession[]>("search_sessions", { workspace, words }),
+  renewSession: (sessionId: string) => invoke<OpenedSession>("renew_session", { sessionId }),
+  getSettings: (workspace: string) => invoke<SettingsView>("get_settings", { workspace }),
+  changeSettings: (workspace: string, change: SettingsChange) =>
+    invoke<SettingsView>("change_settings", { workspace, change }),
+  showInFolder: (workspace: string, what: "settings" | "sessions") =>
+    invoke<void>("show_in_folder", { workspace, what }),
+  signInToServer: (workspace: string, server: string) =>
+    invoke<void>("sign_in_to_server", { workspace, server }),
+  tryServer: (workspace: string, server: string) =>
+    invoke<string[]>("try_server", { workspace, server }),
   authStatus: () => invoke<ProviderAuthStatus[]>("auth_status"),
-  authSave: (provider: string, apiKey: string, baseUrl: string | null) =>
-    invoke<string>("auth_save", { provider, apiKey, baseUrl }),
-  authRemove: (provider: string) => invoke<number>("auth_remove", { provider, baseUrl: null }),
+  /** With `check`, only a key that works is saved. */
+  authSave: (provider: string, key: string, check: boolean) =>
+    invoke<void>("auth_save", { provider, key, check }),
+  authRemove: (provider: string) => invoke<void>("auth_remove", { provider }),
+  providerSignIn: (provider: string) => invoke<void>("provider_sign_in", { provider }),
+  setProviderPlace: (provider: string, value: string) =>
+    invoke<void>("set_provider_place", { provider, value }),
+  providerModels: (provider: string) =>
+    invoke<ModelCatalogItem[]>("provider_models", { provider }),
+  githubStatus: () => invoke<GitHubStatus>("github_status"),
+  githubStart: () => invoke<{ code: string; page: string }>("github_start"),
+  githubFinish: () => invoke<GitHubStatus>("github_finish"),
+  githubCancel: () => invoke<void>("github_cancel"),
 };
 
 export async function pickFolder(): Promise<string | null> {

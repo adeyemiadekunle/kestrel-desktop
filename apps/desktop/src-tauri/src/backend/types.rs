@@ -175,6 +175,8 @@ pub struct McpSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalogItem {
     pub spec: String,
+    /// What to choose it by: the short name of a model that the user added, which knows its address.
+    pub choice: String,
     pub provider: String,
     pub context_window: usize,
     pub supports_vision: bool,
@@ -187,9 +189,23 @@ pub struct ModelCatalogItem {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuthStatus {
     pub provider: String,
+    /// Whether its models can be used.
     pub has_credentials: bool,
-    pub saved_location: Option<String>,
-    pub default_base_url: Option<String>,
+    /// Where the key or the sign-in comes from.
+    pub source: Option<String>,
+    /// Whether it is a key that Kestrel saved, and can remove.
+    pub is_saved: bool,
+    pub place: Option<ProviderPlace>,
+}
+
+/// Where the user's models are, such as in which region.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPlace {
+    pub variable: &'static str,
+    pub value: Option<String>,
+    /// Set in the environment, so that it cannot be changed here.
+    pub is_fixed: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -209,4 +225,12 @@ pub enum Delivery {
     Steered,
     /// It starts a turn once the running one is over.
     Queued,
+}
+
+/// A session in which something was said that the user looks for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundInSession {
+    pub id: String,
+    pub excerpt: String,
 }

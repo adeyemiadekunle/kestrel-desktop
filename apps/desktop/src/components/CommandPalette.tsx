@@ -1,7 +1,8 @@
 import { formatTokenCount } from "@kestrel-code/ui/core";
 import { Badge, Dialog } from "@kestrel-code/ui/react";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { modelName, providerName } from "../lib/names";
+import { modelName } from "../lib/names";
+import { providerName } from "../lib/providers";
 import { rank } from "../lib/suggest";
 import type { CommandSummary, ModelCatalogItem } from "../types";
 
@@ -11,7 +12,7 @@ export interface CommandPaletteProps {
   activeModel: string | null;
   onClose: () => void;
   onSelectModel: (spec: string) => void;
-  /** Called for a model that cannot be used before its company has a key. */
+  /** Called for a model whose provider is not connected yet. */
   onNeedsKey: (provider: string) => void;
   onSelectCommand: (name: string) => void;
 }
@@ -36,16 +37,16 @@ export function CommandPalette(props: CommandPaletteProps) {
   const rows = useMemo((): Row[] => {
     // Those that can be used right away come first.
     const usable = [...models].sort((a, b) => Number(b.hasCredentials) - Number(a.hasCredentials));
-    const modelRows = rank(usable, query, (m) => [modelName(m.spec), m.spec, m.notes]).map(
+    const modelRows = rank(usable, query, (m) => [modelName(m.spec), m.spec, m.choice, m.notes]).map(
       (model): Row => ({
-        id: model.spec,
+        id: model.choice,
         group: "Models",
         title: modelName(model.spec),
         about: `${providerName(model.provider)}, ${formatTokenCount(model.contextWindow)} tokens`,
         isCurrent: model.spec === activeModel,
-        badge: !model.hasCredentials && <Badge>needs a key</Badge>,
+        badge: !model.hasCredentials && <Badge>not connected</Badge>,
         choose: () =>
-          model.hasCredentials ? props.onSelectModel(model.spec) : props.onNeedsKey(model.provider),
+          model.hasCredentials ? props.onSelectModel(model.choice) : props.onNeedsKey(model.provider),
       }),
     );
     const typed = query.trim();
@@ -136,7 +137,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         ))}
         {rows.length === 0 && (
           <p className="px-2 py-3 text-k-muted">
-            Nothing found. To use a model that is not on the list, type its company and name, such as
+            Nothing found. To use a model that is not on the list, type its provider and name, such as
             openrouter/some-model.
           </p>
         )}

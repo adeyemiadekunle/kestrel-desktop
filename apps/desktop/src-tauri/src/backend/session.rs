@@ -19,7 +19,7 @@ use serde_json::json;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,9 @@ struct Live {
     changes: Changes,
     /// What the user chose, which can be the name of a model in the settings.
     model_choice: String,
+    /// What the user chose for this session alone.
+    mode_choice: Option<PermissionMode>,
+    thinking_choice: Option<Option<ThinkingLevel>>,
     snapshot: SessionSnapshot,
     messages: Vec<HydratedMessage>,
     details: SessionDetails,
@@ -73,6 +76,8 @@ pub struct ManagedSession {
     control: TurnControl,
     agent: Mutex<HeadlessHarness>,
     live: Mutex<Live>,
+    /// Whether the settings have changed since its agent was made.
+    is_stale: AtomicBool,
     events: Arc<dyn EventForwarder>,
 }
 
@@ -104,6 +109,8 @@ impl ManagedSession {
                 next_id: 1,
                 changes: Changes::default(),
                 model_choice,
+                mode_choice: None,
+                thinking_choice: None,
                 snapshot: seen.snapshot,
                 messages: seen.messages,
                 details: seen.details,
@@ -111,6 +118,7 @@ impl ManagedSession {
                 checkpoints: seen.checkpoints,
                 used_at: Instant::now(),
             }),
+            is_stale: AtomicBool::new(false),
             events,
         })
     }
@@ -211,12 +219,39 @@ impl ManagedSession {
         result
     }
 
-    /// Puts another agent in place of this one, for the same session. The settings have changed.
-    pub fn replace_agent(&self, mut new: HeadlessHarness) -> Result<()> {
+    pub fn mark_stale(&self) {
+        self.is_stale.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.is_stale.load(Ordering::Relaxed)
+    }
+
+    /// Puts another agent in place of this one, for the same session. The settings have changed, but
+    /// what the user chose for this session stays.
+    pub fn replace_agent(&self, mut new: HeadlessHarness, mut model: String) -> Result<()> {
         let mut agent = self.idle_agent()?;
+        let (choice, mode, thinking) = {
+            let live = self.live();
+            let is_own = live.model_choice != live.config.default_model;
+            let choice = is_own.then(|| live.model_choice.clone());
+            (choice, live.mode_choice, live.thinking_choice)
+        };
+        // A model that is gone from the settings cannot stay.
+        if let Some(choice) = choice.filter(|choice| new.switch_model(choice).is_ok()) {
+            model = choice;
+        }
+        if let Some(mode) = mode {
+            new.set_permission_mode(mode);
+        }
+        if let Some(level) = thinking {
+            new.set_thinking_level(level);
+        }
         new.inner_mut().session.id.clone_from(&self.id);
         new.inner_mut().control = self.control.clone();
         let old = std::mem::replace(&mut *agent, new);
+        self.live().model_choice = model;
+        self.is_stale.store(false, Ordering::Relaxed);
         self.note(&agent);
         drop(agent);
         // Its MCP servers may take a while to end.
@@ -306,6 +341,7 @@ impl ManagedSession {
     pub fn set_mode(&self, mode: PermissionMode) -> Result<()> {
         // A running turn follows this from its next step on.
         self.control.set_mode(mode);
+        self.live().mode_choice = Some(mode);
         if self.change_later(|changes| changes.mode = Some(mode)) {
             return Ok(());
         }
@@ -316,6 +352,7 @@ impl ManagedSession {
     }
 
     pub fn set_thinking(&self, level: Option<ThinkingLevel>) -> Result<()> {
+        self.live().thinking_choice = Some(level);
         if self.change_later(|changes| changes.thinking = Some(level)) {
             return Ok(());
         }

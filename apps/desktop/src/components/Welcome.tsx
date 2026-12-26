@@ -21,7 +21,7 @@ export function Welcome({ hasKey, onOpenFolder, onOpenKeys }: {
         <Button variant="primary" onClick={onOpenFolder}>
           Open a folder
         </Button>
-        {!hasKey && <Button onClick={onOpenKeys}>Add an API key</Button>}
+        {!hasKey && <Button onClick={onOpenKeys}>Connect a model</Button>}
       </div>
     </div>
   );

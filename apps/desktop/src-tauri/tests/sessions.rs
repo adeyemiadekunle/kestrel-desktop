@@ -606,7 +606,7 @@ fn an_open_session_uses_a_key_that_is_saved_later() {
     std::fs::write(&file, text).unwrap();
     let session = desk.new_session();
     desk.backend
-        .auth_save("openai", "made-up-key-of-mine", Some(&url))
+        .auth_save("openai", "made-up-key-of-mine", Some(&url), false)
         .unwrap();
     desk.wait("idle");
     desk.talk(&session, "hi");
@@ -628,4 +628,163 @@ fn says_what_is_wrong_with_a_folder_or_an_empty_message() {
         .is_err());
     let error = desk.backend.inspector("other").unwrap_err().to_string();
     assert!(error.contains("not open"), "{error}");
+}
+
+fn change(desk: &Desk, change: Value) -> anyhow::Result<settings::SettingsView> {
+    let change = serde_json::from_value(change).unwrap();
+    desk.backend.change_settings(desk.project.path(), change)
+}
+
+#[test]
+fn a_changed_setting_reaches_sessions_that_are_open() {
+    let (gate, model) = gated("slow");
+    let desk = desk("", model);
+    let used = desk.new_session();
+    desk.talk(&used, "hi");
+    let own = desk.new_session();
+    desk.backend
+        .switch_model(&own.session_id, "second")
+        .unwrap();
+    let mode = PermissionMode::WorkspaceWrite;
+    desk.backend
+        .set_permission_mode(&own.session_id, mode)
+        .unwrap();
+    desk.talk(&own, "hi");
+    desk.send(&used, "slow");
+
+    let set = |name: &str, value: Value| {
+        change(
+            &desk,
+            json!({ "type": "set", "name": name, "value": value }),
+        )
+        .unwrap()
+    };
+    set("max_steps", json!(3));
+    let view = set("default_mode", json!("read-only"));
+    assert_eq!(view.values["max_steps"].own, Some(json!(3)));
+    assert_eq!(view.values["verify"].own, None);
+    assert_eq!(view.values["verify"].now, json!(true));
+
+    // What was chosen for one session stays.
+    let now = desk.backend.renew_session(&own.session_id).unwrap();
+    assert_eq!(now.snapshot.permission_mode, "workspace-write");
+    assert_eq!(now.snapshot.model, "openai/second-model");
+    assert_eq!(now.messages.len(), 2);
+    // One that works follows when it is done.
+    let now = desk.backend.renew_session(&used.session_id).unwrap();
+    assert!(now.snapshot.running);
+    assert_eq!(now.snapshot.permission_mode, "interactive");
+    gate.open();
+    while desk.wait("idle")["sessionId"] != json!(used.session_id) {}
+    let now = desk.backend.renew_session(&used.session_id).unwrap();
+    assert_eq!(now.snapshot.permission_mode, "read-only");
+    assert_eq!(desk.words(&used), ["hi", "slow"]);
+}
+
+#[test]
+fn servers_rules_models_and_memories_can_be_changed() {
+    let desk = desk("", |_| say("ok"));
+    let add = json!({ "type": "addServer", "name": "docs", "target": "https://docs.test/mcp?key=made-up", "keyVariable": " " });
+    let view = change(&desk, add).unwrap();
+    assert_eq!(view.servers[0].target, "https://docs.test/mcp");
+    assert!(view.servers[0].is_own && view.servers[0].is_remote);
+    let view = change(&desk, json!({ "type": "removeServer", "name": "docs" })).unwrap();
+    assert!(view.servers.is_empty());
+    assert!(change(&desk, json!({ "type": "removeServer", "name": "docs" })).is_err());
+
+    for everywhere in [true, false] {
+        let rule = json!({ "type": "addRule", "command": " npm test ", "action": "allow", "network": true, "everywhere": everywhere });
+        change(&desk, rule).unwrap();
+    }
+    let view = desk.backend.settings(desk.project.path()).unwrap();
+    assert_eq!(view.rules.len(), 2);
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert_eq!(
+        desk.backend.settings(elsewhere.path()).unwrap().rules.len(),
+        1
+    );
+    let view = change(
+        &desk,
+        json!({ "type": "removeRule", "command": "npm test" }),
+    )
+    .unwrap();
+    assert!(view.rules.is_empty());
+
+    let model = json!({ "type": "addModel", "alias": "mine", "spec": "openrouter/a/b", "address": null, "key": null });
+    let view = change(&desk, model).unwrap();
+    let mine = view.models.iter().find(|m| m.alias == "mine").unwrap();
+    assert_eq!(mine.spec, "openrouter/a/b");
+    let wrong = json!({ "type": "addModel", "alias": "mine", "spec": "nobody/x", "address": null, "key": null });
+    assert!(change(&desk, wrong).is_err());
+    let view = change(&desk, json!({ "type": "removeModel", "alias": "mine" })).unwrap();
+    // The others, and their keys, are still there, and the keys are not shown.
+    assert_eq!(view.models.len(), 2);
+    assert!(!serde_json::to_string(&view).unwrap().contains("made-up"));
+
+    let note = json!({ "type": "addMemory", "text": "Tests run with make", "everywhere": false });
+    let view = change(&desk, note).unwrap();
+    let id = view.memories[0].id.clone();
+    let view = change(&desk, json!({ "type": "removeMemory", "id": id })).unwrap();
+    assert!(view.memories.is_empty());
+}
+
+#[test]
+fn a_plugin_is_trusted_as_it_was_shown() {
+    let desk = desk("", |_| say("ok"));
+    let folder = desk.project.path().join(".kestrel/plugins/helper");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = folder.join("kestrel-plugin.toml");
+    let text = "name = \"helper\"\nversion = \"1.0.0\"\ndescription = \"Helps\"\n\n[[hooks]]\nevent = \"PostToolUse\"\ncommand = \"true\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    let shown = desk.backend.settings(desk.project.path()).unwrap();
+    let plugin = &shown.plugins[0];
+    assert!(plugin.needs_trust && !plugin.runs.is_empty(), "{plugin:?}");
+    let trust = json!({ "type": "trustPlugin", "name": "helper", "digest": plugin.digest });
+    std::fs::write(&manifest, format!("{text}# changed\n")).unwrap();
+    assert!(change(&desk, trust.clone()).is_err());
+    std::fs::write(&manifest, text).unwrap();
+    assert!(!change(&desk, trust).unwrap().plugins[0].needs_trust);
+    let off = json!({ "type": "turnPlugin", "name": "helper", "on": false });
+    assert!(!change(&desk, off).unwrap().plugins[0].is_on);
+}
+
+#[test]
+fn sessions_are_found_by_what_was_said() {
+    let desk = desk("", |_| say("The answer is blue"));
+    let session = desk.new_session();
+    desk.talk(&session, "What is the color?");
+    let root = desk.project.path();
+    let found = desk.backend.search_sessions(root, "ANSWER blue").unwrap();
+    assert_eq!(found[0].id, session.session_id);
+    assert!(found[0].excerpt.contains("blue"));
+    assert!(desk
+        .backend
+        .search_sessions(root, "green")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_model_that_the_user_added_is_chosen_with_its_address_and_key() {
+    let desk = desk("", |_| say("ok"));
+    let text = std::fs::read_to_string(desk._settings.path().join("kestrel.toml")).unwrap();
+    let address = text.lines().find(|line| line.starts_with("base_url"));
+    let address = address.unwrap().split('"').nth(1).unwrap();
+    let model = json!({ "type": "addModel", "alias": "house", "spec": "compatible/big", "address": address, "key": "made-up-house-key" });
+    change(&desk, model).unwrap();
+    let session = desk.new_session();
+    let models = desk.backend.list_models(Some(&session.session_id)).unwrap();
+    let own = models.iter().find(|m| m.spec == "compatible/big").unwrap();
+    assert!(own.has_credentials);
+    desk.backend
+        .switch_model(&session.session_id, &own.choice)
+        .unwrap();
+    desk.wait("idle");
+    desk.talk(&session, "hi");
+    let asked = desk.asked.lock().unwrap()[0].clone();
+    assert_eq!(asked["model"], "big");
+    assert!(asked["key"].to_string().contains("made-up-house-key"));
+    // The key is not in the file.
+    let text = std::fs::read_to_string(desk._settings.path().join("kestrel.toml")).unwrap();
+    assert!(!text.contains("made-up-house-key"));
 }

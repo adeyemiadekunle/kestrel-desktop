@@ -10,8 +10,12 @@ The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a codi
 - **All steps are shown**, with their input and output, and what helpers of the agent do.
 - **Changes** beside the conversation, with the new files too, and a button to undo the last turn.
 - **The context**: what fills it, when Kestrel summarizes older messages, and what it all costs.
+- **Settings** (`⌘,`): every provider with its models and sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
 - Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models and commands, `⌘N` starts a session and `⌘O` opens a folder.
-- Sessions can be renamed, copied and exported as Markdown. They are the same ones as in the terminal, and so are the settings and API keys.
+- Sessions can be renamed, copied and exported as Markdown. They are the same ones as in the terminal, and so are the settings and API keys. You can find them by what was said in them.
+- **Your data stays on your computer.** Projects, sessions, memories and settings are files there, and keys are in the credential store of the system. Only what the model has to read goes to the provider of your model.
+
+On Windows, `Esc` stops a turn with a model on your own computer only once that model has answered.
 
 If a project comes with settings that could run programs, the app names them and leaves them out until you trust them.
 

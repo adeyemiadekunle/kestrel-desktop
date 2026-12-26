@@ -12,8 +12,8 @@ import { ChatView } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { Inspector, type InspectorTab } from "./components/Inspector";
-import { KeysDialog } from "./components/KeysDialog";
 import { SessionHeader } from "./components/SessionHeader";
+import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar } from "./components/Sidebar";
 import { FirstMessage, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT } from "./lib/desk";
@@ -29,7 +29,10 @@ import type {
   ProviderAuthStatus,
 } from "./types";
 
-type Overlay = { kind: "palette" } | { kind: "keys"; wanted: string | null } | null;
+type Overlay =
+  | { kind: "palette" }
+  | { kind: "settings"; section: SettingsSection; wanted?: string }
+  | null;
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
@@ -135,6 +138,7 @@ export function App() {
     k: () => view && setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
+    ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -269,10 +273,29 @@ export function App() {
   const approval = state.approvals.find((ask) => ask.sessionId === activeId);
   const question = state.questions.find((ask) => ask.sessionId === activeId);
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
-  const openKeys = useCallback((wanted: string | null = null) => {
-    setOverlay({ kind: "keys", wanted });
+  const connect = useCallback((wanted?: string) => {
+    setOverlay({ kind: "settings", section: "models", wanted });
   }, []);
-  const openAnyKeys = useCallback(() => openKeys(), [openKeys]);
+  const openModels = useCallback(() => connect(), [connect]);
+  const searchSessions = useCallback(
+    (words: string) => (activePath ? api.searchSessions(activePath, words) : Promise.resolve([])),
+    [activePath],
+  );
+
+  /** Whether settings were changed that the open session does not follow yet. */
+  const isBehind = useRef(false);
+  const closeSettings = async () => {
+    setOverlay(null);
+    if (!isBehind.current) return;
+    isBehind.current = false;
+    // One that works follows with its next message.
+    if (activeId && !running) {
+      const opened = await attempt(api.renewSession(activeId));
+      if (opened) dispatch({ type: "opened", opened, show: false });
+      void readInspector(activeId);
+    }
+    void attempt(readModels());
+  };
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -281,8 +304,6 @@ export function App() {
           projects={projects}
           active={project}
           desk={state}
-          theme={theme}
-          onThemeChange={setTheme}
           onOpenFolder={() => void openFolder()}
           onSelectProject={(path) => void newSession(path)}
           onForgetProject={forget}
@@ -290,14 +311,17 @@ export function App() {
           onOpenSession={(id) =>
             activePath && void show(activePath, (path) => api.openSession(path, id))
           }
-          onOpenKeys={openAnyKeys}
+          onSearch={searchSessions}
+          onOpenSettings={() =>
+            setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
+          }
         />
       )}
       {projects.length === 0 && (
         <Welcome
           hasKey={providers.some((p) => p.hasCredentials)}
           onOpenFolder={() => void openFolder()}
-          onOpenKeys={openAnyKeys}
+          onOpenKeys={openModels}
         />
       )}
       {projects.length > 0 && (
@@ -331,7 +355,7 @@ export function App() {
                     onChoose={(text) => setDraft({ ...(state.drafts[view.snapshot.sessionId] ?? EMPTY_DRAFT), text })}
                   />
                 ) : (
-                  <ChatView key={activeId} view={view} onOpenKeys={openAnyKeys} />
+                  <ChatView key={activeId} view={view} onOpenKeys={openModels} />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-8 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[760px]" aria-live="polite">
                   {snapshot.untrustedSettings.length > 0 && (
@@ -399,6 +423,7 @@ export function App() {
               onUndo={() => void undo()}
               onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
               onLoadUsage={loadUsage}
+              onOpenSettings={(section) => setOverlay({ kind: "settings", section })}
             />
           )}
         </main>
@@ -416,20 +441,22 @@ export function App() {
           ))}
         </div>
       )}
-      {overlay?.kind === "keys" && (
-        <KeysDialog
+      {overlay?.kind === "settings" && (
+        <SettingsDialog
+          section={overlay.section}
+          onSection={(section) => setOverlay({ kind: "settings", section })}
+          workspace={openError ? null : activePath}
+          projectName={project ? projectName(project) : ""}
+          theme={theme}
+          onTheme={setTheme}
           providers={providers}
-          wanted={overlay.wanted}
-          onClose={() => setOverlay(null)}
-          onSave={async (provider, key, baseUrl) => {
-            const place = await api.authSave(provider, key, baseUrl);
-            await readModels();
-            return place;
+          models={models}
+          wanted={overlay.wanted ?? null}
+          onConnected={readModels}
+          onChanged={() => {
+            isBehind.current = true;
           }}
-          onRemove={async (provider) => {
-            await api.authRemove(provider);
-            await readModels();
-          }}
+          onClose={() => void closeSettings()}
         />
       )}
       {overlay?.kind === "palette" && snapshot && (
@@ -439,7 +466,7 @@ export function App() {
           activeModel={snapshot.nextModel ?? snapshot.model}
           onClose={() => setOverlay(null)}
           onSelectModel={(spec) => void change(api.switchModel(snapshot.sessionId, spec))}
-          onNeedsKey={openKeys}
+          onNeedsKey={connect}
           onSelectCommand={(name) => setDraft({ ...EMPTY_DRAFT, text: `/${name} ` })}
         />
       )}

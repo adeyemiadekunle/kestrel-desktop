@@ -4,14 +4,17 @@
 //! system's credential store, and the window would stand still meanwhile.
 
 use crate::backend::approvals::{ApprovalChoice, OpenInteractions};
+use crate::backend::github::{GitHubCode, GitHubStatus};
+use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
-    Delivery, EngineBackend, InspectorSnapshot, ModelCatalogItem, OpenedSession, PromptImageInput,
-    ProviderAuthStatus, SessionSnapshot, UndoneTurn, WorkspaceSummary,
+    Delivery, EngineBackend, FoundInSession, InspectorSnapshot, ModelCatalogItem, OpenedSession,
+    PromptImageInput, ProviderAuthStatus, SessionSnapshot, UndoneTurn, WorkspaceSummary,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub backend: Arc<dyn EngineBackend>,
@@ -223,30 +226,146 @@ pub async fn answer_question(
 
 #[tauri::command]
 pub async fn auth_status(state: State<'_, AppState>) -> Reply<Vec<ProviderAuthStatus>> {
-    run(state, |b| b.auth_status()).await
+    run(state, |b| Ok(b.auth_status())).await
 }
 
 #[tauri::command]
 pub async fn auth_save(
     state: State<'_, AppState>,
     provider: String,
-    api_key: String,
-    base_url: Option<String>,
-) -> Reply<String> {
-    run(state, move |b| {
-        b.auth_save(&provider, &api_key, base_url.as_deref())
+    key: String,
+    check: bool,
+) -> Reply<()> {
+    run(state, move |b| b.auth_save(&provider, &key, None, check)).await
+}
+
+#[tauri::command]
+pub async fn auth_remove(state: State<'_, AppState>, provider: String) -> Reply<()> {
+    run(state, move |b| b.auth_remove(&provider)).await
+}
+
+#[tauri::command]
+pub async fn provider_sign_in(state: State<'_, AppState>, provider: String) -> Reply<()> {
+    run(state, move |b| b.provider_sign_in(&provider)).await
+}
+
+#[tauri::command]
+pub async fn set_provider_place(
+    state: State<'_, AppState>,
+    provider: String,
+    value: String,
+) -> Reply<()> {
+    run(state, move |b| b.set_provider_place(&provider, &value)).await
+}
+
+#[tauri::command]
+pub async fn provider_models(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Reply<Vec<ModelCatalogItem>> {
+    run(state, move |b| b.provider_models(&provider)).await
+}
+
+#[tauri::command]
+pub async fn github_status(state: State<'_, AppState>) -> Reply<GitHubStatus> {
+    run(state, |b| b.github().status()).await
+}
+
+#[tauri::command]
+pub async fn github_start(state: State<'_, AppState>) -> Reply<GitHubCode> {
+    run(state, |b| b.github().start()).await
+}
+
+#[tauri::command]
+pub async fn github_finish(state: State<'_, AppState>) -> Reply<GitHubStatus> {
+    run(state, |b| b.github().finish()).await
+}
+
+#[tauri::command]
+pub async fn github_cancel(state: State<'_, AppState>) -> Reply<()> {
+    run(state, |b| {
+        b.github().cancel();
+        Ok(())
     })
     .await
 }
 
 #[tauri::command]
-pub async fn auth_remove(
+pub async fn search_sessions(
     state: State<'_, AppState>,
-    provider: String,
-    base_url: Option<String>,
-) -> Reply<usize> {
+    workspace: PathBuf,
+    words: String,
+) -> Reply<Vec<FoundInSession>> {
+    run(state, move |b| b.search_sessions(&workspace, &words)).await
+}
+
+#[tauri::command]
+pub async fn renew_session(state: State<'_, AppState>, session_id: String) -> Reply<OpenedSession> {
+    run(state, move |b| b.renew_session(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>, workspace: PathBuf) -> Reply<SettingsView> {
+    run(state, move |b| b.settings(&workspace)).await
+}
+
+#[tauri::command]
+pub async fn change_settings(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    change: SettingsChange,
+) -> Reply<SettingsView> {
+    run(state, move |b| b.change_settings(&workspace, change)).await
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Shown {
+    Settings,
+    Sessions,
+}
+
+/// Shows where something is in the Finder, or whatever shows files here.
+#[tauri::command]
+pub async fn show_in_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    what: Shown,
+) -> Reply<()> {
     run(state, move |b| {
-        b.auth_remove(&provider, base_url.as_deref())
+        let place = match what {
+            Shown::Settings => b.settings_file(&workspace),
+            Shown::Sessions => kestrel_sdk::Session::sessions_dir(&workspace),
+        };
+        if !place.exists() {
+            if let Some(folder) = place.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            match what {
+                Shown::Settings => std::fs::write(&place, "")?,
+                Shown::Sessions => std::fs::create_dir(&place)?,
+            }
+        }
+        Ok(app.opener().reveal_item_in_dir(place)?)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn sign_in_to_server(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    server: String,
+) -> Reply<()> {
+    run(state, move |b| b.sign_in(&workspace, &server)).await
+}
+
+#[tauri::command]
+pub async fn try_server(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    server: String,
+) -> Reply<Vec<String>> {
+    run(state, move |b| b.try_server(&workspace, &server)).await
 }

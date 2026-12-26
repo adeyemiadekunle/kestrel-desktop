@@ -116,6 +116,8 @@ export interface UsageReport {
 
 export interface ModelCatalogItem {
   spec: string;
+  /** What to choose it by. */
+  choice: string;
   provider: string;
   contextWindow: number;
   supportsVision: boolean;
@@ -127,9 +129,101 @@ export interface ModelCatalogItem {
 export interface ProviderAuthStatus {
   provider: string;
   hasCredentials: boolean;
-  savedLocation: string | null;
-  defaultBaseUrl: string | null;
+  /** Where the key or the sign-in comes from. */
+  source: string | null;
+  /** Whether it is a key that Kestrel saved, and can remove. */
+  isSaved: boolean;
+  /** Where the user's models are, such as in which region. */
+  place: { variable: string; value: string | null; isFixed: boolean } | null;
 }
+
+export type GitHubStatus =
+  | { state: "missing" }
+  | { state: "signedOut" }
+  | { state: "signedIn"; name: string };
+
+/** A session in which something was said that the user looks for. */
+export interface FoundInSession {
+  id: string;
+  excerpt: string;
+}
+
+export type SettingContent = string | number | boolean | string[] | null;
+
+/** What the settings are. The same as in `src-tauri/src/backend/settings.rs`. */
+export interface SettingsView {
+  file: string;
+  /** What the user's file says, what Kestrel does without it, and what holds in this project. */
+  values: Record<string, { own: SettingContent; usual: SettingContent; now: SettingContent }>;
+  servers: Array<{ name: string; target: string; isRemote: boolean; isOwn: boolean }>;
+  rules: Array<{
+    command: string;
+    action: RuleAction;
+    network: boolean;
+    everywhere: boolean;
+    isOwn: boolean;
+  }>;
+  skills: Array<{
+    name: string;
+    description: string;
+    /** Null for those that come with Kestrel. */
+    source: string | null;
+    isOn: boolean;
+    isFixed: boolean;
+  }>;
+  plugins: Array<{
+    name: string;
+    version: string;
+    description: string;
+    folder: string;
+    everywhere: boolean;
+    isOn: boolean;
+    runs: string[];
+    needsTrust: boolean;
+    digest: string;
+  }>;
+  memories: Array<{ id: string; text: string; everywhere: boolean }>;
+  models: Array<{ alias: string; spec: string; address: string | null; isOwn: boolean }>;
+  others: Array<{ kind: "hook" | "tool" | "helper"; name: string; about: string }>;
+  administrator: string[];
+}
+
+export type RuleAction = "allow" | "ask" | "deny";
+
+export type SettingsChange =
+  | { type: "set"; name: string; value: SettingContent }
+  | {
+      type: "addServer";
+      name: string;
+      target: string;
+      env: Record<string, string>;
+      keyVariable: string | null;
+    }
+  | { type: "removeServer"; name: string }
+  | { type: "signOut"; name: string }
+  | {
+      type: "addRule";
+      command: string;
+      action: RuleAction;
+      network: boolean;
+      everywhere: boolean;
+    }
+  | { type: "removeRule"; command: string }
+  | { type: "turnSkill"; name: string; on: boolean }
+  | { type: "installPlugin"; source: string }
+  | { type: "turnPlugin"; name: string; on: boolean }
+  | { type: "trustPlugin"; name: string; digest: string }
+  | { type: "removePlugin"; name: string }
+  | { type: "addMemory"; text: string; everywhere: boolean }
+  | { type: "removeMemory"; id: string }
+  | {
+      type: "addModel";
+      alias: string;
+      spec: string;
+      address: string | null;
+      key: string | null;
+    }
+  | { type: "removeModel"; alias: string };
 
 export interface PromptImage {
   mediaType: string;
