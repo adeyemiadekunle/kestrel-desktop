@@ -1,282 +1,333 @@
-import { Badge, Button } from "@kestrel-code/ui/react";
-import { Command, ImagePlus, Send, Square, X } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
-import type { CommandSummary, PromptImageInput, SessionSnapshot } from "../types";
+import { Badge, Button, CloseIcon, IconButton, Select } from "@kestrel-code/ui/react";
+import { ArrowUp, ImagePlus, ListPlus, Square } from "lucide-react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Draft, SessionView } from "../lib/desk";
+import { readImages } from "../lib/images";
+import { contextLeft, MOD, MODES, modelName } from "../lib/names";
+import { complete, rank, typingAt } from "../lib/suggest";
+import type { CommandSummary, PermissionMode } from "../types";
 
 export interface ComposerProps {
-  session: SessionSnapshot | null;
+  view: SessionView;
+  draft: Draft;
   commands: CommandSummary[];
+  /** Whether the model is known not to take images. */
+  cannotSee: boolean;
+  onDraft: (draft: Draft) => void;
   onLookupFiles: (query: string) => Promise<string[]>;
-  onSend: (prompt: string, images: PromptImageInput[]) => void;
-  onSteer: (message: string) => void;
-  onQueue: (message: string, images: PromptImageInput[]) => void;
+  /** With `steer`, a running turn gets it at its next step. Otherwise it waits for the turn's end. */
+  onSend: (steer: boolean) => void;
+  onUnqueue: (messageId: number) => void;
   onStop: () => void;
-  onModeChange: (mode: string) => void;
+  onModeChange: (mode: PermissionMode) => void;
   onThinkingChange: (level: string | null) => void;
-  onOpenPalette: () => void;
+  onChooseModel: () => void;
+  onShowContext: () => void;
+  onProblem: (text: string) => void;
 }
 
-export function Composer({
-  session,
-  commands,
-  onLookupFiles,
-  onSend,
-  onSteer,
-  onQueue,
-  onStop,
-  onModeChange,
-  onThinkingChange,
-  onOpenPalette,
-}: ComposerProps) {
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<PromptImageInput[]>([]);
-  const [fileSuggestions, setFileSuggestions] = useState<string[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+interface Suggestion {
+  value: string;
+  about?: string;
+}
 
-  const running = Boolean(session?.running);
+export function Composer(props: ComposerProps) {
+  const { view, draft, commands, cannotSee, onDraft, onLookupFiles, onSend, onStop } = props;
+  const { snapshot } = view;
+  const { running, stopping, needsModel } = snapshot;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const [caret, setCaret] = useState(0);
+  const [found, setFound] = useState<string[]>([]);
+  const [chosen, setChosen] = useState(0);
+  const [closed, setClosed] = useState<string | null>(null);
+  const [isOver, setIsOver] = useState(false);
 
-  const slashQuery =
-    text.startsWith("/") && !text.includes(" ") ? text.slice(1).toLowerCase() : null;
-  const atMatch = text.match(/(?:^|\s)@([^\s]*)$/);
-  const atQuery = atMatch ? atMatch[1] : null;
-
-  const matchingCommands =
-    slashQuery !== null
-      ? commands
-          .filter(
-            (c) =>
-              c.name.toLowerCase().includes(slashQuery) ||
-              c.description.toLowerCase().includes(slashQuery),
-          )
-          .slice(0, 6)
-      : [];
-
+  const typing = useMemo(() => typingAt(draft.text, caret), [draft.text, caret]);
+  const fileQuery = typing?.kind === "file" ? typing.query : null;
   useEffect(() => {
-    if (atQuery === null || !session) {
-      setFileSuggestions([]);
-      return;
-    }
-    let cancelled = false;
-    onLookupFiles(atQuery)
-      .then((list) => {
-        if (!cancelled) setFileSuggestions(list.slice(0, 6));
-      })
-      .catch(() => {
-        if (!cancelled) setFileSuggestions([]);
-      });
+    setFound([]);
+    if (fileQuery === null) return;
+    let isLate = false;
+    const timer = window.setTimeout(() => {
+      onLookupFiles(fileQuery).then(
+        (list) => !isLate && setFound(list),
+        () => {},
+      );
+    }, 80);
     return () => {
-      cancelled = true;
+      isLate = true;
+      window.clearTimeout(timer);
     };
-  }, [atQuery, session, onLookupFiles]);
+  }, [fileQuery, onLookupFiles]);
 
-  const attachFiles = async (fileList: FileList | null) => {
-    if (!fileList) return;
-    for (const file of Array.from(fileList)) {
-      if (!file.type.startsWith("image/")) continue;
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      const dataBase64 = btoa(bin);
-      setImages((prev) => [...prev, { mediaType: file.type, dataBase64, name: file.name }]);
+  const suggestions = useMemo((): Suggestion[] => {
+    if (typing?.kind === "command") {
+      return rank(commands, typing.query, (c) => [c.name, c.description])
+        .slice(0, 8)
+        .map((c) => ({ value: c.name, about: c.description }));
     }
+    return typing ? found.slice(0, 8).map((value) => ({ value })) : [];
+  }, [typing, commands, found]);
+  const typed = typing && draft.text.slice(typing.start, typing.end);
+  const isOpen = suggestions.length > 0 && closed !== typed;
+  useEffect(() => setChosen(0), [typed]);
+
+  // As high as its text, up to a limit in the styles.
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  }, [draft.text]);
+  useEffect(() => input.current?.focus(), [snapshot.sessionId]);
+
+  const accept = (suggestion: Suggestion) => {
+    if (!typing) return;
+    const [text, at] = complete(draft.text, typing, suggestion.value);
+    onDraft({ ...draft, text });
+    setCaret(at);
+    // Once the new text is in the field.
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(at, at);
+    });
+  };
+  const attach = async (list: Iterable<File>) => {
+    const { images, problems } = await readImages([...list]);
+    for (const problem of problems) props.onProblem(problem);
+    if (images.length > 0) onDraft({ ...draft, images: [...draft.images, ...images] });
+  };
+  const canSend = !needsModel && (draft.text.trim() !== "" || draft.images.length > 0);
+  const send = (steer: boolean) => {
+    if (canSend) onSend(steer);
   };
 
-  const submit = (asQueue = false) => {
-    const trimmed = text.trim();
-    if (!trimmed && images.length === 0) return;
-    if (running) {
-      if (asQueue) {
-        onQueue(trimmed, images);
-      } else {
-        onSteer(trimmed);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter also ends a word in Japanese or Chinese. Safari says so with the code 229 only.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (isOpen) {
+      const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (by) {
+        e.preventDefault();
+        setChosen((chosen + by + suggestions.length) % suggestions.length);
+        return;
       }
-    } else {
-      onSend(trimmed, images);
+      // What is complete already is sent, not completed.
+      const isWhole = typed?.slice(1) === suggestions[chosen].value;
+      if ((e.key === "Enter" && !e.shiftKey && !isWhole) || (e.key === "Tab" && !e.shiftKey)) {
+        e.preventDefault();
+        accept(suggestions[chosen]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setClosed(typed);
+        return;
+      }
     }
-    setText("");
-    setImages([]);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape" && running) {
       e.preventDefault();
       onStop();
-      return;
-    }
-    if (e.key === "Tab" && running && text.trim()) {
+    } else if (e.key === "Tab" && !e.shiftKey && running && canSend) {
       e.preventDefault();
-      submit(true);
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey) {
+      send(false);
+    } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submit(false);
+      send(true);
     }
   };
 
+  const model = snapshot.nextModel ?? snapshot.model;
+  const left = contextLeft(snapshot);
   return (
-    <div className="px-6 pb-4 pt-2 border-t border-k-border bg-k-bg">
-      <div className="max-w-3xl mx-auto relative">
-        {(matchingCommands.length > 0 || fileSuggestions.length > 0) && (
-          <div className="k-card shadow-k-md absolute bottom-full left-0 right-0 mb-2 p-1.5 z-20">
-            {matchingCommands.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => setText(`/${c.name} `)}
-                className="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded text-left text-xs hover:bg-k-surface-hover"
-              >
-                <span className="font-mono font-semibold text-k-accent">/{c.name}</span>
-                <span className="truncate flex-1 text-k-muted">{c.description}</span>
-                <Badge>{c.source}</Badge>
-              </button>
+    <div className="shrink-0 px-8 pb-3">
+      <div className="relative mx-auto max-w-[760px]">
+        {snapshot.queue.length > 0 && (
+          <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1">
+            {snapshot.queue.map((message) => (
+              <li key={message.id} className="flex items-center gap-2 pl-4 text-k-ui text-k-muted">
+                <ListPlus size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">
+                  Next: {message.text || (message.imageCount === 1 ? "an image" : "images")}
+                </span>
+                <IconButton label="Do not send this" onClick={() => props.onUnqueue(message.id)}>
+                  <CloseIcon />
+                </IconButton>
+              </li>
             ))}
-            {fileSuggestions.map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setText((prev) => prev.replace(/@[^\s]*$/, `@${f} `))}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-xs font-mono hover:bg-k-surface-hover"
+          </ul>
+        )}
+        {isOpen && (
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={typing?.kind === "command" ? "Commands" : "Files"}
+            className="k-popover inset-x-0 bottom-full mb-2"
+          >
+            {suggestions.map((suggestion, index) => (
+              <div
+                key={suggestion.value}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={index === chosen}
+                className="k-row"
+                // The field keeps the focus.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => accept(suggestion)}
               >
-                <span className="truncate">{f}</span>
-              </button>
+                <span className="shrink-0 max-w-full truncate">
+                  {typing?.kind === "command" && "/"}
+                  {suggestion.value}
+                </span>
+                <span className="truncate text-k-muted">{suggestion.about}</span>
+              </div>
             ))}
           </div>
         )}
-
         <div
-          className="k-card p-2.5 flex flex-col gap-2"
-          onDragOver={(e) => e.preventDefault()}
+          className={`k-card flex flex-col rounded-k-lg! focus-within:border-k-slate ${isOver ? "border-k-slate! bg-k-slate-soft!" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsOver(true);
+          }}
+          onDragLeave={() => setIsOver(false)}
           onDrop={(e) => {
             e.preventDefault();
-            void attachFiles(e.dataTransfer.files);
+            setIsOver(false);
+            void attach(e.dataTransfer.files);
           }}
         >
-          {images.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {images.map((img, idx) => (
-                <div key={idx} className="relative">
+          {draft.images.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+              {draft.images.map((image, index) => (
+                <div key={index} className="relative">
                   <img
-                    src={`data:${img.mediaType};base64,${img.dataBase64}`}
-                    alt={img.name ?? "image"}
-                    className="h-14 rounded border border-k-border"
+                    src={`data:${image.mediaType};base64,${image.dataBase64}`}
+                    alt={`Attached image ${index + 1}`}
+                    className="h-14 rounded-k-sm"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
-                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center bg-k-ink text-white"
+                  <IconButton
+                    label={`Remove image ${index + 1}`}
+                    variant="secondary"
+                    className="absolute -top-2 -right-2 h-5! min-h-0! w-5! rounded-full!"
+                    onClick={() =>
+                      onDraft({ ...draft, images: draft.images.filter((_, at) => at !== index) })
+                    }
                   >
-                    <X size={10} />
-                  </button>
+                    <CloseIcon />
+                  </IconButton>
                 </div>
               ))}
+              {cannotSee && <Badge tone="warn">{modelName(model)} cannot see images</Badge>}
             </div>
           )}
-
           <textarea
+            ref={input}
             rows={2}
-            value={text}
-            disabled={!session}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onPaste={(e) => {
-              const files = e.clipboardData?.files;
-              if (files && files.length > 0) void attachFiles(files);
-            }}
+            value={draft.text}
+            aria-label="Message to Kestrel"
+            role="combobox"
+            aria-expanded={isOpen}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
             placeholder={
-              !session
-                ? "Open a project folder to start chatting…"
-                : running
-                  ? "Enter to steer next step · Tab to queue · Esc to stop…"
-                  : "Ask Kestrel to read, edit, test, or explain… (/ for commands, @ for files)"
+              running
+                ? "Add something for Kestrel’s next step"
+                : "Describe a task. Type / for commands, @ for files"
             }
-            className="w-full resize-none bg-transparent border-0 outline-none text-[13.5px] leading-relaxed text-k-text placeholder:text-k-subtle"
+            className="k-scroll max-h-[38vh] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-k-read leading-[1.55] outline-none placeholder:text-k-subtle"
+            onChange={(e) => {
+              setCaret(e.target.selectionStart);
+              setClosed(null);
+              onDraft({ ...draft, text: e.target.value });
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={onKeyDown}
+            onPaste={(e) => {
+              if (e.clipboardData.files.length === 0) return;
+              e.preventDefault();
+              void attach(e.clipboardData.files);
+            }}
           />
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onOpenPalette}
-                disabled={!session}
-                title="Switch model or run command (⌘K)"
-              >
-                <Command size={12} />
-                <span className="font-mono text-[11.5px] max-w-[180px] truncate">
-                  {session?.model ?? "No model"}
-                </span>
-              </Button>
-
-              <select
-                aria-label="Permission mode"
-                disabled={!session}
-                value={session?.permissionMode ?? "interactive"}
-                onChange={(e) => onModeChange(e.target.value)}
-                className="k-btn k-btn-secondary k-btn-sm font-mono text-[11.5px]"
-              >
-                <option value="interactive">interactive</option>
-                <option value="workspace-write">workspace-write</option>
-                <option value="read-only">read-only</option>
-              </select>
-
-              <select
-                aria-label="Thinking effort"
-                disabled={!session}
-                value={session?.thinkingLevel ?? "default"}
-                onChange={(e) =>
-                  onThinkingChange(e.target.value === "default" ? null : e.target.value)
-                }
-                className="k-btn k-btn-secondary k-btn-sm text-[11.5px]"
-              >
-                <option value="default">effort: default</option>
-                <option value="off">effort: off</option>
-                <option value="low">effort: low</option>
-                <option value="medium">effort: medium</option>
-                <option value="high">effort: high</option>
-              </select>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                hidden
-                onChange={(e) => void attachFiles(e.target.files)}
+          <div className="flex items-center gap-1 px-2 pb-2">
+            <input
+              ref={files}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              multiple
+              hidden
+              onChange={(e) => {
+                void attach(e.target.files ?? []);
+                // So that the same file can be chosen again.
+                e.target.value = "";
+              }}
+            />
+            <IconButton label="Add images" onClick={() => files.current?.click()}>
+              <ImagePlus size={15} />
+            </IconButton>
+            <Button
+              variant={needsModel ? "primary" : "ghost"}
+              size="sm"
+              className="min-w-0 shrink!"
+              title={
+                snapshot.nextModel
+                  ? `${snapshot.nextModel}, once this turn is over`
+                  : `Model: ${model}. Change it with ${MOD}K`
+              }
+              onClick={props.onChooseModel}
+            >
+              <span className="truncate">{needsModel ? "Choose a model" : modelName(model)}</span>
+            </Button>
+            {snapshot.thinkingLevels.length > 0 && (
+              <Select
+                label="How much the model thinks"
+                value={snapshot.thinkingLevel ?? ""}
+                options={[
+                  { value: "", label: "Usual effort" },
+                  ...snapshot.thinkingLevels.map((level) => ({
+                    value: level,
+                    label: `${level[0].toUpperCase()}${level.slice(1)} effort`,
+                  })),
+                ]}
+                onChange={(level) => props.onThinkingChange(level || null)}
               />
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!session}
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach image"
-              >
-                <ImagePlus size={14} />
+            )}
+            <Select
+              label="What Kestrel may do without asking"
+              className="min-w-16"
+              value={snapshot.permissionMode}
+              options={MODES}
+              onChange={(mode) => props.onModeChange(mode as PermissionMode)}
+            />
+            <div className="flex-1" />
+            {running && (
+              <Button size="sm" disabled={stopping} onClick={onStop} title="Stop (Esc)">
+                <Square size={11} fill="currentColor" />
+                Stop
               </Button>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {session && session.queuedCount > 0 && (
-                <Badge tone="accent">{session.queuedCount} queued</Badge>
-              )}
-              {running && (
-                <Button variant="danger" size="sm" onClick={onStop} title="Stop turn (Esc)">
-                  <Square size={12} />
-                  <span>Stop</span>
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!session || (!text.trim() && images.length === 0)}
-                onClick={() => submit(false)}
-              >
-                <Send size={12} />
-                <span>{running ? "Steer" : "Send"}</span>
+            )}
+            {running && canSend && (
+              <Button size="sm" onClick={() => send(false)} title="Send it once this turn is over (Tab)">
+                Queue
               </Button>
-            </div>
+            )}
+            <IconButton
+              label={running ? "Send, for Kestrel’s next step (Enter)" : "Send (Enter)"}
+              variant="primary"
+              disabled={!canSend}
+              onClick={() => send(true)}
+            >
+              <ArrowUp size={16} strokeWidth={2.5} />
+            </IconButton>
           </div>
+        </div>
+        <div className="flex justify-end pt-1">
+          <Button variant="ghost" size="sm" onClick={props.onShowContext}>
+            {left}% of the context left
+          </Button>
         </div>
       </div>
     </div>

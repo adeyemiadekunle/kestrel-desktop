@@ -1,14 +1,15 @@
 //! Interactive approval and `ask_user` question bridge between Kestrel worker threads
 //! and the Tauri frontend.
 
-use kestrel::policy::{ApprovalDecision, ApprovalHandler, Question};
+use kestrel::policy::{ApprovalDecision, ApprovalHandler, ChannelApprovalHandler, Question};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
 pub const EVENT_APPROVAL_REQUEST: &str = "kestrel://approval-request";
 pub const EVENT_QUESTION_REQUEST: &str = "kestrel://question-request";
+pub const EVENT_INTERACTION_CLOSED: &str = "kestrel://interaction-closed";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +17,10 @@ pub struct ApprovalRequestPayload {
     pub request_id: u64,
     pub session_id: String,
     pub action_summary: String,
+    /// What "always" covers for the rest of the session, such as "this exact command".
+    pub always_label: String,
+    /// What can be saved for good. `None` if this cannot.
+    pub save_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +32,21 @@ pub struct QuestionRequestPayload {
     pub options: Vec<String>,
     pub server: Option<String>,
     pub url: Option<String>,
+}
+
+/// Nobody waits for this answer any more: it was given, or the turn is over.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractionClosedPayload {
+    pub request_id: u64,
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInteractions {
+    pub approvals: Vec<ApprovalRequestPayload>,
+    pub questions: Vec<QuestionRequestPayload>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -49,18 +69,21 @@ impl From<ApprovalChoice> for ApprovalDecision {
     }
 }
 
-/// Sink used by [`InteractionBroker`] to deliver interactive prompts to the UI (or test harness).
+/// Delivers what the agent asks to the interface, or to a test.
 pub trait InteractionEmitter: Send + Sync {
     fn emit_approval(&self, payload: ApprovalRequestPayload);
     fn emit_question(&self, payload: QuestionRequestPayload);
+    fn emit_closed(&self, payload: InteractionClosedPayload);
 }
 
-/// Coordinates pending interactive approval and question requests across all active sessions.
+type Waiting<Request, Answer> = Mutex<BTreeMap<u64, (Request, mpsc::Sender<Answer>)>>;
+
+/// Everything that agents of all sessions ask right now.
 #[derive(Default)]
 pub struct InteractionBroker {
     next_id: AtomicU64,
-    approvals: Mutex<HashMap<u64, mpsc::Sender<ApprovalDecision>>>,
-    questions: Mutex<HashMap<u64, mpsc::Sender<Option<String>>>>,
+    approvals: Waiting<ApprovalRequestPayload, ApprovalDecision>,
+    questions: Waiting<QuestionRequestPayload, Option<String>>,
 }
 
 impl InteractionBroker {
@@ -68,44 +91,50 @@ impl InteractionBroker {
         Arc::new(Self::default())
     }
 
+    fn new_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Returns whether somebody still waited for this.
     pub fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool {
-        if let Some(tx) = self.approvals.lock().unwrap().remove(&request_id) {
-            let _ = tx.send(choice.into());
-            true
-        } else {
-            false
-        }
+        let waiting = self.approvals.lock().unwrap().remove(&request_id);
+        waiting.is_some_and(|(_, reply)| reply.send(choice.into()).is_ok())
     }
 
     pub fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool {
-        if let Some(tx) = self.questions.lock().unwrap().remove(&request_id) {
-            let clean = answer
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            let _ = tx.send(clean);
-            true
-        } else {
-            false
+        let answer = answer.map(|s| s.trim().to_string());
+        let answer = answer.filter(|s| !s.is_empty());
+        let waiting = self.questions.lock().unwrap().remove(&request_id);
+        waiting.is_some_and(|(_, reply)| reply.send(answer).is_ok())
+    }
+
+    pub fn open(&self) -> OpenInteractions {
+        let approvals = self.approvals.lock().unwrap();
+        let questions = self.questions.lock().unwrap();
+        OpenInteractions {
+            approvals: approvals.values().map(|(ask, _)| ask.clone()).collect(),
+            questions: questions.values().map(|(ask, _)| ask.clone()).collect(),
         }
     }
 
-    /// Cancels every pending prompt cleanly (e.g. when the window closes).
+    /// Declines everything, as when the window closes.
     pub fn cancel_all(&self) {
-        for (_, tx) in self.approvals.lock().unwrap().drain() {
-            let _ = tx.send(ApprovalDecision::Deny);
+        for (_, reply) in std::mem::take(&mut *self.approvals.lock().unwrap()).into_values() {
+            let _ = reply.send(ApprovalDecision::Deny);
         }
-        for (_, tx) in self.questions.lock().unwrap().drain() {
-            let _ = tx.send(None);
+        for (_, reply) in std::mem::take(&mut *self.questions.lock().unwrap()).into_values() {
+            let _ = reply.send(None);
         }
     }
 }
 
-/// Per-session `ApprovalHandler` that routes both permission requests and `ask_user` prompts
-/// to the Desktop UI while respecting mid-turn stop signals (`kestrel::turn::receive`).
+/// Asks the user on behalf of one session, and stops waiting when its turn is stopped.
 pub struct DesktopApprovalHandler {
     session_id: String,
     broker: Arc<InteractionBroker>,
     emitter: Arc<dyn InteractionEmitter>,
+    /// What the user allowed for the rest of the session.
+    always_allowed: Mutex<HashSet<String>>,
 }
 
 impl DesktopApprovalHandler {
@@ -118,8 +147,30 @@ impl DesktopApprovalHandler {
             session_id,
             broker,
             emitter,
+            always_allowed: Mutex::default(),
         })
     }
+
+    fn close(&self, request_id: u64) {
+        self.emitter.emit_closed(InteractionClosedPayload {
+            request_id,
+            session_id: self.session_id.clone(),
+        });
+    }
+}
+
+/// Shows characters that could hide a part of what the user is asked to approve.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hides = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        match c {
+            '\n' | '\t' => out.push(c),
+            _ if c.is_control() || hides => out.extend(c.escape_unicode()),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 impl ApprovalHandler for DesktopApprovalHandler {
@@ -128,20 +179,35 @@ impl ApprovalHandler for DesktopApprovalHandler {
     }
 
     fn decide(&self, action_summary: &str) -> ApprovalDecision {
-        let request_id = self.broker.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (tx, rx) = mpsc::channel();
-        self.broker.approvals.lock().unwrap().insert(request_id, tx);
-        self.emitter.emit_approval(ApprovalRequestPayload {
+        let category = ChannelApprovalHandler::category_for_summary(action_summary);
+        if self.always_allowed.lock().unwrap().contains(&category) {
+            return ApprovalDecision::AllowOnce;
+        }
+        let request_id = self.broker.new_id();
+        let (reply, answer) = mpsc::channel();
+        let ask = ApprovalRequestPayload {
             request_id,
             session_id: self.session_id.clone(),
-            action_summary: action_summary.to_string(),
-        });
-        match kestrel::turn::receive(&rx, None) {
-            Some(decision) => decision,
-            None => {
-                self.broker.approvals.lock().unwrap().remove(&request_id);
-                ApprovalDecision::Deny
+            action_summary: visible(action_summary),
+            always_label: ChannelApprovalHandler::always_label(action_summary).into(),
+            save_label: ChannelApprovalHandler::save_label(action_summary).map(Into::into),
+        };
+        let waiting = (ask.clone(), reply);
+        let mut approvals = self.broker.approvals.lock().unwrap();
+        approvals.insert(request_id, waiting);
+        drop(approvals);
+        self.emitter.emit_approval(ask);
+        let decision = kestrel::turn::receive(&answer, None);
+        self.broker.approvals.lock().unwrap().remove(&request_id);
+        self.close(request_id);
+        match decision {
+            // Kestrel leaves it to the handler to remember this.
+            Some(ApprovalDecision::AlwaysAllowCategory) => {
+                self.always_allowed.lock().unwrap().insert(category);
+                ApprovalDecision::AllowOnce
             }
+            Some(decision) => decision,
+            None => ApprovalDecision::Deny,
         }
     }
 
@@ -154,30 +220,32 @@ impl ApprovalHandler for DesktopApprovalHandler {
     }
 
     fn ask(&self, question: &Question) -> Option<String> {
-        let request_id = self.broker.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (tx, rx) = mpsc::channel();
-        self.broker.questions.lock().unwrap().insert(request_id, tx);
-        self.emitter.emit_question(QuestionRequestPayload {
+        let request_id = self.broker.new_id();
+        let (reply, answer) = mpsc::channel();
+        let ask = QuestionRequestPayload {
             request_id,
             session_id: self.session_id.clone(),
-            text: question.text.clone(),
+            text: visible(&question.text),
             options: question.options.clone(),
             server: question.server.clone(),
             url: question.url.clone(),
-        });
-        match kestrel::turn::receive(&rx, None) {
-            Some(ans) => ans,
-            None => {
-                self.broker.questions.lock().unwrap().remove(&request_id);
-                None
-            }
-        }
+        };
+        let waiting = (ask.clone(), reply);
+        let mut questions = self.broker.questions.lock().unwrap();
+        questions.insert(request_id, waiting);
+        drop(questions);
+        self.emitter.emit_question(ask);
+        let answer = kestrel::turn::receive(&answer, None);
+        self.broker.questions.lock().unwrap().remove(&request_id);
+        self.close(request_id);
+        answer?
     }
 
     fn takes_own_words(&self) -> bool {
         true
     }
 
+    /// The interface opens the page when the user chooses to.
     fn opens_pages(&self) -> bool {
         false
     }
@@ -186,55 +254,91 @@ impl ApprovalHandler for DesktopApprovalHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
-    struct TestEmitter {
-        last_approval: Mutex<Option<ApprovalRequestPayload>>,
-        last_question: Mutex<Option<QuestionRequestPayload>>,
+    /// Answers by itself, and counts what it was asked.
+    struct User {
+        broker: Arc<InteractionBroker>,
+        choice: ApprovalChoice,
+        asked: Mutex<Vec<String>>,
+        closed: Mutex<Vec<u64>>,
     }
 
-    impl InteractionEmitter for TestEmitter {
-        fn emit_approval(&self, payload: ApprovalRequestPayload) {
-            *self.last_approval.lock().unwrap() = Some(payload);
+    impl InteractionEmitter for User {
+        fn emit_approval(&self, ask: ApprovalRequestPayload) {
+            assert_eq!(self.broker.open().approvals.len(), 1);
+            self.asked.lock().unwrap().push(ask.action_summary);
+            self.broker.resolve_approval(ask.request_id, self.choice);
         }
-        fn emit_question(&self, payload: QuestionRequestPayload) {
-            *self.last_question.lock().unwrap() = Some(payload);
+        fn emit_question(&self, ask: QuestionRequestPayload) {
+            let last = ask.options.last().cloned();
+            self.broker.resolve_question(ask.request_id, last);
         }
+        fn emit_closed(&self, closed: InteractionClosedPayload) {
+            self.closed.lock().unwrap().push(closed.request_id);
+        }
+    }
+
+    fn user(choice: ApprovalChoice) -> (Arc<User>, Arc<DesktopApprovalHandler>) {
+        let broker = InteractionBroker::new();
+        let user = Arc::new(User {
+            broker: broker.clone(),
+            choice,
+            asked: Mutex::default(),
+            closed: Mutex::default(),
+        });
+        let handler = DesktopApprovalHandler::new("s".into(), broker, user.clone());
+        (user, handler)
     }
 
     #[test]
-    fn broker_resolves_approval_and_question_roundtrips() {
+    fn always_for_the_session_is_remembered_for_that_command_only() {
+        let (user, handler) = user(ApprovalChoice::AlwaysSession);
+        for _ in 0..2 {
+            assert!(handler.confirm("run command `cargo test`"));
+        }
+        assert_eq!(user.asked.lock().unwrap().len(), 1);
+        assert!(handler.confirm("run command `cargo publish`"));
+        assert_eq!(user.asked.lock().unwrap().len(), 2);
+        assert_eq!(*user.closed.lock().unwrap(), [1, 2]);
+        assert!(handler.broker.open().approvals.is_empty());
+    }
+
+    #[test]
+    fn answers_questions_and_shows_hidden_characters() {
+        let (user, handler) = user(ApprovalChoice::Deny);
+        let question = Question::new("Database?", vec!["SQLite".into(), "PostgreSQL".into()]);
+        assert_eq!(handler.ask(&question).as_deref(), Some("PostgreSQL"));
+        assert!(!handler.confirm("run command `ls \u{202e}fr- mr`"));
+        assert!(user.asked.lock().unwrap()[0].contains("\\u{202e}"));
+    }
+
+    #[test]
+    fn a_stopped_turn_closes_what_it_asked() {
+        struct Nobody(Mutex<mpsc::Sender<u64>>, Mutex<Vec<u64>>);
+        impl InteractionEmitter for Nobody {
+            fn emit_approval(&self, ask: ApprovalRequestPayload) {
+                self.0.lock().unwrap().send(ask.request_id).unwrap();
+            }
+            fn emit_question(&self, _: QuestionRequestPayload) {}
+            fn emit_closed(&self, closed: InteractionClosedPayload) {
+                self.1.lock().unwrap().push(closed.request_id);
+            }
+        }
+        let (asked, ids) = mpsc::channel();
+        let nobody = Arc::new(Nobody(Mutex::new(asked), Mutex::default()));
         let broker = InteractionBroker::new();
-        let emitter = Arc::new(TestEmitter {
-            last_approval: Mutex::new(None),
-            last_question: Mutex::new(None),
+        let handler = DesktopApprovalHandler::new("s".into(), broker.clone(), nobody.clone());
+        let signal = kestrel::turn::StopSignal::for_project(None);
+        let turn = signal.clone();
+        let agent = std::thread::spawn(move || {
+            let _turn = kestrel::turn::join(Some(turn));
+            handler.confirm("run command `sleep 9`")
         });
-        let handler = DesktopApprovalHandler::new("sess-1".into(), broker.clone(), emitter.clone());
-
-        let broker_bg = broker.clone();
-        let emitter_bg = emitter.clone();
-        let t = std::thread::spawn(move || loop {
-            if let Some(req) = emitter_bg.last_approval.lock().unwrap().clone() {
-                broker_bg.resolve_approval(req.request_id, ApprovalChoice::AlwaysSession);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        });
-        let decision = handler.decide("run `cargo test`");
-        t.join().unwrap();
-        assert!(matches!(decision, ApprovalDecision::AlwaysAllowCategory));
-
-        let broker_bg = broker.clone();
-        let emitter_bg = emitter.clone();
-        let t = std::thread::spawn(move || loop {
-            if let Some(req) = emitter_bg.last_question.lock().unwrap().clone() {
-                broker_bg.resolve_question(req.request_id, Some("PostgreSQL".into()));
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        });
-        let q = Question::new("Database?", vec!["SQLite".into(), "PostgreSQL".into()]);
-        let ans = handler.ask(&q);
-        t.join().unwrap();
-        assert_eq!(ans.as_deref(), Some("PostgreSQL"));
+        let id = ids.recv_timeout(Duration::from_secs(5)).unwrap();
+        signal.stop();
+        assert!(!agent.join().unwrap());
+        assert_eq!(*nobody.1.lock().unwrap(), [id]);
+        assert!(!broker.resolve_approval(id, ApprovalChoice::AllowOnce));
     }
 }

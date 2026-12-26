@@ -1,638 +1,448 @@
 import { applyTheme, readStoredTheme, type ThemeMode } from "@kestrel-code/ui/core";
-import { type ApprovalChoice, Badge, Button } from "@kestrel-code/ui/react";
-import { Download, GitFork, PanelRightClose, PanelRightOpen } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
-import { AuthModal } from "./components/AuthModal";
+import {
+  ApprovalCard,
+  type ApprovalChoice,
+  Button,
+  CloseIcon,
+  IconButton,
+  QuestionCard,
+} from "@kestrel-code/ui/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
-import { Inspector } from "./components/Inspector";
-import { Sidebar } from "./components/Sidebar";
-import { isTauriRuntime, kestrelApi, pickWorkspaceFolder, subscribeDesktopEvents } from "./lib/tauri";
+import { Inspector, type InspectorTab } from "./components/Inspector";
+import { KeysDialog } from "./components/KeysDialog";
+import { SessionHeader } from "./components/SessionHeader";
+import { type Project, projectName, Sidebar } from "./components/Sidebar";
+import { FirstMessage, Welcome } from "./components/Welcome";
+import { type Draft, EMPTY_DRAFT } from "./lib/desk";
+import { errorText, isMac } from "./lib/names";
+import { loadProjects, saveProjects } from "./lib/projects";
+import { titleOf } from "./lib/sessions";
+import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
+import { useDesk } from "./lib/useDesk";
 import type {
-  ApprovalRequest,
-  ChatTurnItem,
   InspectorSnapshot,
   ModelCatalogItem,
-  PromptImageInput,
+  OpenedSession,
   ProviderAuthStatus,
-  QuestionRequest,
-  ResumedSessionPayload,
-  SessionSnapshot,
-  UsageReportData,
-  WorkspaceSummary,
 } from "./types";
 
-const WORKSPACES_STORAGE_KEY = "kestrel-desktop-recent-workspaces";
-
-function uid(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function loadSavedWorkspacePaths(): string[] {
-  try {
-    const raw = window.localStorage.getItem(WORKSPACES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveWorkspacePaths(paths: string[]): void {
-  try {
-    window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(paths.slice(0, 12)));
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function summarizeSubagentEvent(ev: Record<string, unknown>): string | null {
-  const kind = String(ev.type ?? "");
-  if (kind === "tool_call_requested") return `call ${String(ev.name ?? "tool")}`;
-  if (kind === "tool_call_completed") {
-    return `${String(ev.name ?? "tool")} (${ev.is_error ? "error" : "ok"}, ${Number(ev.duration_ms ?? 0)}ms)`;
-  }
-  if (kind === "status" && ev.detail) return String(ev.detail);
-  if (kind === "turn_finished") return `finished in ${Number(ev.steps ?? 0)} step(s)`;
-  return null;
-}
+type Overlay = { kind: "palette" } | { kind: "keys"; wanted: string | null } | null;
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
-  const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(null);
-  const [session, setSession] = useState<SessionSnapshot | null>(null);
-  const [chatBySession, setChatBySession] = useState<Record<string, ChatTurnItem[]>>({});
-  const [statusDetail, setStatusDetail] = useState("");
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
-  const [usage, setUsage] = useState<UsageReportData | null>(null);
-  const [compacting, setCompacting] = useState(false);
+  const [projects, setProjects] = useState<Project[]>(() =>
+    loadProjects().map((path) => ({ path, summary: null })),
+  );
+  const [activePath, setActivePath] = useState<string | null>(null);
+  /** Why the project could not be opened. */
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
+  const [tab, setTab] = useState<InspectorTab>("changes");
+  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
-  const [pendingQuestion, setPendingQuestion] = useState<QuestionRequest | null>(null);
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  /** Counts what the user opened, so that only the last of it comes on the screen. */
+  const opening = useRef(0);
 
+  const start = useRef(() => {});
+  const { state, dispatch, attempt } = useDesk(() => start.current());
+  const view = state.activeId ? state.sessions[state.activeId] : null;
+  const activeId = state.activeId;
+  const project = projects.find((p) => p.path === activePath) ?? null;
+  const snapshot = view?.snapshot ?? null;
+
+  useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+    // The one in use comes first, so that the app opens with it the next time.
+    const paths = projects.map((p) => p.path);
+    saveProjects(paths.sort((a, b) => Number(b === activePath) - Number(a === activePath)));
+  }, [projects, activePath]);
 
-  // Global Cmd/Ctrl+K shortcut for unified Model & Command palette.
+  const readProject = useCallback(async (path: string) => {
+    const summary = await api.openWorkspace(path);
+    setProjects((all) => {
+      const isKnown = all.some((p) => p.path === path || p.path === summary.path);
+      if (!isKnown) return [{ path: summary.path, summary }, ...all];
+      const read = all.map((p) => (p.path === path ? { path: summary.path, summary } : p));
+      // Two ways to write the same folder are one project.
+      return read.filter((p, at) => read.findIndex((other) => other.path === p.path) === at);
+    });
+    return summary;
+  }, []);
+
+  /** Shows a session, unless the user has opened something else meanwhile. */
+  const show = useCallback(
+    async (path: string, open: (path: string) => Promise<OpenedSession>) => {
+      const turn = ++opening.current;
+      setOpenError(null);
+      try {
+        const summary = await readProject(path);
+        if (turn !== opening.current) return;
+        setActivePath(summary.path);
+        const opened = await open(summary.path);
+        dispatch({ type: "opened", opened, show: turn === opening.current });
+      } catch (error) {
+        if (turn !== opening.current) return;
+        setActivePath(path);
+        dispatch({ type: "leave" });
+        setOpenError(errorText(error));
+      }
+    },
+    [dispatch, readProject],
+  );
+  const newSession = useCallback((path: string) => show(path, api.createSession), [show]);
+
+  const readModels = useCallback(async () => {
+    const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
+    setProviders(auth);
+    setModels(list);
+  }, [activeId]);
+  useEffect(() => {
+    readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
+  }, [readModels, dispatch]);
+
+  start.current = () => {
+    if (projects.length === 0) return;
+    void newSession(projects[0].path);
+    // A folder that is gone, such as on a drive that is not connected, stays on the list.
+    for (const other of projects.slice(1)) readProject(other.path).catch(() => {});
+  };
+
+  const openFolder = async () => {
+    const path = await attempt(pickFolder());
+    if (path) void newSession(path);
+  };
+  const forget = (path: string) => {
+    const rest = projects.filter((p) => p.path !== path);
+    setProjects(rest);
+    if (rest.length > 0) {
+      void newSession(rest[0].path);
+      return;
+    }
+    opening.current++;
+    setActivePath(null);
+    setOpenError(null);
+    dispatch({ type: "leave" });
+  };
+
+  // Shortcuts that work wherever the focus is.
+  const shortcuts = useRef<Record<string, () => void>>({});
+  shortcuts.current = {
+    k: () => view && setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
+    n: () => activePath && void newSession(activePath),
+    o: () => void openFolder(),
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      }
+      if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const act = shortcuts.current[e.key.toLowerCase()];
+      if (!act) return;
+      e.preventDefault();
+      act();
     };
+    // Links open in the browser. This window shows nothing but the app.
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as Element).closest?.("a[href]");
+      if (!link) return;
+      e.preventDefault();
+      void attempt(openPage(link.getAttribute("href") ?? ""));
+    };
+    // A file that is dropped beside the composer would replace the app.
+    const onDrop = (e: DragEvent) => e.preventDefault();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const refreshAuthAndModels = useCallback(async (sessionId?: string) => {
-    if (!isTauriRuntime()) return;
-    try {
-      const [auth, catalog] = await Promise.all([
-        kestrelApi.authStatus(),
-        kestrelApi.listModels(sessionId),
-      ]);
-      setProviders(auth);
-      setModels(catalog);
-    } catch {
-      // Non-fatal in preview environments.
-    }
-  }, []);
-
-  const refreshInspector = useCallback(async (sessionId: string) => {
-    if (!isTauriRuntime()) return;
-    try {
-      const [snap, report] = await Promise.all([
-        kestrelApi.getInspector(sessionId),
-        kestrelApi.getUsageReport(sessionId, 30, false).catch(() => null),
-      ]);
-      setInspector(snap);
-      if (report) setUsage(report);
-    } catch {
-      // Ignore transient lock while busy.
-    }
-  }, []);
-
-  const refreshWorkspaceList = useCallback(async (path: string) => {
-    if (!isTauriRuntime()) return;
-    try {
-      const summary = await kestrelApi.openWorkspace(path);
-      setWorkspaces((prev) => {
-        const next = [summary, ...prev.filter((w) => w.path !== summary.path)];
-        saveWorkspacePaths(next.map((w) => w.path));
-        return next;
-      });
-    } catch {
-      // Folder may have been moved or deleted.
-    }
-  }, []);
-
-  // Restore saved recent workspaces on startup.
-  useEffect(() => {
-    void refreshAuthAndModels();
-    if (!isTauriRuntime()) return;
-    const saved = loadSavedWorkspacePaths();
-    if (saved.length === 0) return;
-    void (async () => {
-      const loaded: WorkspaceSummary[] = [];
-      for (const p of saved) {
-        try {
-          loaded.push(await kestrelApi.openWorkspace(p));
-        } catch {
-          // Drop stale folders silently.
-        }
-      }
-      if (loaded.length > 0) {
-        setWorkspaces(loaded);
-        saveWorkspacePaths(loaded.map((w) => w.path));
-        setActiveWorkspacePath(loaded[0].path);
-        const snap = await kestrelApi.createSession(loaded[0].path);
-        setSession(snap);
-        await Promise.all([refreshAuthAndModels(snap.sessionId), refreshInspector(snap.sessionId)]);
-      }
-    })();
-  }, [refreshAuthAndModels, refreshInspector]);
-
-  // Subscribe to streaming Kestrel backend events.
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void subscribeDesktopEvents({
-      onHarnessEvent: (sessionId, ev) => {
-        const kind = String(ev.type ?? "");
-        setChatBySession((prev) => {
-          const list = [...(prev[sessionId] ?? [])];
-          const ensureAssistant = () => {
-            const last = list[list.length - 1];
-            if (last && last.role === "assistant" && last.streaming) {
-              return {
-                ...last,
-                tools: [...(last.tools ?? [])],
-                subagents: [...(last.subagents ?? [])],
-              };
-            }
-            const fresh: ChatTurnItem = {
-              id: uid(),
-              role: "assistant",
-              text: "",
-              thinking: "",
-              tools: [],
-              subagents: [],
-              streaming: true,
-            };
-            list.push(fresh);
-            return fresh;
-          };
-
-          const updateLastAssistant = (mut: (a: ChatTurnItem) => void) => {
-            const cur = ensureAssistant();
-            mut(cur);
-            list[list.length - 1] = cur;
-          };
-
-          if (kind === "text_delta") {
-            updateLastAssistant((a) => {
-              a.text += String(ev.text ?? "");
-            });
-          } else if (kind === "thinking_delta") {
-            updateLastAssistant((a) => {
-              a.thinking = (a.thinking ?? "") + String(ev.text ?? "");
-            });
-          } else if (kind === "reply_discarded") {
-            updateLastAssistant((a) => {
-              a.text = "";
-            });
-          } else if (kind === "status") {
-            setStatusDetail(String(ev.detail ?? ""));
-          } else if (kind === "tool_call_requested") {
-            updateLastAssistant((a) => {
-              a.tools = [
-                ...(a.tools ?? []),
-                {
-                  id: String(ev.id ?? uid()),
-                  name: String(ev.name ?? "tool"),
-                  argumentsText: JSON.stringify(ev.arguments ?? {}, null, 2),
-                  status: "running",
-                },
-              ];
-            });
-          } else if (kind === "tool_call_completed") {
-            updateLastAssistant((a) => {
-              const id = String(ev.id ?? "");
-              a.tools = (a.tools ?? []).map((t) =>
-                t.id === id
-                  ? {
-                      ...t,
-                      status: ev.is_error ? "error" : "ok",
-                      outputText: String(ev.preview ?? ""),
-                      durationMs: Number(ev.duration_ms ?? 0),
-                    }
-                  : t,
-              );
-            });
-          } else if (kind === "subagent") {
-            const saId = Number(ev.id ?? 0);
-            const role = String(ev.role ?? "subagent");
-            const innerEv = (ev.event ?? {}) as Record<string, unknown>;
-            const summary = summarizeSubagentEvent(innerEv);
-            if (summary) {
-              updateLastAssistant((a) => {
-                const existing = [...(a.subagents ?? [])];
-                const idx = existing.findIndex((s) => s.id === saId);
-                if (idx >= 0) {
-                  existing[idx] = { ...existing[idx], steps: [...existing[idx].steps, summary] };
-                } else {
-                  existing.push({ id: saId, role, steps: [summary] });
-                }
-                a.subagents = existing;
-              });
-            }
-          } else if (kind === "edits_checked") {
-            const passed = Boolean(ev.passed);
-            list.push({
-              id: uid(),
-              role: "system",
-              text: passed
-                ? "Verified edited code: checks passed."
-                : `Verification reported issues:\n${String(ev.report ?? "").slice(0, 300)}`,
-            });
-          } else if (kind === "context_compacted") {
-            list.push({
-              id: uid(),
-              role: "system",
-              text: `Compacted context (${Number(ev.before_est_tokens ?? 0)} → ${Number(ev.after_est_tokens ?? 0)} tokens).`,
-            });
-          } else if (kind === "model_failover") {
-            list.push({
-              id: uid(),
-              role: "system",
-              text: `Switched from ${String(ev.from ?? "")} to ${String(ev.to ?? "")}: ${String(ev.reason ?? "")}`,
-            });
-          } else if (kind === "turn_stopped") {
-            list.push({ id: uid(), role: "system", text: "Turn stopped." });
-          } else if (kind === "notice") {
-            list.push({ id: uid(), role: "system", text: String(ev.text ?? "") });
-          } else if (kind === "turn_finished") {
-            if (list.length > 0 && list[list.length - 1].role === "assistant") {
-              list[list.length - 1] = { ...list[list.length - 1], streaming: false };
-            }
-            setStatusDetail("");
-            void kestrelApi
-              .sessionSnapshot(sessionId)
-              .then((snap) => {
-                setSession(snap);
-                void refreshWorkspaceList(snap.workspace);
-              })
-              .catch(() => {});
-            void refreshInspector(sessionId);
-          }
-
-          return { ...prev, [sessionId]: list };
-        });
-      },
-      onTurnError: (sessionId, error) => {
-        setStatusDetail("");
-        setChatBySession((prev) => ({
-          ...prev,
-          [sessionId]: [...(prev[sessionId] ?? []), { id: uid(), role: "error", text: error }],
-        }));
-        void kestrelApi.sessionSnapshot(sessionId).then(setSession).catch(() => {});
-      },
-      onApprovalRequest: (req) => setPendingApproval(req),
-      onQuestionRequest: (req) => setPendingQuestion(req),
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    window.addEventListener("click", onClick);
+    window.addEventListener("dragover", onDrop);
+    window.addEventListener("drop", onDrop);
     return () => {
-      unlisten?.();
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onClick);
+      window.removeEventListener("dragover", onDrop);
+      window.removeEventListener("drop", onDrop);
     };
-  }, [refreshInspector, refreshWorkspaceList]);
+  }, [attempt]);
 
-  const applyHydratedPayload = useCallback(
-    async (resumed: ResumedSessionPayload) => {
-      setSession(resumed.snapshot);
-      setChatBySession((prev) => ({
-        ...prev,
-        [resumed.snapshot.sessionId]: resumed.messages.map((m) => ({
-          id: m.id,
-          role: m.role,
-          text: m.text,
-          thinking: m.thinking ?? undefined,
-          tools: m.tools,
-          images: m.images,
-          streaming: false,
-        })),
-      }));
-      await refreshInspector(resumed.snapshot.sessionId);
+  // Changes and context, whenever they can be different.
+  const steps = view?.steps;
+  const running = snapshot?.running;
+  const readInspector = useCallback(
+    async (id: string) => {
+      const data = await attempt(api.getInspector(id));
+      if (data) setInspector((now) => (now && now.id !== id && id !== activeId ? now : { id, data }));
     },
-    [refreshInspector],
+    [activeId, attempt],
   );
+  useEffect(() => {
+    if (!activeId) return;
+    const timer = window.setTimeout(() => void readInspector(activeId), 250);
+    return () => window.clearTimeout(timer);
+  }, [activeId, steps, running, readInspector]);
+  const details = inspector?.id === activeId ? inspector.data : null;
 
-  const handleOpenFolder = async () => {
-    const path = await pickWorkspaceFolder();
-    if (!path || !isTauriRuntime()) return;
-    const summary = await kestrelApi.openWorkspace(path);
-    setWorkspaces((prev) => {
-      const next = [summary, ...prev.filter((w) => w.path !== summary.path)];
-      saveWorkspacePaths(next.map((w) => w.path));
-      return next;
+  // Titles and new sessions, once a turn is over, in whichever session.
+  const runningNow = Object.values(state.sessions)
+    .filter((session) => session.snapshot.running)
+    .map((session) => session.snapshot.sessionId)
+    .join();
+  useEffect(() => {
+    if (activePath) readProject(activePath).catch(() => {});
+  }, [runningNow, activePath, readProject]);
+
+  // The window opened in the middle of a turn. Now all of it is saved.
+  const isPartial = view?.partial && !running;
+  useEffect(() => {
+    if (!isPartial || !activeId || !snapshot) return;
+    void attempt(api.openSession(snapshot.workspace, activeId)).then((opened) => {
+      if (opened) dispatch({ type: "opened", opened, show: false });
     });
-    setActiveWorkspacePath(summary.path);
-    const snap = await kestrelApi.createSession(summary.path);
-    setSession(snap);
-    await Promise.all([refreshAuthAndModels(snap.sessionId), refreshInspector(snap.sessionId)]);
-  };
+  }, [isPartial, activeId, snapshot, attempt, dispatch]);
 
-  const handleSelectWorkspace = async (path: string) => {
-    setActiveWorkspacePath(path);
-    if (!isTauriRuntime()) return;
-    await refreshWorkspaceList(path);
-    const snap = await kestrelApi.createSession(path);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
-  };
-
-  const handleNewSession = async () => {
-    if (!activeWorkspacePath || !isTauriRuntime()) return;
-    const snap = await kestrelApi.createSession(activeWorkspacePath);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
-  };
-
-  const handleResumeSession = async (sessionId: string) => {
-    if (!activeWorkspacePath || !isTauriRuntime()) return;
-    const resumed = await kestrelApi.resumeSession(activeWorkspacePath, sessionId);
-    await applyHydratedPayload(resumed);
-  };
-
-  const handleForkSession = async () => {
-    if (!session || !isTauriRuntime()) return;
-    const forked = await kestrelApi.forkSession(session.sessionId);
-    await applyHydratedPayload(forked);
-    if (activeWorkspacePath) await refreshWorkspaceList(activeWorkspacePath);
-  };
-
-  const handleExportMarkdown = async () => {
-    if (!session || !isTauriRuntime()) return;
-    const md = await kestrelApi.exportSessionMarkdown(session.sessionId);
-    await navigator.clipboard.writeText(md);
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        { id: uid(), role: "system", text: "Copied full session Markdown to clipboard." },
-      ],
-    }));
-  };
-
-  const handleCompact = async () => {
-    if (!session || !isTauriRuntime()) return;
-    setCompacting(true);
-    try {
-      const res = await kestrelApi.compactSession(session.sessionId);
-      setSession(res.snapshot);
-      setChatBySession((prev) => ({
-        ...prev,
-        [session.sessionId]: [
-          ...(prev[session.sessionId] ?? []),
-          {
-            id: uid(),
-            role: "system",
-            text: `Compacted conversation: ${res.beforeTokens.toLocaleString()} → ${res.afterTokens.toLocaleString()} tokens.`,
-          },
-        ],
-      }));
-      await refreshInspector(session.sessionId);
-    } finally {
-      setCompacting(false);
-    }
-  };
-
-  const activeItems = session ? (chatBySession[session.sessionId] ?? []) : [];
-
-  const handleSend = async (prompt: string, images: PromptImageInput[]) => {
-    if (!session) return;
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        { id: uid(), role: "user", text: prompt, images },
-      ],
-    }));
-    setSession((s) => (s ? { ...s, running: true } : s));
-    await kestrelApi.sendPrompt(session.sessionId, prompt, images);
-  };
-
-  const handleSteer = async (message: string) => {
-    if (!session) return;
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        { id: uid(), role: "system", text: `Steered: ${message}` },
-      ],
-    }));
-    await kestrelApi.steerTurn(session.sessionId, message);
-  };
-
-  const handleQueue = async (message: string, images: PromptImageInput[]) => {
-    if (!session) return;
-    const queuedCount = await kestrelApi.queueMessage(session.sessionId, message, images);
-    setSession((s) => (s ? { ...s, queuedCount } : s));
-  };
-
-  const handleStop = async () => {
-    if (!session) return;
-    await kestrelApi.stopTurn(session.sessionId);
-  };
-
-  const handleDecideApproval = async (requestId: number, choice: ApprovalChoice) => {
-    setPendingApproval(null);
-    await kestrelApi.answerApproval(requestId, choice);
-  };
-
-  const handleAnswerQuestion = async (requestId: number, answer: string | null) => {
-    setPendingQuestion(null);
-    await kestrelApi.answerQuestion(requestId, answer);
-  };
-
-  const handleSwitchModel = async (spec: string) => {
-    if (!session) return;
-    const snap = await kestrelApi.switchModel(session.sessionId, spec);
-    setSession(snap);
-  };
-
-  const handleModeChange = async (mode: string) => {
-    if (!session) return;
-    const snap = await kestrelApi.setPermissionMode(session.sessionId, mode);
-    setSession(snap);
-  };
-
-  const handleThinkingChange = async (level: string | null) => {
-    if (!session) return;
-    const snap = await kestrelApi.setThinkingLevel(session.sessionId, level);
-    setSession(snap);
-  };
-
-  const handleUndo = async () => {
-    if (!session) return;
-    const restored = await kestrelApi.undoTurn(session.sessionId);
-    setChatBySession((prev) => ({
-      ...prev,
-      [session.sessionId]: [
-        ...(prev[session.sessionId] ?? []),
-        {
-          id: uid(),
-          role: "system",
-          text:
-            restored.length > 0
-              ? `Reverted ${restored.length} file(s): ${restored.join(", ")}`
-              : "Nothing to undo.",
-        },
-      ],
-    }));
-    await refreshInspector(session.sessionId);
-  };
-
+  const workspace = snapshot?.workspace;
   const lookupFiles = useCallback(
-    async (query: string) => {
-      if (!activeWorkspacePath || !isTauriRuntime()) return [];
-      return kestrelApi.listWorkspaceFiles(activeWorkspacePath, query);
-    },
-    [activeWorkspacePath],
+    (query: string) => (workspace ? api.listFiles(workspace, query) : Promise.resolve([])),
+    [workspace],
   );
+  const loadUsage = useCallback(() => api.getUsageReport(30), []);
+
+  const setDraft = (draft: Draft) => {
+    if (activeId) dispatch({ type: "draft", sessionId: activeId, draft });
+  };
+  const send = async (steer: boolean) => {
+    if (!activeId) return;
+    const sessionId = activeId;
+    const { text, images } = state.drafts[sessionId] ?? EMPTY_DRAFT;
+    dispatch({ type: "draft", sessionId, draft: EMPTY_DRAFT });
+    const delivery = await attempt(api.sendMessage(sessionId, text.trim(), images, steer));
+    if (delivery) dispatch({ type: "delivered", sessionId, text: text.trim(), delivery });
+    else dispatch({ type: "returned", sessionId, messages: [{ text, images }] });
+  };
+  /** For a command that answers with the session as it is now. */
+  const change = async (work: Promise<NonNullable<typeof snapshot>>) => {
+    const next = await attempt(work);
+    if (next) dispatch({ type: "snapshot", snapshot: next });
+  };
+  const undo = async () => {
+    if (!activeId) return;
+    const undone = await attempt(api.undoTurn(activeId));
+    if (!undone) return;
+    const files = undone.files.length > 0 ? `Put back: ${undone.files.join(", ")}.` : "Nothing to put back.";
+    dispatch({
+      type: "note",
+      sessionId: activeId,
+      text: [files, undone.note].filter(Boolean).join("\n"),
+    });
+    void readInspector(activeId);
+  };
+  const fork = async () => {
+    if (!activeId) return;
+    const opened = await attempt(api.forkSession(activeId));
+    if (opened) dispatch({ type: "opened", opened, show: true });
+  };
+  const exportSession = async () => {
+    if (!activeId || !snapshot) return;
+    const path = await attempt(pickExportFile(titleOf(snapshot)));
+    if (path) await attempt(api.exportSession(activeId, path));
+  };
+  const rename = async (name: string) => {
+    if (!activeId || !snapshot) return;
+    await attempt(api.renameSession(snapshot.workspace, activeId, name));
+    readProject(snapshot.workspace).catch(() => {});
+  };
+  const trust = async () => {
+    if (!activeId) return;
+    const opened = await attempt(api.trustWorkspace(activeId));
+    if (opened) dispatch({ type: "opened", opened, show: false });
+    void readInspector(activeId);
+  };
+  const answerApproval = (requestId: number, choice: ApprovalChoice) => {
+    dispatch({ type: "answered", requestId });
+    void attempt(api.answerApproval(requestId, choice));
+  };
+  const answerQuestion = (requestId: number, answer: string | null) => {
+    dispatch({ type: "answered", requestId });
+    void attempt(api.answerQuestion(requestId, answer));
+  };
+
+  const approval = state.approvals.find((ask) => ask.sessionId === activeId);
+  const question = state.questions.find((ask) => ask.sessionId === activeId);
+  const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
+  const openKeys = useCallback((wanted: string | null = null) => {
+    setOverlay({ kind: "keys", wanted });
+  }, []);
+  const openAnyKeys = useCallback(() => openKeys(), [openKeys]);
 
   return (
-    <div className="flex h-full w-full overflow-hidden">
-      <Sidebar
-        workspaces={workspaces}
-        activeWorkspacePath={activeWorkspacePath}
-        activeSessionId={session?.sessionId ?? null}
-        running={Boolean(session?.running)}
-        theme={theme}
-        onThemeChange={setTheme}
-        onOpenFolder={() => void handleOpenFolder()}
-        onSelectWorkspace={(p) => void handleSelectWorkspace(p)}
-        onNewSession={() => void handleNewSession()}
-        onResumeSession={(id) => void handleResumeSession(id)}
-        onOpenAuth={() => setAuthOpen(true)}
-      />
-
-      <main className="flex-1 min-w-0 flex flex-col h-full">
-        <header
-          data-tauri-drag-region
-          className="flex items-center justify-between px-5 pt-3 pb-2.5 shrink-0 border-b border-k-border bg-k-surface"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-sm truncate">
-              {workspaces.find((w) => w.path === activeWorkspacePath)?.name ?? "Kestrel Desktop"}
-            </span>
-            {session && <Badge tone="accent">{session.permissionMode}</Badge>}
-            {session && <Badge>{session.turnsCompleted} turns</Badge>}
-          </div>
-          <div className="flex items-center gap-1">
-            {session && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void handleForkSession()}
-                  title="Fork session into a copy"
-                >
-                  <GitFork size={13} />
-                  <span>Fork</span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void handleExportMarkdown()}
-                  title="Copy full session Markdown"
-                >
-                  <Download size={13} />
-                  <span>Export</span>
-                </Button>
-              </>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setInspectorOpen((v) => !v)}
-              title="Toggle Inspector"
-            >
-              {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-            </Button>
-          </div>
-        </header>
-
-        <ChatView
-          items={activeItems}
-          running={Boolean(session?.running)}
-          statusDetail={statusDetail}
-          pendingApproval={pendingApproval}
-          pendingQuestion={pendingQuestion}
-          onDecideApproval={(id, choice) => void handleDecideApproval(id, choice)}
-          onAnswerQuestion={(id, ans) => void handleAnswerQuestion(id, ans)}
-          hasWorkspace={Boolean(activeWorkspacePath)}
-          onOpenFolder={() => void handleOpenFolder()}
-        />
-
-        <Composer
-          session={session}
-          commands={inspector?.commands ?? []}
-          onLookupFiles={lookupFiles}
-          onSend={(p, imgs) => void handleSend(p, imgs)}
-          onSteer={(m) => void handleSteer(m)}
-          onQueue={(m, imgs) => void handleQueue(m, imgs)}
-          onStop={() => void handleStop()}
-          onModeChange={(m) => void handleModeChange(m)}
-          onThinkingChange={(l) => void handleThinkingChange(l)}
-          onOpenPalette={() => setPaletteOpen(true)}
-        />
-      </main>
-
-      {inspectorOpen && (
-        <Inspector
-          data={inspector}
-          usage={usage}
-          compacting={compacting}
-          onRefresh={() => {
-            if (session) void refreshInspector(session.sessionId);
-          }}
-          onUndo={() => void handleUndo()}
-          onCompact={() => void handleCompact()}
+    <div className="flex h-full overflow-hidden">
+      {projects.length > 0 && (
+        <Sidebar
+          projects={projects}
+          active={project}
+          desk={state}
+          theme={theme}
+          onThemeChange={setTheme}
+          onOpenFolder={() => void openFolder()}
+          onSelectProject={(path) => void newSession(path)}
+          onForgetProject={forget}
+          onNewSession={() => activePath && void newSession(activePath)}
+          onOpenSession={(id) =>
+            activePath && void show(activePath, (path) => api.openSession(path, id))
+          }
+          onOpenKeys={openAnyKeys}
         />
       )}
+      {projects.length === 0 && (
+        <Welcome
+          hasKey={providers.some((p) => p.hasCredentials)}
+          onOpenFolder={() => void openFolder()}
+          onOpenKeys={openAnyKeys}
+        />
+      )}
+      {projects.length > 0 && (
+        <main className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-k-lg bg-k-surface shadow-k-sm">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <SessionHeader
+              key={activeId}
+              view={view}
+              panelOpen={panelOpen}
+              onTogglePanel={() => setPanelOpen(!panelOpen)}
+              onRename={(name) => void rename(name)}
+              onFork={() => void fork()}
+              onExport={() => void exportSession()}
+            />
+            {openError && project && (
+              <div className="flex flex-1 flex-col items-start justify-center gap-4 px-[12%]">
+                <h2 className="text-k-hero leading-tight font-semibold">
+                  {projectName(project)} could not be opened
+                </h2>
+                <p className="can-select max-w-[70ch] whitespace-pre-wrap text-k-muted">{openError}</p>
+                <Button variant="primary" onClick={() => void newSession(project.path)}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {view && snapshot && (
+              <>
+                {view.items.length === 0 && !running ? (
+                  <FirstMessage
+                    project={project ? projectName(project) : "this project"}
+                    onChoose={(text) => setDraft({ ...(state.drafts[view.snapshot.sessionId] ?? EMPTY_DRAFT), text })}
+                  />
+                ) : (
+                  <ChatView key={activeId} view={view} onOpenKeys={openAnyKeys} />
+                )}
+                <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-8 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[760px]" aria-live="polite">
+                  {snapshot.untrustedSettings.length > 0 && (
+                    <div className="k-notice">
+                      <p>
+                        This project comes with settings that Kestrel leaves out until you trust it:{" "}
+                        {snapshot.untrustedSettings.join(", ")}.
+                      </p>
+                      <Button size="sm" disabled={running} onClick={() => void trust()}>
+                        Trust these settings
+                      </Button>
+                    </div>
+                  )}
+                  {approval && (
+                    <ApprovalCard
+                      key={approval.requestId}
+                      actionSummary={approval.actionSummary}
+                      alwaysLabel={approval.alwaysLabel}
+                      saveLabel={approval.saveLabel}
+                      onDecide={(choice) => answerApproval(approval.requestId, choice)}
+                    />
+                  )}
+                  {question && (
+                    <QuestionCard
+                      key={question.requestId}
+                      text={question.text}
+                      options={question.options}
+                      server={question.server ?? undefined}
+                      url={question.url ?? undefined}
+                      onOpenPage={(url) => void attempt(openPage(url))}
+                      onAnswer={(answer) => answerQuestion(question.requestId, answer)}
+                    />
+                  )}
+                </div>
+                <Composer
+                  view={view}
+                  draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
+                  commands={details?.commands ?? []}
+                  cannotSee={model?.supportsVision === false}
+                  onDraft={setDraft}
+                  onLookupFiles={lookupFiles}
+                  onSend={(steer) => void send(steer)}
+                  onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}
+                  onStop={() => void attempt(api.stopTurn(snapshot.sessionId))}
+                  onModeChange={(mode) => void change(api.setPermissionMode(snapshot.sessionId, mode))}
+                  onThinkingChange={(level) =>
+                    void change(api.setThinkingLevel(snapshot.sessionId, level))
+                  }
+                  onChooseModel={() => setOverlay({ kind: "palette" })}
+                  onShowContext={() => {
+                    setTab("context");
+                    setPanelOpen(true);
+                  }}
+                  onProblem={(text) => dispatch({ type: "failed", text })}
+                />
+              </>
+            )}
+          </div>
+          {panelOpen && view && snapshot && (
+            <Inspector
+              view={view}
+              data={details}
+              tab={tab}
+              onTab={setTab}
+              onUndo={() => void undo()}
+              onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
+              onLoadUsage={loadUsage}
+            />
+          )}
+        </main>
+      )}
 
-      <AuthModal
-        open={authOpen}
-        providers={providers}
-        onClose={() => setAuthOpen(false)}
-        onSaveKey={async (provider, key) => {
-          await kestrelApi.authSave(provider, key);
-          await refreshAuthAndModels(session?.sessionId);
-        }}
-        onRemoveKey={async (provider) => {
-          await kestrelApi.authRemove(provider);
-          await refreshAuthAndModels(session?.sessionId);
-        }}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        models={models}
-        commands={inspector?.commands ?? []}
-        activeModel={session?.model ?? null}
-        onClose={() => setPaletteOpen(false)}
-        onSelectModel={(spec) => void handleSwitchModel(spec)}
-        onSelectCommand={(name) => void handleSend(`/${name}`, [])}
-      />
+      {state.failures.length > 0 && (
+        <div role="alert" className="fixed top-3 left-1/2 z-40 flex w-[min(560px,90vw)] -translate-x-1/2 flex-col gap-2">
+          {state.failures.map((failure) => (
+            <div key={failure.id} className="k-notice k-notice-bad flex-nowrap! shadow-k-md">
+              <p className="can-select">{failure.text}</p>
+              <IconButton label="Close" onClick={() => dispatch({ type: "dismissed", id: failure.id })}>
+                <CloseIcon />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+      {overlay?.kind === "keys" && (
+        <KeysDialog
+          providers={providers}
+          wanted={overlay.wanted}
+          onClose={() => setOverlay(null)}
+          onSave={async (provider, key, baseUrl) => {
+            const place = await api.authSave(provider, key, baseUrl);
+            await readModels();
+            return place;
+          }}
+          onRemove={async (provider) => {
+            await api.authRemove(provider);
+            await readModels();
+          }}
+        />
+      )}
+      {overlay?.kind === "palette" && snapshot && (
+        <CommandPalette
+          models={models}
+          commands={details?.commands ?? []}
+          activeModel={snapshot.nextModel ?? snapshot.model}
+          onClose={() => setOverlay(null)}
+          onSelectModel={(spec) => void change(api.switchModel(snapshot.sessionId, spec))}
+          onNeedsKey={openKeys}
+          onSelectCommand={(name) => setDraft({ ...EMPTY_DRAFT, text: `/${name} ` })}
+        />
+      )}
     </div>
   );
 }

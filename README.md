@@ -1,29 +1,43 @@
 # Kestrel Desktop
 
-Native cross-platform desktop application for **[Kestrel](https://github.com/adeyemiadekunle/kestrel)** — built with **Tauri v2**, **React + TypeScript + Tailwind CSS**, an embedded **`kestrel-sdk`** Rust engine behind a pluggable `EngineBackend` trait, and a reusable **`@kestrel-code/ui`** design system shared with the Kestrel browser demo (`examples/wasm-vite`).
+The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a coding agent that works in a folder of yours. It runs on macOS, Windows and Linux, with Kestrel built in.
 
-## Monorepo Layout
+## What it does
 
-| Path | Description |
-|---|---|
-| `packages/ui` (`@kestrel-code/ui`) | Two-layer Kestrel design system: framework-agnostic CSS tokens/components + TS core utilities (for `examples/wasm-vite`) and React primitives (for Desktop) |
-| `apps/desktop` | Tauri v2 desktop app (`src/` React UI + `src-tauri/` Rust backend embedding `kestrel-sdk`) |
+- **Several sessions at once.** Kestrel can work in one while you read another. The sidebar shows which of them work, and which wait for your answer.
+- **Messages while it works.** `Enter` passes a message on for Kestrel's next step, `Tab` keeps it for after this turn, and `Esc` stops. If you stop, messages that the model has not seen yet come back into the box.
+- **It asks first.** New sessions ask before they change files or run commands. You allow something once, for the session, or for good.
+- **All steps are shown**, with their input and output, and what helpers of the agent do.
+- **Changes** beside the conversation, with the new files too, and a button to undo the last turn.
+- **The context**: what fills it, when Kestrel summarizes older messages, and what it all costs.
+- Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models and commands, `⌘N` starts a session and `⌘O` opens a folder.
+- Sessions can be renamed, copied and exported as Markdown. They are the same ones as in the terminal, and so are the settings and API keys.
 
-## Key Features (`v0.1.0`)
+If a project comes with settings that could run programs, the app names them and leaves them out until you trust them.
 
-- **Multi-Workspace & Sessions**: Open multiple project folders, track Git branches, create/resume/search saved Kestrel sessions.
-- **Full Streaming Coding Agent**: Safe Markdown rendering, collapsible Reasoning (`ThinkingBlock`), live Tool Call cards, image drag-and-drop/paste, `/command` and `@file` autocomplete, and mid-turn **Steer (`Enter`) / Queue (`Tab`) / Stop (`Esc`)**.
-- **Interactive Security Controls**: Non-blocking permission approval cards (`Allow once`, `Always for session`, `Deny`) and `ask_user` structured/free-text question cards.
-- **Right Inspector**: Live unified diff viewer with one-click **Undo**, context window meter & USD cost telemetry, and Skills / Plugins / MCP server status.
-- **OS Keychain Auth & Unified Palette**: Manage provider API keys directly in Kestrel's OS Keychain (`API Keys`), and press `⌘K` / `Ctrl+K` to switch models or run slash commands & MCP prompts.
+## Build it
 
-## Development
+You need [Rust](https://rustup.rs), Node 22, pnpm, and on Linux [what Tauri needs](https://tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install
-pnpm build
-pnpm test
+pnpm --filter @kestrel-code/ui build
 pnpm tauri:dev
 ```
 
-For local co-development against a sibling `../coding-agent-harness` checkout, add a `.cargo/config.toml` patch override pointing `kestrel-code` and `kestrel-sdk` to the local path.
+`pnpm tauri:build` makes the installers. They are not signed, so macOS and Windows warn before they open them.
+
+| Folder | |
+|---|---|
+| `packages/ui` | [`@kestrel-code/ui`](packages/ui/README.md), the design system: colors, type and components |
+| `apps/desktop/src` | The interface, in React. `lib/desk.ts` holds its state, and how each event changes it |
+| `apps/desktop/src-tauri` | The backend, in Rust. `backend/session.rs` runs the turns of a session |
+
+The tests need no API key, as a small server stands in for the model:
+
+```bash
+pnpm build && pnpm test && pnpm typecheck
+cd apps/desktop/src-tauri && cargo test
+```
+
+To try changes to Kestrel itself, point `kestrel-code` and `kestrel-sdk` to your copy with a `[patch]` in `.cargo/config.toml`.

@@ -1,71 +1,75 @@
 import React, { useState } from "react";
-import { Badge } from "./Badge.js";
 import { Button } from "./Button.js";
 
 export interface QuestionCardProps {
   text: string;
   options: string[];
+  /** The MCP server that asks. Without it, it is Kestrel. */
   server?: string;
+  /** A page that the question is about, such as one to sign in on. */
+  url?: string;
+  /** Opens that page. It happens with the first option. */
+  onOpenPage?: (url: string) => void;
   onAnswer: (answer: string | null) => void;
+  disabled?: boolean;
 }
 
-export function QuestionCard({ text, options, server, onAnswer }: QuestionCardProps) {
-  const [custom, setCustom] = useState("");
-
+export function QuestionCard({
+  text,
+  options,
+  server,
+  url,
+  onOpenPage,
+  onAnswer,
+  disabled,
+}: QuestionCardProps) {
+  const [own, setOwn] = useState("");
+  const choose = (option: string, index: number) => {
+    if (url && index === 0) onOpenPage?.(url);
+    onAnswer(option);
+  };
   return (
-    <div
-      className="k-card"
-      style={{
-        padding: 14,
-        borderColor: "var(--k-accent)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Badge tone="accent">{server ? `MCP: ${server}` : "Question"}</Badge>
-      </div>
-      <div style={{ fontSize: 13.5, lineHeight: 1.5 }}>{text}</div>
+    <section className="k-ask" aria-label="A question for you">
+      <h3 className="k-ask-title">
+        <span className="k-dot" />
+        {server ? `The MCP server ${server} asks` : "Kestrel asks"}
+      </h3>
+      <p className="k-ask-text">{text}</p>
+      {url && <pre className="k-ask-what">{url}</pre>}
       {options.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          {options.map((opt) => (
-            <Button key={opt} variant="secondary" size="sm" onClick={() => onAnswer(opt)}>
-              {opt}
+        <div className="k-ask-options">
+          {options.map((option, index) => (
+            <Button key={option} disabled={disabled} onClick={() => choose(option, index)}>
+              {option}
             </Button>
           ))}
         </div>
       )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = custom.trim();
-          if (trimmed) onAnswer(trimmed);
-        }}
-        style={{ display: "flex", gap: 8 }}
-      >
-        <input
-          className="k-input"
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          placeholder="Or type your own answer…"
-          style={{
-            flex: 1,
-            padding: "6px 10px",
-            borderRadius: "var(--k-radius-sm)",
-            border: "1px solid var(--k-border)",
-            background: "var(--k-surface-subtle)",
-            color: "var(--k-text)",
-            fontSize: 12.5,
+      {!url && (
+        <form
+          className="k-ask-actions"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (own.trim()) onAnswer(own.trim());
           }}
-        />
-        <Button type="submit" variant="primary" size="sm" disabled={!custom.trim()}>
-          Send
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => onAnswer(null)}>
-          Skip
-        </Button>
-      </form>
-    </div>
+        >
+          <input
+            className="k-field"
+            style={{ flex: "1 1 200px", width: "auto" }}
+            aria-label="Your own answer"
+            placeholder={options.length > 0 ? "Something else" : "Your answer"}
+            value={own}
+            disabled={disabled}
+            onChange={(e) => setOwn(e.target.value)}
+          />
+          <Button type="submit" variant="primary" disabled={disabled || !own.trim()}>
+            Answer
+          </Button>
+          <Button variant="ghost" disabled={disabled} onClick={() => onAnswer(null)}>
+            Skip
+          </Button>
+        </form>
+      )}
+    </section>
   );
 }

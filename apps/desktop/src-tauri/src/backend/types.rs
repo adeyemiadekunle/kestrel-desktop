@@ -1,0 +1,212 @@
+//! What the interface gets to see. Everything here is sent as JSON.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSummary {
+    pub path: String,
+    pub name: String,
+    pub branch: Option<String>,
+    pub sessions: Vec<SessionListItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListItem {
+    pub id: String,
+    pub title: String,
+    pub model: String,
+    pub turns: usize,
+    pub is_copy: bool,
+    /// Seconds since 1970, of the last change.
+    pub modified_at: u64,
+}
+
+/// A message that waits until the running turn is over.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub text: String,
+    pub image_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSnapshot {
+    pub session_id: String,
+    /// Grows with every snapshot. The answer to a command and an event can overtake each other.
+    pub revision: u64,
+    pub workspace: String,
+    pub title: Option<String>,
+    pub model: String,
+    /// Whether the user has yet to choose a model.
+    pub needs_model: bool,
+    /// The model from the next turn on, if it was changed during this one.
+    pub next_model: Option<String>,
+    pub permission_mode: String,
+    pub thinking_level: Option<String>,
+    /// The levels that this model has.
+    pub thinking_levels: Vec<String>,
+    pub context_window: usize,
+    /// What the conversation takes up in the context now.
+    pub used_tokens: usize,
+    /// Where Kestrel summarizes older messages.
+    pub compact_at: usize,
+    pub total_cost_usd: f64,
+    pub turns_completed: usize,
+    pub running: bool,
+    pub stopping: bool,
+    pub queue: Vec<QueuedMessage>,
+    pub mcp_problems: Vec<String>,
+    pub notes: Vec<String>,
+    /// Settings of the project that are left out until the user trusts it.
+    pub untrusted_settings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextPartSummary {
+    pub name: String,
+    pub tokens: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectorSnapshot {
+    /// As `git diff` shows it.
+    pub diff: String,
+    /// What the diff leaves out, or why there is none.
+    pub diff_note: Option<String>,
+    #[serde(flatten)]
+    pub details: SessionDetails,
+}
+
+/// The part of the inspector that needs the agent, so it is kept while a turn runs.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetails {
+    pub context_parts: Vec<ContextPartSummary>,
+    pub skills: Vec<SkillSummary>,
+    pub plugins: Vec<PluginSummary>,
+    pub commands: Vec<CommandSummary>,
+    pub mcp_servers: Vec<McpSummary>,
+    pub mcp_problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedTool {
+    pub id: String,
+    pub name: String,
+    pub arguments: serde_json::Value,
+    pub output_text: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedImage {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedMessage {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+    pub thinking: Option<String>,
+    pub tools: Vec<HydratedTool>,
+    pub images: Vec<HydratedImage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedSession {
+    pub snapshot: SessionSnapshot,
+    /// Without the turn that is running, if there is one.
+    pub messages: Vec<HydratedMessage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoneTurn {
+    pub files: Vec<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSummary {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSummary {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub enabled: bool,
+    pub trust: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandSummary {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSummary {
+    pub name: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalogItem {
+    pub spec: String,
+    pub provider: String,
+    pub context_window: usize,
+    pub supports_vision: bool,
+    pub supports_thinking: bool,
+    pub has_credentials: bool,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAuthStatus {
+    pub provider: String,
+    pub has_credentials: bool,
+    pub saved_location: Option<String>,
+    pub default_base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptImageInput {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+/// What became of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// It starts a turn.
+    Started,
+    /// The running turn sees it at its next step.
+    Steered,
+    /// It starts a turn once the running one is over.
+    Queued,
+}

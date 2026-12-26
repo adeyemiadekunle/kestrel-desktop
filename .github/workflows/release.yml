@@ -12,51 +12,63 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build-desktop:
     name: Build Kestrel Desktop (${{ matrix.platform }})
+    needs: checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      # For the draft of the release, and the files in it.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: macos-aarch64
             os: macos-15
-            args: "--target aarch64-apple-darwin"
+            args: "--target aarch64-apple-darwin -- --locked"
           - platform: macos-x86_64
             os: macos-15
-            args: "--target x86_64-apple-darwin"
+            args: "--target x86_64-apple-darwin -- --locked"
           - platform: linux-x86_64
             os: ubuntu-22.04
-            args: ""
+            args: "-- --locked"
           - platform: windows-x86_64
             os: windows-latest
-            args: ""
+            args: "-- --locked"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "pnpm"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.platform == 'macos-x86_64' && 'x86_64-apple-darwin' || matrix.platform == 'macos-aarch64' && 'aarch64-apple-darwin' || '' }}
       - name: Install Linux Tauri system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @kestrel-code/ui build
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
+          # Started by hand on a branch, this only tries the build.
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: "Kestrel Desktop ${{ github.ref_name }}"
           releaseBody: "Cross-platform Kestrel Desktop installers (macOS, Linux, Windows)."
           releaseDraft: true
@@ -65,16 +77,20 @@ jobs:
 
   publish-ui:
     name: Publish @kestrel-code/ui to npm (Optional Secret-Gated)
-    runs-on: ubuntu-latest
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     if: github.event_name == 'push' || inputs.publish_ui_npm == true
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @kestrel-code/ui build
       - name: Publish @kestrel-code/ui
         env:
@@ -85,4 +101,9 @@ jobs:
             exit 0
           fi
           cd packages/ui
+          version=$(node -p "require('./package.json').version")
+          if npm view "@kestrel-code/ui@$version" version >/dev/null 2>&1; then
+            echo "Version $version is on npm already."
+            exit 0
+          fi
           npm publish --access public

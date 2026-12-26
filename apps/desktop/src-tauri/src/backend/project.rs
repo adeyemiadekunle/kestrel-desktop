@@ -1,0 +1,392 @@
+//! Looks at a project: its branch, its files, and what has changed in it.
+//!
+//! A project's own Git settings can name programs that Git starts, even for `git diff`. A project
+//! may come from a stranger, so none of them run here.
+
+use anyhow::{ensure, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const FILTERS: &str = r"^filter\..*\.(clean|smudge|process)$";
+/// Files that are larger are named, not shown.
+const FILE_LIMIT: u64 = 200_000;
+const NEW_FILES_LIMIT: usize = 100;
+const DIFF_LIMIT: usize = 1_500_000;
+const WALK_LIMIT: usize = 20_000;
+
+fn base(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(dir)
+        .args(["-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"])
+        // File names as they are, not in escapes.
+        .args(["-c", "core.quotePath=false"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        // No protocol has this name, so nothing is fetched by older versions either.
+        .env("GIT_ALLOW_PROTOCOL", "none");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        git.creation_flags(CREATE_NO_WINDOW);
+    }
+    git
+}
+
+/// Only looks at the repository: starts none of the programs it names, and changes nothing.
+fn git(dir: &Path, args: &[&str]) -> Result<Output> {
+    let found = base(dir)
+        .args(["config", "-z", "--name-only", "--get-regexp", FILTERS])
+        .output()
+        .context("Git could not be started")?;
+    let mut git = base(dir);
+    let names = String::from_utf8_lossy(&found.stdout).to_string();
+    for name in names.split('\0').filter(|name| !name.is_empty()) {
+        let rest = name.strip_prefix("filter.");
+        let Some((driver, _)) = rest.and_then(|rest| rest.rsplit_once('.')) else {
+            continue;
+        };
+        // `-c` ends the name at the first `=`, so this one could not be turned off.
+        ensure!(
+            !driver.contains('='),
+            "this repository has a Git filter with an unusual name"
+        );
+        for off in ["clean=", "smudge=", "process=", "required=false"] {
+            git.arg("-c").arg(format!("filter.{driver}.{off}"));
+        }
+    }
+    let out = git.args(args).output()?;
+    Ok(out)
+}
+
+fn git_text(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = git(dir, args).ok().filter(|out| out.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+pub fn branch(dir: &Path) -> Option<String> {
+    let name = git_text(dir, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .or_else(|| git_text(dir, &["rev-parse", "--short", "HEAD"]))?;
+    Some(name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
+pub struct Changes {
+    pub diff: String,
+    pub note: Option<String>,
+}
+
+/// All that has changed since the last commit, new files too. `None` without Git.
+pub fn changes(dir: &Path) -> Result<Option<Changes>> {
+    if git_text(dir, &["rev-parse", "--is-inside-work-tree"]).is_none() {
+        return Ok(None);
+    }
+    let has_commit = git_text(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
+    let empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let since = if has_commit { "HEAD" } else { empty_tree };
+    let out = git(
+        dir,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--ignore-submodules=dirty",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--relative",
+            since,
+        ],
+    )?;
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    let mut diff = String::from_utf8_lossy(&out.stdout).into_owned();
+    let list = ["ls-files", "-z", "--others", "--exclude-standard"];
+    let new = git_text(dir, &list).unwrap_or_default();
+    let new: Vec<&str> = new.split('\0').filter(|f| !f.is_empty()).collect();
+    for file in new.iter().take(NEW_FILES_LIMIT) {
+        diff.push_str(&as_new_file(dir, file));
+    }
+    let mut note = None;
+    if new.len() > NEW_FILES_LIMIT {
+        let more = new.len() - NEW_FILES_LIMIT;
+        note = Some(format!("{more} more new files are not shown."));
+    }
+    if diff.len() > DIFF_LIMIT {
+        let end = (0..=DIFF_LIMIT).rev().find(|i| diff.is_char_boundary(*i));
+        diff.truncate(end.unwrap_or(0));
+        note = Some("The changes are too large to show all of them.".into());
+    }
+    Ok(Some(Changes { diff, note }))
+}
+
+fn as_new_file(dir: &Path, file: &str) -> String {
+    let head = format!("diff --git a/{file} b/{file}\nnew file mode 100644\n");
+    let path = dir.join(file);
+    // A link could lead out of the project, or to something that never ends.
+    let is_small = std::fs::symlink_metadata(&path)
+        .is_ok_and(|about| about.is_file() && about.len() <= FILE_LIMIT);
+    let text = is_small
+        .then(|| std::fs::read(&path).ok())
+        .flatten()
+        .filter(|bytes| !bytes.contains(&0))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    match text {
+        Some(text) if text.is_empty() => head,
+        Some(text) => {
+            let count = text.lines().count();
+            let mut out = format!("{head}--- /dev/null\n+++ b/{file}\n@@ -0,0 +1,{count} @@\n");
+            for line in text.lines() {
+                out.push('+');
+                out.push_str(line);
+                out.push('\n');
+            }
+            out
+        }
+        None => format!("{head}Binary files /dev/null and b/{file} differ\n"),
+    }
+}
+
+/// What the last turn did, for a project without Git. Kestrel tells it in a form of its own.
+pub fn changes_of_turn(dir: &Path, changes: &[String]) -> String {
+    changes.iter().map(|change| as_diff(dir, change)).collect()
+}
+
+fn as_diff(dir: &Path, change: &str) -> String {
+    let mut lines = change.lines();
+    let summary = lines.next().unwrap_or_default();
+    let (what, rest) = summary.split_at_checked(2).unwrap_or(("", summary));
+    let path = rest.rsplit_once(" (").map_or(rest, |(path, _)| path);
+    let path = Path::new(path);
+    let path = path.strip_prefix(dir).unwrap_or(path).display().to_string();
+    let path = path.replace('\\', "/");
+    let mut out = format!("diff --git a/{path} b/{path}\n");
+    match what {
+        "+ " => out.push_str("new file mode 100644\n"),
+        "- " => out.push_str("deleted file mode 100644\n"),
+        _ => {}
+    }
+    // The new file is this many lines longer up to here.
+    let mut longer = 0i64;
+    for line in lines {
+        if let Some(at) = line
+            .strip_prefix("@@ line ")
+            .and_then(|rest| rest.strip_suffix(" @@"))
+            .and_then(|at| at.parse::<i64>().ok())
+        {
+            out.push_str(&format!("@@ -{} +{at} @@\n", (at - longer).max(0)));
+        } else if let Some(text) = line.strip_prefix("+ ") {
+            longer += 1;
+            out.push_str(&format!("+{text}\n"));
+        } else if let Some(text) = line.strip_prefix("- ") {
+            longer -= 1;
+            out.push_str(&format!("-{text}\n"));
+        } else if let Some(text) = line.strip_prefix("  ") {
+            out.push_str(&format!(" {text}\n"));
+        }
+    }
+    out
+}
+
+/// Files whose path has these letters, the closest ones first.
+pub fn find_files(dir: &Path, query: &str, limit: usize) -> Vec<String> {
+    let args = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ];
+    let mut files: Vec<String> = match git_text(dir, &args) {
+        Some(list) => list
+            .split('\0')
+            .filter(|f| !f.is_empty())
+            .map(Into::into)
+            .collect(),
+        None => walk(dir),
+    };
+    files.sort();
+    files.dedup();
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<(usize, usize, String)> = files
+        .into_iter()
+        .filter_map(|file| {
+            let path = file.to_lowercase();
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            let rank = if name.starts_with(&query) {
+                0
+            } else if name.contains(&query) {
+                1
+            } else if path.contains(&query) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, file.len(), file))
+        })
+        .collect();
+    found.sort();
+    found.truncate(limit);
+    found.into_iter().map(|(_, _, file)| file).collect()
+}
+
+fn walk(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut seen = 0;
+    let mut folders = std::collections::VecDeque::from([PathBuf::from(dir)]);
+    while let Some(folder) = folders.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > WALK_LIMIT {
+                return found;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let is_left_out = matches!(&*name, "node_modules" | "target" | "dist" | "build");
+            // This does not follow links, so it cannot go in circles.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if name.starts_with('.') || (is_left_out && kind.is_dir()) {
+                continue;
+            }
+            if kind.is_dir() {
+                folders.push_back(entry.path());
+            } else if let Ok(path) = entry.path().strip_prefix(dir) {
+                found.push(path.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repository() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "Test"],
+            &["config", "user.email", "test@example.com"],
+            &["config", "commit.gpgSign", "false"],
+            &["config", "core.autocrlf", "false"],
+        ] {
+            run(dir.path(), args);
+        }
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
+        run(dir.path(), &["add", "."]);
+        run(dir.path(), &["commit", "-q", "-m", "first"]);
+        dir
+    }
+
+    fn run(dir: &Path, args: &[&str]) {
+        let out = Command::new("git").args(args).current_dir(dir).output();
+        let out = out.unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    #[test]
+    fn shows_changed_and_new_files() {
+        let dir = repository();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write("a.txt", "one\n2\n");
+        write("é new.txt", "hello\n");
+        write("big.bin", "\0");
+        let shown = changes(dir.path()).unwrap().unwrap();
+        assert!(shown.diff.contains("-two\n+2\n"), "{}", shown.diff);
+        assert!(shown
+            .diff
+            .contains("+++ b/é new.txt\n@@ -0,0 +1,1 @@\n+hello\n"));
+        assert!(shown
+            .diff
+            .contains("Binary files /dev/null and b/big.bin differ"));
+        assert_eq!(branch(dir.path()).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn works_before_the_first_commit_and_without_git() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        assert!(changes(dir.path()).unwrap().is_none());
+        assert_eq!(find_files(dir.path(), "MAIN", 9), ["src/main.rs"]);
+        run(dir.path(), &["init", "-q", "-b", "main"]);
+        let shown = changes(dir.path()).unwrap().unwrap();
+        assert!(shown.diff.contains("+fn main() {}"));
+        assert_eq!(branch(dir.path()).as_deref(), Some("main"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn starts_no_program_of_the_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repository();
+        let ran = dir.path().join("ran");
+        let program = dir.path().join("program.sh");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program = program.to_str().unwrap();
+        for name in [
+            "core.fsmonitor",
+            "diff.external",
+            "diff.x.textconv",
+            "diff.x.command",
+            "filter.x.clean",
+            "filter.x.process",
+        ] {
+            run(dir.path(), &["config", name, program]);
+        }
+        std::fs::write(dir.path().join(".gitattributes"), "*.txt diff=x filter=x\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "changed\n").unwrap();
+        // The settings do work, so the test says something.
+        let _ = Command::new("git")
+            .args(["diff", "HEAD"])
+            .current_dir(dir.path())
+            .output();
+        assert!(ran.exists());
+        std::fs::remove_file(&ran).unwrap();
+        let shown = changes(dir.path()).unwrap().unwrap();
+        assert!(shown.diff.contains("+changed"), "{}", shown.diff);
+        branch(dir.path());
+        find_files(dir.path(), "a", 9);
+        assert!(!ran.exists());
+    }
+
+    #[test]
+    fn puts_kestrels_own_form_into_a_diff() {
+        let changes = [
+            "M /p/src/a (1).rs (10 -> 11 lines, 5 -> 6 bytes)\n@@ line 3 @@\n  same\n- old\n+ new\n+ more\n@@ line 9 @@\n  end".to_string(),
+            "+ /p/new.rs (new file, 4 bytes)\n@@ line 1 @@\n+ hi".to_string(),
+        ];
+        let diff = changes_of_turn(Path::new("/p"), &changes);
+        assert_eq!(
+            diff,
+            "diff --git a/src/a (1).rs b/src/a (1).rs\n@@ -3 +3 @@\n same\n-old\n+new\n+more\n\
+             @@ -8 +9 @@\n end\ndiff --git a/new.rs b/new.rs\nnew file mode 100644\n@@ -1 +1 @@\n+hi\n"
+        );
+    }
+
+    #[test]
+    fn the_name_counts_more_than_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["app/main.rs", "main/app.rs", "docs/my-app.md"] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let found = find_files(dir.path(), "app", 9);
+        assert_eq!(found, ["main/app.rs", "docs/my-app.md", "app/main.rs"]);
+    }
+}

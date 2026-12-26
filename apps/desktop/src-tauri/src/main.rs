@@ -4,5 +4,6 @@
 fn main() {
     // Required by kestrel-sdk for the Windows command sandbox child entrypoint.
     kestrel_sdk::confine_if_asked();
+    kestrel_desktop_lib::environment::take_from_shell();
     kestrel_desktop_lib::run();
 }

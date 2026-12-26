@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import type { ApprovalRequest, SessionSnapshot } from "../types";
+import {
+  type ChatItem,
+  type DeskAction,
+  type DeskState,
+  describeStep,
+  EMPTY_DESK,
+  reduceDesk,
+  waitingSessions,
+} from "./desk";
+
+let revision = 0;
+const snapshot = (sessionId: string, more: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
+  sessionId,
+  revision: ++revision,
+  workspace: "/p/shop",
+  title: null,
+  model: "openai/gpt",
+  needsModel: false,
+  nextModel: null,
+  permissionMode: "interactive",
+  thinkingLevel: null,
+  thinkingLevels: [],
+  contextWindow: 1000,
+  usedTokens: 0,
+  compactAt: 800,
+  totalCostUsd: 0,
+  turnsCompleted: 0,
+  running: false,
+  stopping: false,
+  queue: [],
+  mcpProblems: [],
+  notes: [],
+  untrustedSettings: [],
+  ...more,
+});
+const opened = (id: string, more: Partial<SessionSnapshot> = {}): DeskAction => ({
+  type: "opened",
+  opened: { snapshot: snapshot(id, more), messages: [] },
+  show: true,
+});
+const event = (type: string, more: object = {}, sessionId = "a"): DeskAction => ({
+  type: "harness",
+  sessionId,
+  event: { type, ...more },
+});
+const approval = (requestId: number, sessionId: string): ApprovalRequest => ({
+  requestId,
+  sessionId,
+  actionSummary: "run command `ls`",
+  alwaysLabel: "this exact command",
+  saveLabel: null,
+});
+const run = (...actions: DeskAction[]): DeskState => actions.reduce(reduceDesk, EMPTY_DESK);
+const items = (state: DeskState, id = "a") => state.sessions[id].items;
+const short = (list: ChatItem[]) =>
+  list.map((item) => (item.kind === "step" ? `${item.name}:${item.status}` : "text" in item ? `${item.kind}:${item.text}` : item.kind));
+
+describe("sessions", () => {
+  it("stay in view while another one works, ends or fails", () => {
+    const state = run(
+      opened("a"),
+      opened("b"),
+      { type: "snapshot", snapshot: snapshot("a", { running: true }) },
+      event("text_delta", { text: "hi" }),
+      { type: "snapshot", snapshot: snapshot("a", { running: false }) },
+      { type: "turnError", sessionId: "a", error: "no network" },
+    );
+    expect(state.activeId).toBe("b");
+    expect(items(state, "b")).toEqual([]);
+    expect(short(items(state))).toEqual(["text:hi", "error:no network"]);
+  });
+
+  it("are not set back by an answer that is older than an event", () => {
+    const late = snapshot("a", { running: true });
+    const state = run(opened("a"), { type: "snapshot", snapshot: snapshot("a", { running: false, title: "x" }) }, { type: "snapshot", snapshot: late });
+    expect(state.sessions.a.snapshot).toMatchObject({ running: false, title: "x" });
+  });
+
+  it("show what was said, and keep what came in as events when they are opened again", () => {
+    const messages = [
+      { id: "1", role: "user" as const, text: "Fix it", thinking: null, tools: [], images: [] },
+      {
+        id: "2",
+        role: "assistant" as const,
+        text: "On it",
+        thinking: "Hm",
+        tools: [{ id: "t", name: "bash", arguments: { command: "ls" }, outputText: "a", status: "ok" as const }],
+        images: [],
+      },
+    ];
+    const open = (): DeskAction => ({ type: "opened", opened: { snapshot: snapshot("a"), messages }, show: true });
+    const state = run(open(), { type: "note", sessionId: "a", text: "n" }, open());
+    expect(short(items(state))).toEqual(["user:Fix it", "thinking:Hm", "text:On it", "bash:ok", "note:n"]);
+  });
+
+  it("load the rest once a turn is over whose start was missed", () => {
+    const said = { id: "1", role: "user" as const, text: "old", thinking: null, tools: [], images: [] };
+    let state = run(
+      { type: "snapshot", snapshot: snapshot("a", { running: true }) },
+      event("text_delta", { text: "half" }),
+      { type: "opened", opened: { snapshot: snapshot("a", { running: true }), messages: [said] }, show: true },
+      event("text_delta", { text: " more" }),
+    );
+    expect(short(items(state))).toEqual(["user:old", "text:half more"]);
+    expect(state.sessions.a.partial).toBe(true);
+    state = reduceDesk(state, { type: "snapshot", snapshot: snapshot("a") });
+    state = reduceDesk(state, {
+      type: "opened",
+      opened: { snapshot: snapshot("a"), messages: [said, { ...said, text: "new" }] },
+      show: false,
+    });
+    expect(short(items(state))).toEqual(["user:old", "user:new"]);
+    expect(state.sessions.a.partial).toBe(false);
+  });
+});
+
+describe("questions to the user", () => {
+  it("belong to their session, and go one by one", () => {
+    let state = run(opened("a"), opened("b"), {
+      type: "asked",
+      approvals: [approval(1, "a"), approval(2, "b")],
+      questions: [],
+    });
+    // The list at the start and an event can bring the same one.
+    state = reduceDesk(state, { type: "asked", approvals: [approval(2, "b")], questions: [] });
+    expect(state.approvals.map((ask) => ask.requestId)).toEqual([1, 2]);
+    expect([...waitingSessions(state)]).toEqual(["a", "b"]);
+    state = reduceDesk(state, { type: "answered", requestId: 1 });
+    expect([...waitingSessions(state)]).toEqual(["b"]);
+  });
+});
+
+describe("messages to a running turn", () => {
+  const sent: DeskAction = { type: "delivered", sessionId: "a", text: "also b", delivery: "steered" };
+
+  it("move to where the model saw them", () => {
+    const state = run(opened("a"), sent, event("text_delta", { text: "x" }), event("steered", { text: "also b" }));
+    expect(items(state)).toMatchObject([{ kind: "text" }, { kind: "user", steer: "seen" }]);
+  });
+
+  it("show once, even if the model was faster than the answer", () => {
+    const state = run(opened("a"), event("steered", { text: "also b" }), sent);
+    expect(items(state)).toHaveLength(1);
+  });
+
+  it("go back to the composer if the turn ended first", () => {
+    const image = { mediaType: "image/png", dataBase64: "AA" };
+    const state = run(opened("a"), { type: "draft", sessionId: "a", draft: { text: "half a line", images: [] } }, sent, {
+      type: "returned",
+      sessionId: "a",
+      messages: [{ text: "also b", images: [] }, { text: "then c", images: [image] }],
+    });
+    expect(items(state)).toEqual([]);
+    expect(state.drafts.a).toEqual({ text: "also b\n\nthen c\n\nhalf a line", images: [image] });
+  });
+});
+
+describe("a turn", () => {
+  it("shows text and steps in their order", () => {
+    const state = run(
+      opened("a"),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 1 },
+      event("thinking_delta", { text: "Hm" }),
+      event("text_delta", { text: "I " }),
+      event("text_delta", { text: "look." }),
+      event("tool_call_requested", { id: "1", name: "read_file", arguments: { path: "a" } }),
+      event("tool_call_completed", { id: "1", is_error: false, preview: "text", duration_ms: 5 }),
+      // Some models give every call the same id.
+      event("tool_call_requested", { id: "1", name: "bash", arguments: { command: "x" } }),
+      event("tool_call_completed", { id: "1", is_error: true, preview: "no" }),
+      event("text_delta", { text: "Done." }),
+      event("turn_finished", { outcome: "finished" }),
+    );
+    expect(short(items(state))).toEqual(["user:go", "thinking:Hm", "text:I look.", "read_file:ok", "bash:error", "text:Done."]);
+    expect(items(state).some((item) => "open" in item && item.open)).toBe(false);
+    expect(state.sessions.a.steps).toBe(2);
+    expect(new Set(items(state).map((item) => item.id)).size).toBe(6);
+  });
+
+  it("drops only the reply that starts again", () => {
+    const state = run(
+      opened("a"),
+      event("text_delta", { text: "First." }),
+      event("tool_call_requested", { id: "1", name: "bash" }),
+      event("thinking_delta", { text: "Hm" }),
+      event("text_delta", { text: "Brok" }),
+      event("reply_discarded"),
+      event("text_delta", { text: "Again" }),
+    );
+    expect(short(items(state))).toEqual(["text:First.", "bash:running", "text:Again"]);
+  });
+
+  it("says why it ended, and leaves nothing running", () => {
+    const start = [opened("a", { running: true }), event("tool_call_requested", { id: "1", name: "bash" })];
+    const stopped = run(...start, event("turn_stopped"), event("turn_finished", { outcome: "stopped" }));
+    expect(short(items(stopped))).toEqual(["bash:error", "note:You stopped Kestrel."]);
+    const limit = run(...start, event("turn_finished", { outcome: "step_limit" }));
+    expect(short(items(limit))[1]).toContain("limit of steps");
+    const gone = run(...start, { type: "snapshot", snapshot: snapshot("a") });
+    expect(short(items(gone))).toEqual(["bash:error"]);
+  });
+
+  it("groups what helpers do", () => {
+    const helper = (id: number, inner: object) => event("subagent", { id, role: "reviewer", event: inner });
+    const state = run(
+      opened("a"),
+      helper(1, { type: "tool_call_requested", name: "read_file", arguments: { path: "a.rs" } }),
+      helper(2, { type: "status", detail: "x" }),
+      helper(1, { type: "turn_finished" }),
+    );
+    expect(items(state)).toMatchObject([
+      { kind: "helper", steps: ["Reading a.rs"], done: true },
+      { kind: "helper", steps: [], done: false },
+    ]);
+  });
+});
+
+it("shows a failure once, and three at most", () => {
+  const fail = (text: string): DeskAction => ({ type: "failed", text });
+  const state = run(fail("1"), fail("2"), fail("2"), fail("3"), fail("4"));
+  expect(state.failures.map((failure) => failure.text)).toEqual(["2", "3", "4"]);
+});
+
+it("says in words what a step does", () => {
+  const words = (name: string, args: object, status: "running" | "ok" = "ok") => {
+    const { verb, target } = describeStep(name, args as Record<string, unknown>, status, "/p/shop");
+    return `${verb} ${target}`.trim();
+  };
+  expect(words("read_file", { path: "/p/shop/src/a.rs" })).toBe("Read src/a.rs");
+  expect(words("list_dir", { path: "." })).toBe("Looked into the project folder");
+  expect(words("bash", { command: "npm test\nnpm run lint" }, "running")).toBe("Running npm test");
+  expect(words("mcp__github__list_issues", {})).toBe("Used list_issues of github");
+  expect(words("something_new", {})).toBe("Used something_new");
+});

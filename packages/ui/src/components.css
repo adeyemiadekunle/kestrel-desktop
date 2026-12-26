@@ -1,52 +1,40 @@
 /*
- * @kestrel-code/ui — Framework-Agnostic Component Styles
- * Consumable directly by both vanilla TS apps (`examples/wasm-vite`) and React apps (`kestrel-desktop`).
+ * @kestrel-code/ui: components
+ *
+ * Plain CSS on top of `tokens.css`, for React as well as for pages without a framework.
+ * With Tailwind CSS, import it with `layer(components)`, so that utilities win.
  */
 
-.k-focus:focus-visible,
-.k-btn:focus-visible,
-.k-input:focus-visible {
-  outline: 2px solid var(--k-accent);
-  outline-offset: 2px;
+/* Focus. One ring for everything that can be reached with the keyboard. */
+:where(.k-btn, .k-field, .k-row, .k-tab, .k-step-head, .k-link, .k-file-head):focus-visible {
+  outline: 2px solid var(--k-slate);
+  outline-offset: 1px;
 }
 
-/* Animated Kestrel bird mark — wings beat while working */
+/* The bird. Its wings beat while Kestrel works. */
 .k-bird {
   display: inline-block;
   overflow: visible;
   fill: currentColor;
   flex-shrink: 0;
 }
-
 .k-bird .k-wing-left,
 .k-bird .k-wing-right {
   transform-origin: 8px 6.5px;
 }
-
 .k-bird-working .k-wing-left {
   animation: k-beat-left 0.34s var(--k-ease) infinite alternate;
 }
-
 .k-bird-working .k-wing-right {
   animation: k-beat-right 0.34s var(--k-ease) infinite alternate;
 }
-
 @keyframes k-beat-left {
-  from {
-    transform: rotate(14deg);
-  }
-  to {
-    transform: rotate(-18deg);
-  }
+  from { transform: rotate(14deg); }
+  to { transform: rotate(-18deg); }
 }
-
 @keyframes k-beat-right {
-  from {
-    transform: rotate(-14deg);
-  }
-  to {
-    transform: rotate(18deg);
-  }
+  from { transform: rotate(-14deg); }
+  to { transform: rotate(18deg); }
 }
 
 /* Buttons */
@@ -55,258 +43,373 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-family: var(--k-font-sans);
-  font-weight: 500;
-  border-radius: var(--k-radius-sm);
+  flex-shrink: 0;
   border: 1px solid transparent;
-  cursor: pointer;
-  transition: background var(--k-fast) var(--k-ease),
-    border-color var(--k-fast) var(--k-ease),
-    color var(--k-fast) var(--k-ease),
-    opacity var(--k-fast) var(--k-ease);
-  user-select: none;
-  white-space: nowrap;
-}
-
-.k-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.k-btn-sm {
-  font-size: 12px;
-  line-height: 1;
-  padding: 5px 10px;
-}
-
-.k-btn-md {
-  font-size: 13px;
-  line-height: 1.2;
-  padding: 7px 13px;
-}
-
-.k-btn-primary {
-  background: var(--k-accent);
-  color: var(--k-accent-ink);
-}
-
-.k-btn-primary:hover:not(:disabled) {
-  background: var(--k-accent-hover);
-}
-
-.k-btn-secondary {
-  background: var(--k-surface-subtle);
-  border-color: var(--k-border);
-  color: var(--k-text);
-}
-
-.k-btn-secondary:hover:not(:disabled) {
-  background: var(--k-surface-hover);
-  border-color: var(--k-border-strong);
-}
-
-.k-btn-ghost {
+  border-radius: var(--k-radius-sm);
   background: transparent;
-  color: var(--k-text-muted);
+  color: var(--k-text);
+  font: 500 var(--k-size-ui) / 1.2 var(--k-font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition: background var(--k-fast) var(--k-ease), border-color var(--k-fast) var(--k-ease);
 }
+.k-btn-sm { min-height: 26px; padding: 0 9px; font-size: var(--k-size-small); }
+.k-btn-md { min-height: 32px; padding: 0 14px; }
+.k-btn-icon.k-btn-sm { width: 26px; padding: 0; }
+.k-btn-icon.k-btn-md { width: 32px; padding: 0; }
+.k-btn:disabled { opacity: 0.45; cursor: default; }
 
-.k-btn-ghost:hover:not(:disabled) {
-  background: var(--k-surface-hover);
+.k-btn-primary { background: var(--k-accent); color: var(--k-accent-ink); }
+.k-btn-primary:hover:not(:disabled) { background: var(--k-accent-hover); }
+.k-btn-secondary { background: var(--k-surface); border-color: var(--k-border-strong); }
+.k-btn-secondary:hover:not(:disabled) { background: var(--k-surface-hover); }
+.k-btn-ghost { color: var(--k-text-muted); }
+.k-btn-ghost:hover:not(:disabled),
+.k-btn-ghost[aria-expanded="true"],
+.k-btn-ghost[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--k-slate) 14%, transparent);
   color: var(--k-text);
 }
+.k-btn-danger { border-color: color-mix(in srgb, var(--k-bad) 50%, transparent); color: var(--k-bad); }
+.k-btn-danger:hover:not(:disabled) { background: var(--k-bad-soft); }
 
-.k-btn-danger {
-  background: var(--k-bad-soft);
-  border-color: color-mix(in srgb, var(--k-bad) 35%, transparent);
-  color: var(--k-bad);
+/* Fields */
+.k-field {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--k-border-strong);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-surface);
+  color: var(--k-text);
+  font: 400 var(--k-size-ui) / var(--k-line-ui) var(--k-font-sans);
 }
+.k-field::placeholder { color: var(--k-text-subtle); opacity: 1; }
+.k-field:disabled { opacity: 0.5; }
+.k-label { display: grid; gap: 4px; color: var(--k-text-muted); font-size: var(--k-size-small); }
 
-.k-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--k-bad) 22%, transparent);
+/* A choice from the system's own menu. */
+.k-select { position: relative; display: inline-flex; min-width: 0; }
+.k-select select {
+  appearance: none;
+  max-width: 100%;
+  padding-right: 24px;
+  /* As wide as what is chosen, where the browser can do that. */
+  field-sizing: content;
+  text-overflow: ellipsis;
 }
+.k-select::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border: solid var(--k-text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-75%) rotate(45deg);
+  pointer-events: none;
+}
+.k-select option { background: var(--k-surface); color: var(--k-text); }
 
-/* Badges */
+/* Badges: a word about the state of something. Not a button. */
 .k-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
   border-radius: var(--k-radius-pill);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  border: 1px solid var(--k-border);
-  background: var(--k-surface-subtle);
+  background: var(--k-surface-hover);
   color: var(--k-text-muted);
+  font-size: var(--k-size-small);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.k-badge-accent { background: var(--k-accent-soft); color: var(--k-accent); }
+.k-badge-slate { background: var(--k-slate-soft); color: var(--k-slate); }
+.k-badge-signal { background: var(--k-signal-soft); color: var(--k-signal-ink); }
+.k-badge-good { background: var(--k-good-soft); color: var(--k-good); }
+.k-badge-warn { background: var(--k-warn-soft); color: var(--k-warn); }
+.k-badge-bad { background: var(--k-bad-soft); color: var(--k-bad); }
+
+/* The only yellow thing: Kestrel waits for the user. */
+.k-dot {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border: 2px solid var(--k-signal);
+  border-radius: 50%;
+  background: var(--k-ink);
 }
 
-.k-badge-accent {
-  background: var(--k-accent-soft);
-  border-color: color-mix(in srgb, var(--k-accent) 30%, transparent);
-  color: var(--k-accent);
-}
-
-.k-badge-good {
-  background: var(--k-good-soft);
-  border-color: color-mix(in srgb, var(--k-good) 30%, transparent);
-  color: var(--k-good);
-}
-
-.k-badge-warn {
-  background: var(--k-warn-soft);
-  border-color: color-mix(in srgb, var(--k-warn) 30%, transparent);
-  color: var(--k-warn);
-}
-
-.k-badge-bad {
-  background: var(--k-bad-soft);
-  border-color: color-mix(in srgb, var(--k-bad) 30%, transparent);
-  color: var(--k-bad);
-}
-
-/* Cards */
+/* Something that lies above the rest. */
 .k-card {
-  background: var(--k-surface);
   border: 1px solid var(--k-border);
   border-radius: var(--k-radius-md);
+  background: var(--k-surface);
   box-shadow: var(--k-shadow-sm);
 }
-
-/* Tool & Thinking cards */
-.k-tool-card {
+.k-popover {
+  position: absolute;
+  z-index: 30;
+  padding: 4px;
   border: 1px solid var(--k-border);
-  border-radius: var(--k-radius-sm);
-  background: var(--k-surface-subtle);
-  overflow: hidden;
-  font-size: 12.5px;
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow-md);
 }
 
-.k-tool-header {
+/* One line of a list that can be chosen. */
+.k-row {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 10px;
-  background: transparent;
+  min-height: 30px;
+  padding: 5px 8px;
   border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
   color: var(--k-text);
-  font-family: var(--k-font-mono);
-  font-size: 12px;
+  font: 400 var(--k-size-ui) / var(--k-line-ui) var(--k-font-sans);
   text-align: left;
   cursor: pointer;
 }
+.k-row:hover { background: color-mix(in srgb, var(--k-slate) 12%, transparent); }
+.k-row[aria-current="true"],
+.k-row[aria-selected="true"],
+.k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 20%, transparent); }
+.k-row[aria-current="true"] { font-weight: 600; }
 
-.k-tool-header:hover {
-  background: var(--k-surface-hover);
+/* Tabs */
+.k-tabs { display: flex; gap: 16px; }
+.k-tab {
+  padding: 4px 0 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--k-text-muted);
+  font: 500 var(--k-size-ui) / 1.4 var(--k-font-sans);
+  cursor: pointer;
 }
+.k-tab:hover { color: var(--k-text); }
+.k-tab[aria-selected="true"] { border-color: var(--k-slate); color: var(--k-text); }
 
-.k-tool-body {
-  border-top: 1px solid var(--k-border);
-  background: var(--k-code-bg);
-  padding: 8px 10px;
-  font-family: var(--k-font-mono);
-  font-size: 11.5px;
+.k-tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.k-tab-panel { min-height: 0; overflow-y: auto; }
+
+/* A name and its value */
+.k-between { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+/* Something to know or to decide, across the width of what it is about. */
+.k-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border-radius: var(--k-radius-md);
+  background: var(--k-slate-soft);
+  font-size: var(--k-size-ui);
   line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 280px;
-  overflow: auto;
 }
+.k-notice > :first-child { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.k-notice-bad { background: var(--k-bad-soft); }
+.k-notice-signal { background: var(--k-signal-soft); }
 
-/* Unified diff viewer */
-.k-diff {
-  border: 1px solid var(--k-border);
-  border-radius: var(--k-radius-sm);
+/* Dialogs: the browser keeps the focus inside, and closes them with Esc. */
+.k-dialog {
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(680px, calc(100vh - 48px));
+  margin: auto;
+  padding: 0;
   overflow: hidden;
-  background: var(--k-code-bg);
-  font-family: var(--k-font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-surface);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow-lg);
+}
+.k-dialog[open] { display: flex; flex-direction: column; }
+.k-dialog::backdrop { background: rgba(11, 19, 25, 0.45); }
+.k-dialog-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 8px 20px; }
+.k-dialog-head h2 { flex: 1; margin: 0; font-size: var(--k-size-title); font-weight: 600; line-height: 1.3; }
+.k-dialog-body { min-height: 0; overflow-y: auto; padding: 4px 20px 20px; }
+
+/* The flight line: what Kestrel did, in order, with the bird at its end while it works. */
+.k-trail { display: grid; gap: 10px; padding-left: 30px; }
+.k-trail > * { position: relative; min-width: 0; }
+/* Each piece of the line leads from one entry to the next, so it ends at the last one. */
+.k-trail > :not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: -10px;
+  left: -21px;
+  border-left: 1.5px solid var(--k-border);
+}
+.k-trail > :first-child::before { top: 12px; }
+.k-trail > :first-child:not(.k-step)::before { display: none; }
+.k-trail-end { display: flex; align-items: center; min-height: 24px; color: var(--k-text-muted); font-size: var(--k-size-ui); }
+.k-trail-end .k-bird {
+  position: absolute;
+  left: -31px;
+  padding: 2px;
+  background: var(--k-surface);
+  color: var(--k-accent);
 }
 
-.k-diff-file-header {
+/* A step */
+.k-step { font-size: var(--k-size-ui); }
+.k-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: var(--k-text-muted);
+  font: 400 var(--k-size-ui) / 1.55 var(--k-font-sans);
+  text-align: left;
+}
+button.k-step-head { cursor: pointer; }
+button.k-step-head:hover { color: var(--k-text); }
+.k-step-icon {
+  position: absolute;
+  left: -30px;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  background: var(--k-surface);
+  color: var(--k-slate);
+}
+.k-step-error .k-step-icon, .k-step-state-bad { color: var(--k-bad); }
+.k-step-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-step-title code { color: var(--k-text); font: 0.92em var(--k-font-mono); }
+.k-step-state { margin-left: auto; flex-shrink: 0; font-size: var(--k-size-small); }
+.k-step-body {
+  max-height: 320px;
+  margin: 4px 0 2px;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: var(--k-radius-md);
+  background: var(--k-code-bg);
+  font: 12px/1.55 var(--k-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.k-step-body > :not(:first-child) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--k-border); }
+.k-step-thought { color: var(--k-text-muted); font: var(--k-size-ui)/var(--k-line-read) var(--k-font-sans); }
+
+/* Something to answer */
+.k-ask {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1.5px solid var(--k-signal);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-surface);
+}
+.k-ask-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--k-size-ui); font-weight: 600; }
+.k-ask-what {
+  max-height: 240px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: var(--k-radius-md);
+  background: var(--k-code-bg);
+  font: 12.5px/1.55 var(--k-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.k-ask-text { margin: 0; font-size: var(--k-size-read); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.k-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.k-ask-more { margin: -4px 0 -4px -9px; gap: 0; }
+.k-ask-options { display: grid; gap: 4px; }
+.k-ask-options .k-btn { justify-content: flex-start; height: auto; padding: 7px 12px; white-space: normal; text-align: left; }
+
+/* Changes to files */
+.k-diff-empty { margin: 0; color: var(--k-text-muted); font-size: var(--k-size-ui); }
+.k-diff { display: grid; gap: 12px; }
+.k-file { overflow: hidden; border: 1px solid var(--k-border); border-radius: var(--k-radius-md); }
+.k-file-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  background: var(--k-surface-subtle);
-  border-bottom: 1px solid var(--k-border);
-  font-weight: 600;
-  color: var(--k-text);
-}
-
-.k-diff-line {
-  display: grid;
-  grid-template-columns: 38px 38px 18px 1fr;
-  padding: 0 8px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.k-diff-line-add {
-  background: var(--k-diff-add-bg);
-  color: var(--k-diff-add-text);
-}
-
-.k-diff-line-del {
-  background: var(--k-diff-del-bg);
-  color: var(--k-diff-del-text);
-}
-
-.k-diff-line-hunk {
-  background: var(--k-surface-subtle);
-  color: var(--k-text-subtle);
-  padding: 2px 10px;
-  font-size: 11px;
-}
-
-.k-diff-ln {
-  color: var(--k-text-subtle);
-  text-align: right;
-  padding-right: 8px;
-  user-select: none;
-  opacity: 0.7;
-}
-
-/* Context window meter */
-.k-meter-track {
+  gap: 8px;
   width: 100%;
-  height: 6px;
-  border-radius: var(--k-radius-pill);
-  background: var(--k-surface-hover);
-  overflow: hidden;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  background: var(--k-surface-subtle);
+  color: var(--k-text);
+  font: 500 var(--k-size-small) / 1.4 var(--k-font-sans);
+  text-align: left;
+  cursor: pointer;
 }
+.k-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-file-folder { color: var(--k-text-muted); font-weight: 400; }
+.k-count-add { color: var(--k-good); }
+.k-count-del { color: var(--k-bad); }
+.k-diff-lines { overflow-x: auto; padding: 4px 0; background: var(--k-surface); font: 12px/1.55 var(--k-font-mono); }
+.k-diff-line { display: grid; grid-template-columns: 44px 1fr; }
+.k-diff-ln { padding-right: 10px; color: var(--k-text-subtle); text-align: right; user-select: none; }
+.k-diff-text { padding-right: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.k-diff-text::before { content: attr(data-sign); display: inline-block; width: 1.4em; user-select: none; }
+.k-diff-line-add { background: var(--k-diff-add-bg); }
+.k-diff-line-del { background: var(--k-diff-del-bg); }
+.k-diff-line-add :is(.k-diff-text, .k-diff-ln) { color: var(--k-diff-add-text); }
+.k-diff-line-del :is(.k-diff-text, .k-diff-ln) { color: var(--k-diff-del-text); }
+.k-diff-line-note, .k-diff-more { padding: 6px 10px 6px 54px; color: var(--k-text-subtle); font: var(--k-size-small)/1.5 var(--k-font-sans); }
+.k-diff-gap { height: 1px; margin: 5px 0; background: var(--k-border); }
 
-.k-meter-fill {
-  height: 100%;
-  border-radius: var(--k-radius-pill);
-  background: var(--k-accent);
-  transition: width var(--k-med) var(--k-ease);
-}
+/* How full the context is */
+.k-meter { display: grid; gap: 6px; }
+.k-meter-track { position: relative; height: 6px; overflow: hidden; border-radius: var(--k-radius-pill); background: var(--k-surface-hover); }
+.k-meter-fill { height: 100%; border-radius: inherit; background: var(--k-slate); transition: width var(--k-med) var(--k-ease); }
+.k-meter-fill-warn { background: var(--k-warn); }
+.k-meter-fill-bad { background: var(--k-bad); }
+.k-meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--k-text-subtle); }
 
-.k-meter-fill-warn {
-  background: var(--k-warn);
-}
+/* Text that a model wrote */
+.k-prose { font-size: var(--k-size-read); line-height: var(--k-line-read); overflow-wrap: anywhere; }
+.k-prose > * { margin: 0 0 0.75em; }
+.k-prose > :last-child { margin-bottom: 0; }
+.k-prose :is(h1, h2, h3, h4, h5, h6) { margin: 1.3em 0 0.45em; font-weight: 650; line-height: 1.3; }
+.k-prose > :first-child { margin-top: 0; }
+.k-prose h1 { font-size: 1.3em; }
+.k-prose h2 { font-size: 1.16em; }
+.k-prose :is(h3, h4, h5, h6) { font-size: 1em; }
+.k-prose :is(ul, ol) { padding-left: 1.5em; }
+.k-prose ul { list-style: disc; }
+.k-prose ol { list-style: decimal; }
+.k-prose li { margin: 0.25em 0; }
+.k-prose li > :is(ul, ol, p) { margin: 0.25em 0; }
+.k-prose li.k-task { list-style: none; margin-left: -1.4em; }
+.k-prose code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--k-surface-hover); font: 0.88em var(--k-font-mono); }
+.k-prose pre { position: relative; padding: 11px 14px; border-radius: var(--k-radius-md); background: var(--k-code-bg); overflow-x: auto; }
+.k-prose pre code { padding: 0; background: none; font-size: 12.5px; line-height: 1.6; overflow-wrap: normal; }
+.k-prose blockquote { padding-left: 12px; border-left: 3px solid var(--k-border); color: var(--k-text-muted); }
+.k-prose hr { height: 0; border: 0; border-top: 1px solid var(--k-border); margin: 1.4em 0; }
+.k-prose a, .k-link { color: var(--k-slate); text-decoration: underline; text-underline-offset: 2px; }
+.k-prose .k-table { overflow-x: auto; }
+.k-prose table { border-collapse: collapse; font-size: 0.93em; }
+.k-prose :is(th, td) { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--k-border); text-align: left; vertical-align: top; }
+.k-prose th { color: var(--k-text-muted); font-weight: 600; }
+.k-link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 
-.k-meter-fill-bad {
-  background: var(--k-bad);
-}
+.k-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--k-text-subtle) 45%, transparent) transparent; }
 
-/* Scrollbar polish */
-.k-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.k-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.k-scroll::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--k-text-subtle) 35%, transparent);
-  border-radius: var(--k-radius-pill);
-}
-
-.k-scroll::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--k-text-subtle) 55%, transparent);
+@media (prefers-reduced-motion: reduce) {
+  .k-bird :is(.k-wing-left, .k-wing-right) { animation: none; }
+  .k-btn, .k-meter-fill { transition: none; }
 }

@@ -1,173 +1,194 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
-import { Badge, Button, KestrelMark, ThemeToggle } from "@kestrel-code/ui/react";
-import { clsx } from "clsx";
-import { FolderOpen, GitBranch, KeyRound, MessageSquarePlus, Search } from "lucide-react";
+import { Button, IconButton, KestrelMark, ThemeToggle } from "@kestrel-code/ui/react";
+import { ChevronsUpDown, FolderOpen, FolderX, KeyRound, SquarePen } from "lucide-react";
 import React, { useMemo, useState } from "react";
+import { type DeskState, waitingSessions } from "../lib/desk";
+import { isMac, MOD, modelName } from "../lib/names";
+import { sessionGroups } from "../lib/sessions";
+import { usePopover } from "../lib/usePopover";
 import type { WorkspaceSummary } from "../types";
 
+export interface Project {
+  path: string;
+  /** Missing until its folder was read, or if it is gone. */
+  summary: WorkspaceSummary | null;
+}
+
+export function projectName({ path, summary }: Project): string {
+  return summary?.name ?? path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+}
+
 export interface SidebarProps {
-  workspaces: WorkspaceSummary[];
-  activeWorkspacePath: string | null;
-  activeSessionId: string | null;
-  running: boolean;
+  projects: Project[];
+  active: Project | null;
+  desk: DeskState;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   onOpenFolder: () => void;
-  onSelectWorkspace: (path: string) => void;
+  onSelectProject: (path: string) => void;
+  onForgetProject: (path: string) => void;
   onNewSession: () => void;
-  onResumeSession: (sessionId: string) => void;
-  onOpenAuth: () => void;
+  onOpenSession: (sessionId: string) => void;
+  onOpenKeys: () => void;
 }
 
-export function Sidebar({
-  workspaces,
-  activeWorkspacePath,
-  activeSessionId,
-  running,
-  theme,
-  onThemeChange,
-  onOpenFolder,
-  onSelectWorkspace,
-  onNewSession,
-  onResumeSession,
-  onOpenAuth,
-}: SidebarProps) {
-  const [filter, setFilter] = useState("");
-  const activeWs = workspaces.find((w) => w.path === activeWorkspacePath) ?? null;
-
-  const filteredSessions = useMemo(() => {
-    if (!activeWs) return [];
-    const q = filter.trim().toLowerCase();
-    if (!q) return activeWs.sessions;
-    return activeWs.sessions.filter(
-      (s) => s.title.toLowerCase().includes(q) || s.id.toLowerCase().includes(q),
-    );
-  }, [activeWs, filter]);
+export function Sidebar(props: SidebarProps) {
+  const { active, desk, theme, onThemeChange, onNewSession, onOpenSession, onOpenKeys } = props;
+  const [query, setQuery] = useState("");
+  const saved = active?.summary?.sessions;
+  const path = active?.path ?? "";
+  const groups = useMemo(() => sessionGroups(saved ?? [], desk, path, query), [saved, desk, path, query]);
+  const waiting = waitingSessions(desk);
 
   return (
-    <aside className="flex flex-col h-full w-[260px] shrink-0 select-none bg-k-surface border-r border-k-border">
-      {/* Top macOS titlebar padding + brand */}
-      <div
-        data-tauri-drag-region
-        className="flex items-center justify-between px-3.5 pt-9 pb-3 border-b border-k-border"
-      >
-        <div className="flex items-center gap-2 font-semibold text-[15px] tracking-tight">
-          <KestrelMark size={20} working={running} className="text-k-accent" />
-          <span>Kestrel</span>
+    <nav aria-label="Projects and sessions" className="flex w-[248px] shrink-0 flex-col">
+      {/* On a Mac, the buttons of the window are here. */}
+      <div data-tauri-drag-region className={isMac ? "h-[38px] shrink-0" : "h-2 shrink-0"} />
+      <ProjectMenu {...props} waiting={waiting} />
+      {active && (
+        <div className="flex gap-2 px-3 pt-3 pb-2">
+          <input
+            type="search"
+            aria-label="Find a session"
+            placeholder="Find a session"
+            className="k-field min-w-0 border-transparent bg-k-surface/60"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <IconButton label={`New session (${MOD}N)`} size="md" onClick={onNewSession}>
+            <SquarePen size={16} />
+          </IconButton>
         </div>
-        <Button variant="ghost" size="sm" onClick={onOpenFolder} title="Open project folder">
-          <FolderOpen size={14} />
-          <span>Open</span>
-        </Button>
-      </div>
-
-      {/* Workspaces list */}
-      <div className="px-2.5 py-2 border-b border-k-border">
-        <div className="px-1.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-k-subtle">
-          Workspaces
-        </div>
-        {workspaces.length === 0 ? (
-          <div className="px-1.5 py-2 text-xs text-k-muted">
-            Open a repository folder to begin.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto k-scroll">
-            {workspaces.map((ws) => {
-              const selected = ws.path === activeWorkspacePath;
+      )}
+      <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {groups.map((group) => (
+          <section key={group.label} aria-label={group.label}>
+            <h3 className="px-2 pt-3 pb-1 text-k-small text-k-muted">{group.label}</h3>
+            {group.rows.map((row) => {
+              const isRunning = desk.sessions[row.id]?.snapshot.running;
               return (
                 <button
-                  key={ws.path}
+                  key={row.id}
                   type="button"
-                  onClick={() => onSelectWorkspace(ws.path)}
-                  className={clsx(
-                    "flex items-center justify-between gap-2 px-2 py-1.5 rounded-k-sm text-left text-xs transition-colors",
-                    selected
-                      ? "bg-k-accent-soft text-k-accent font-semibold"
-                      : "bg-transparent text-k-text font-normal hover:bg-k-surface-hover",
-                  )}
+                  className="k-row"
+                  aria-current={row.id === desk.activeId}
+                  title={`${row.title}\n${modelName(row.model)}`}
+                  onClick={() => onOpenSession(row.id)}
                 >
-                  <span className="truncate">{ws.name}</span>
-                  {ws.branch && (
-                    <Badge tone={selected ? "accent" : "neutral"} className="shrink-0 max-w-[96px]">
-                      <GitBranch size={10} />
-                      <span className="truncate">{ws.branch}</span>
-                    </Badge>
+                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  {waiting.has(row.id) ? (
+                    <span className="k-dot" role="img" aria-label="Waits for your answer" />
+                  ) : (
+                    isRunning && (
+                      <span role="img" aria-label="Works" className="flex text-k-accent">
+                        <KestrelMark size={14} working />
+                      </span>
+                    )
                   )}
                 </button>
               );
             })}
-          </div>
+          </section>
+        ))}
+        {active && groups.length === 0 && query && (
+          <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in its title.</p>
         )}
       </div>
-
-      {/* Sessions */}
-      <div className="flex-1 min-h-0 flex flex-col px-2.5 py-2 gap-2">
-        <div className="flex items-center justify-between px-1.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-k-subtle">
-            Sessions
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onNewSession}
-            disabled={!activeWs}
-            title="Start new session"
-          >
-            <MessageSquarePlus size={13} />
-            <span>New</span>
-          </Button>
-        </div>
-
-        {activeWs && (
-          <div className="flex items-center gap-1.5 px-2 py-1 rounded-k-sm bg-k-surface-subtle border border-k-border">
-            <Search size={12} className="text-k-subtle shrink-0" />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter sessions…"
-              className="w-full bg-transparent border-0 outline-none text-xs text-k-text placeholder:text-k-subtle"
-            />
-          </div>
-        )}
-
-        <div className="flex-1 min-h-0 overflow-y-auto k-scroll flex flex-col gap-0.5">
-          {filteredSessions.map((sess) => {
-            const selected = sess.id === activeSessionId;
-            return (
-              <button
-                key={sess.id}
-                type="button"
-                onClick={() => onResumeSession(sess.id)}
-                className={clsx(
-                  "flex flex-col gap-0.5 px-2 py-1.5 rounded-k-sm text-left transition-colors",
-                  selected
-                    ? "bg-k-surface-hover"
-                    : "bg-transparent hover:bg-k-surface-subtle",
-                )}
-              >
-                <span className="text-xs font-medium truncate text-k-text">
-                  {sess.title || sess.id}
-                </span>
-                <span className="text-[11px] truncate text-k-subtle">
-                  {sess.turns} turn{sess.turns === 1 ? "" : "s"} · {sess.model}
-                </span>
-              </button>
-            );
-          })}
-          {activeWs && filteredSessions.length === 0 && (
-            <div className="px-2 py-3 text-xs text-k-subtle">No saved sessions yet.</div>
-          )}
-        </div>
-      </div>
-
-      {/* Footer actions */}
-      <div className="flex items-center justify-between px-2.5 py-2 border-t border-k-border">
-        <Button variant="ghost" size="sm" onClick={onOpenAuth}>
-          <KeyRound size={13} />
-          <span>API Keys</span>
+      <div className="flex items-center justify-between px-3 py-2">
+        <Button variant="ghost" size="sm" onClick={onOpenKeys}>
+          <KeyRound size={14} />
+          API keys
         </Button>
         <ThemeToggle mode={theme} onChange={onThemeChange} />
       </div>
-    </aside>
+    </nav>
+  );
+}
+
+function ProjectMenu({
+  projects,
+  active,
+  desk,
+  waiting,
+  onOpenFolder,
+  onSelectProject,
+  onForgetProject,
+}: SidebarProps & { waiting: Set<string> }) {
+  const menu = usePopover<HTMLDivElement>();
+  const waitsIn = (path: string) =>
+    [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);
+  if (projects.length === 0) return null;
+  const elsewhere = projects.some((project) => project !== active && waitsIn(project.path));
+  return (
+    <div ref={menu.ref} className="relative px-3">
+      <button type="button" className="k-row" {...menu.button} title={active?.path}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-k-read font-semibold">
+            {active ? projectName(active) : "Choose a project"}
+          </span>
+          {active?.summary?.branch && (
+            <span className="block truncate text-k-small text-k-muted">
+              on branch {active.summary.branch}
+            </span>
+          )}
+        </span>
+        {elsewhere && (
+          <span className="k-dot" role="img" aria-label="Another project waits for your answer" />
+        )}
+        <ChevronsUpDown size={14} className="shrink-0 text-k-muted" />
+      </button>
+      {menu.isOpen && (
+        <div className="k-popover inset-x-3 top-full mt-1" role="menu" onKeyDown={menu.move}>
+          <div className="k-scroll max-h-72 overflow-y-auto">
+            {projects.map((project) => (
+              <button
+                key={project.path}
+                type="button"
+                role="menuitem"
+                className="k-row"
+                aria-current={project === active}
+                title={project.path}
+                onClick={() => {
+                  menu.close();
+                  onSelectProject(project.path);
+                }}
+              >
+                <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
+                {waitsIn(project.path) && (
+                  <span className="k-dot" role="img" aria-label="Waits for your answer" />
+                )}
+              </button>
+            ))}
+          </div>
+          <hr className="my-1 border-k-border" />
+          <button
+            type="button"
+            role="menuitem"
+            className="k-row"
+            onClick={() => {
+              menu.close();
+              onOpenFolder();
+            }}
+          >
+            <FolderOpen size={14} />
+            Open another folder
+          </button>
+          {active && (
+            <button
+              type="button"
+              role="menuitem"
+              className="k-row"
+              onClick={() => {
+                menu.close();
+                onForgetProject(active.path);
+              }}
+            >
+              <FolderX size={14} />
+              <span className="truncate">Take {projectName(active)} off this list</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
