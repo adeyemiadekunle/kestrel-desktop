@@ -3,7 +3,9 @@
 //! A project's own Git settings can name programs that Git starts, even for `git diff`. A project
 //! may come from a stranger, so none of them run here.
 
+use super::types::{HydratedImage, ShownFile};
 use anyhow::{ensure, Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -233,6 +235,45 @@ pub fn find_files(dir: &Path, query: &str, limit: usize) -> Vec<String> {
     found.into_iter().map(|(_, _, file)| file).collect()
 }
 
+/// The largest file that is shown.
+const SHOWN_LIMIT: u64 = 2_000_000;
+
+/// A file of the project, to look at.
+pub fn read_file(dir: &Path, file: &str) -> Result<ShownFile> {
+    let path = dir.join(file);
+    let path = kestrel::paths::PathExt::canonical(&*path)
+        .with_context(|| format!("{file} is not there any more"))?;
+    // Also where a link leads to.
+    ensure!(
+        path.starts_with(dir),
+        "{file} is not in the folder of this project"
+    );
+    let about = path.metadata()?;
+    // Reading something else, such as a pipe, may never end.
+    ensure!(about.is_file(), "{file} is not a file");
+    if about.len() > SHOWN_LIMIT {
+        return Ok(ShownFile::TooLarge);
+    }
+    let bytes = std::fs::read(&path).with_context(|| format!("{file} cannot be read"))?;
+    let kind = path.extension().and_then(|end| end.to_str());
+    let media_type = match kind.unwrap_or_default().to_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        _ if bytes.contains(&0) => return Ok(ShownFile::Binary),
+        _ => {
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            return Ok(ShownFile::Text { text });
+        }
+    };
+    Ok(ShownFile::Image(HydratedImage {
+        media_type: media_type.into(),
+        data_base64: BASE64_STANDARD.encode(bytes),
+    }))
+}
+
 fn walk(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut seen = 0;
@@ -376,6 +417,49 @@ mod tests {
             "diff --git a/src/a (1).rs b/src/a (1).rs\n@@ -3 +3 @@\n same\n-old\n+new\n+more\n\
              @@ -8 +9 @@\n end\ndiff --git a/new.rs b/new.rs\nnew file mode 100644\n@@ -1 +1 @@\n+hi\n"
         );
+    }
+
+    #[test]
+    fn reads_files_of_the_project_only() {
+        let outer = tempfile::tempdir().unwrap();
+        let outer = kestrel::paths::PathExt::canonical(outer.path()).unwrap();
+        let dir = outer.join("project");
+        std::fs::create_dir(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
+        write("a.txt", "é\n".as_bytes());
+        write("a.bin", b"\0\x01");
+        write("a.PNG", b"\0png");
+        write("big.txt", &vec![b'x'; SHOWN_LIMIT as usize + 1]);
+        std::fs::write(outer.join("secret.txt"), "secret").unwrap();
+        let read = |name: &str| read_file(&dir, name);
+
+        assert_eq!(
+            read("a.txt").unwrap(),
+            ShownFile::Text {
+                text: "é\n".into()
+            }
+        );
+        assert_eq!(read("a.bin").unwrap(), ShownFile::Binary);
+        assert_eq!(read("big.txt").unwrap(), ShownFile::TooLarge);
+        let ShownFile::Image(image) = read("a.PNG").unwrap() else {
+            panic!("not an image");
+        };
+        assert_eq!(
+            (&*image.media_type, &*image.data_base64),
+            ("image/png", "AHBuZw==")
+        );
+
+        let refused = |name: &str| read(name).unwrap_err().to_string();
+        assert!(refused("../secret.txt").contains("not in the folder"));
+        let absolute = outer.join("secret.txt").display().to_string();
+        assert!(refused(&absolute).contains("not in the folder"));
+        assert!(refused(".").contains("not a file"));
+        assert!(refused("gone.txt").contains("not there"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outer.join("secret.txt"), dir.join("link.txt")).unwrap();
+            assert!(refused("link.txt").contains("not in the folder"));
+        }
     }
 
     #[test]

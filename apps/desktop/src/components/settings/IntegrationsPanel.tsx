@@ -5,9 +5,20 @@ import { api, openPage } from "../../lib/tauri";
 import type { GitHubStatus } from "../../types";
 import { AddForm, Group, type PanelProps, Row, Rows } from "./parts";
 
-export function IntegrationsPanel(props: PanelProps & { onChanged: () => void }) {
+export function IntegrationsPanel(
+  props: PanelProps & { problems: string[]; onChanged: () => void },
+) {
   return (
     <>
+      {props.problems.length > 0 && (
+        <div className="k-notice k-notice-bad mb-5">
+          <div className="can-select flex flex-col gap-1">
+            {props.problems.map((problem) => (
+              <p key={problem}>{problem}</p>
+            ))}
+          </div>
+        </div>
+      )}
       <GitHub {...props} />
       <Servers {...props} />
       <Plugins {...props} />

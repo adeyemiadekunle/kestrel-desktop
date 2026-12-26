@@ -49,20 +49,11 @@ export function providerName(id: string): string {
   return providerOf(id).name;
 }
 
-/** The models of a provider: those that Kestrel recommends, and then all others that it has. */
-export function modelsOf(
-  provider: string,
+/** The models that Kestrel knows, and then all others that the providers themselves have. */
+export function withOthers(
   known: ModelCatalogItem[],
-  live: ModelCatalogItem[],
-  query: string,
+  others: ModelCatalogItem[],
 ): ModelCatalogItem[] {
-  const own = known.filter((model) => model.provider === provider);
-  const specs = new Set(own.map((model) => model.spec));
-  const all = [...own, ...live.filter((model) => !specs.has(model.spec))];
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const name = providerName(provider).toLowerCase();
-  return all.filter((model) => {
-    const text = `${name} ${model.spec} ${model.choice} ${model.notes}`.toLowerCase();
-    return words.every((word) => text.includes(word));
-  });
+  const specs = new Set(known.map((model) => model.spec));
+  return [...known, ...others.filter((model) => !specs.has(model.spec))];
 }

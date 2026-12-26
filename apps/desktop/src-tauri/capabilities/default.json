@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the window may ask of the system",
-  "windows": [
+  "description": "What the app itself may ask of the system. Web pages in the side panel may ask nothing.",
+  "webviews": [
     "main"
   ],
   "permissions": [

@@ -29,6 +29,8 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   projectName: string;
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
+  /** What did not work of the servers, skills and plugins in the open session. */
+  problems: string[];
   onClose: () => void;
   /** Called when something was changed, so that open sessions follow. */
   onChanged: () => void;
@@ -121,7 +123,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <div key={`${workspace} ${section}`} className="flex flex-col">
               {section === "general" && <General {...panel} theme={props.theme} onTheme={props.onTheme} />}
               {section === "permissions" && <Permissions {...panel} />}
-              {section === "integrations" && <IntegrationsPanel {...panel} onChanged={onChanged} />}
+              {section === "integrations" && <IntegrationsPanel {...panel} problems={props.problems} onChanged={onChanged} />}
               {section === "skills" && <Skills {...panel} />}
               {section === "memory" && <Memory {...panel} />}
               {section === "data" && <Data {...panel} />}

@@ -17,6 +17,7 @@ import type {
   SessionSnapshot,
   SettingsChange,
   SettingsView,
+  ShownFile,
   UndoneTurn,
   WentBack,
   EarlierMessage,
@@ -66,6 +67,8 @@ export const api = {
     invoke<ModelCatalogItem[]>("list_models", { sessionId }),
   listFiles: (workspace: string, query: string) =>
     invoke<string[]>("list_workspace_files", { workspace, query }),
+  readFile: (workspace: string, file: string) =>
+    invoke<ShownFile>("read_file", { workspace, file }),
   openInteractions: () => invoke<OpenInteractions>("open_interactions"),
   answerApproval: (requestId: number, choice: ApprovalChoice) =>
     invoke<boolean>("answer_approval", { requestId, choice }),

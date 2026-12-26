@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelCatalogItem } from "../types";
-import { modelsOf, providerName } from "./providers";
+import { providerName, withOthers } from "./providers";
 
 const model = (spec: string, notes = ""): ModelCatalogItem => ({
   spec,
@@ -15,20 +15,11 @@ const model = (spec: string, notes = ""): ModelCatalogItem => ({
 
 describe("providers", () => {
   it("shows the models that Kestrel knows first, and each one once", () => {
-    const known = [model("grok/grok-4.7"), model("openai/a")];
-    const live = [model("grok/grok-4.7"), model("grok/grok-mini")];
-    expect(modelsOf("grok", known, live, "").map((m) => m.spec)).toEqual([
-      "grok/grok-4.7",
-      "grok/grok-mini",
-    ]);
-  });
-
-  it("finds models by provider, name and description", () => {
-    const known = [model("grok/grok-4.7", "Fast"), model("grok/other")];
-    expect(modelsOf("grok", known, [], "xai 4.7")).toHaveLength(1);
-    expect(modelsOf("grok", known, [], "fast")).toHaveLength(1);
-    expect(modelsOf("grok", known, [], "xAI")).toHaveLength(2);
-    expect(modelsOf("grok", known, [], "claude")).toHaveLength(0);
+    const known = [model("grok/grok-4.7", "Fast"), model("openai/a")];
+    const others = [model("grok/grok-4.7"), model("grok/grok-mini")];
+    const all = withOthers(known, others);
+    expect(all.map((m) => m.spec)).toEqual(["grok/grok-4.7", "openai/a", "grok/grok-mini"]);
+    expect(all[0].notes).toBe("Fast");
   });
 
   it("has names for people", () => {

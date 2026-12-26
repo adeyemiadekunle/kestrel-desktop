@@ -79,7 +79,7 @@ export function SessionHeader(props: SessionHeaderProps) {
         </>
       )}
       <IconButton
-        label={panelOpen ? "Hide changes and context" : "Show changes and context"}
+        label={panelOpen ? "Hide side panel" : "Show side panel"}
         aria-pressed={panelOpen}
         onClick={onTogglePanel}
       >

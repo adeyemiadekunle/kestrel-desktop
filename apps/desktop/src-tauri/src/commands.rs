@@ -9,7 +9,7 @@ use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
     BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
     ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionSnapshot,
-    UndoneTurn, WentBack, WorkspaceSummary,
+    ShownFile, UndoneTurn, WentBack, WorkspaceSummary,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
@@ -239,6 +239,15 @@ pub async fn list_workspace_files(
     query: String,
 ) -> Reply<Vec<String>> {
     run(state, move |b| b.list_files(&workspace, &query)).await
+}
+
+#[tauri::command]
+pub async fn read_file(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    file: String,
+) -> Reply<ShownFile> {
+    run(state, move |b| b.read_file(&workspace, &file)).await
 }
 
 #[tauri::command]

@@ -8,16 +8,18 @@ The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a codi
 - **Messages while it works.** `Enter` passes a message on for Kestrel's next step, `Tab` keeps it for after this turn, and `Esc` stops. If you stop, messages that the model has not seen yet come back into the box.
 - **It asks first.** New sessions ask before they change files or run commands. You allow something once, for the session, or for good.
 - **All steps are shown**, with their input and output, and what helpers of the agent do.
-- **Changes** beside the conversation, with the new files too, and a button to undo the last turn.
+- **A side panel with tabs**, as in a browser: the changes with a button to undo the last turn, files of the project, web pages such as what your development server shows, the context, and commands in the background. Drag its edge to make it wider, and its tabs to order them. `⌘T` (`Ctrl+T`) opens a new one.
 - **Go back** to before any of your messages, change it, and send it again. What Kestrel changed in files since then can go too, and the conversation as it was stays as a copy.
-- **Commands in the background**, such as a development server: what they write, and a button to stop them.
+- **Commands in the background**, such as a development server: what they write, a button to stop them, and one to open the pages that they serve. Click one in the list to see its script and output.
 - **The context**: what fills it, when Kestrel summarizes older messages, and what it all costs.
-- **Settings** (`⌘,`): every provider with its models and sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
-- Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models and commands, `⌘N` starts a session and `⌘O` opens a folder.
+- **Settings** (`⌘,`): every provider with its key or sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
+- Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models, also those that only your providers know, and commands, `⌘N` starts a session and `⌘O` opens a folder.
 - Sessions can be renamed, copied and exported as Markdown. They are the same ones as in the terminal, and so are the settings and API keys. You can find them by what was said in them.
 - **Your data stays on your computer.** Projects, sessions, memories and settings are files there, and keys are in the credential store of the system. Only what the model has to read goes to the provider of your model.
 
 On Windows, `Esc` stops a turn with a model on your own computer only once that model has answered.
+
+Web pages in the side panel cannot use anything of the app, save files, or reach your camera and microphone. They keep their own sign-ins, apart from your browser.
 
 If a project comes with settings that could run programs, the app names them and leaves them out until you trust them.
 

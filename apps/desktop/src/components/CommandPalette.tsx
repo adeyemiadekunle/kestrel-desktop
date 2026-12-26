@@ -2,12 +2,14 @@ import { formatTokenCount } from "@kestrel-code/ui/core";
 import { Badge, Dialog } from "@kestrel-code/ui/react";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { modelName } from "../lib/names";
-import { providerName } from "../lib/providers";
+import { providerName, withOthers } from "../lib/providers";
 import { rank } from "../lib/suggest";
 import type { CommandSummary, ModelCatalogItem } from "../types";
 
 export interface CommandPaletteProps {
   models: ModelCatalogItem[];
+  /** Those that only the providers know, by provider. There can be hundreds. */
+  others: Record<string, ModelCatalogItem[]>;
   commands: CommandSummary[];
   activeModel: string | null;
   onClose: () => void;
@@ -28,16 +30,19 @@ interface Row {
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
-  const { models, commands, activeModel, onClose } = props;
+  const { others, commands, activeModel, onClose } = props;
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState(0);
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
 
   const rows = useMemo((): Row[] => {
+    // Ollama has only what the user has put there.
+    const more = query.trim() ? Object.values(others).flat() : (others.ollama ?? []);
+    const models = withOthers(props.models, more);
     // Those that can be used right away come first.
     const usable = [...models].sort((a, b) => Number(b.hasCredentials) - Number(a.hasCredentials));
-    const modelRows = rank(usable, query, (m) => [modelName(m.spec), m.spec, m.choice, m.notes]).map(
+    const modelRows = rank(usable, query, (m) => [modelName(m.spec), m.spec, m.choice, providerName(m.provider), m.notes]).map(
       (model): Row => ({
         id: model.choice,
         group: "Models",
@@ -69,7 +74,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       }),
     );
     return query.startsWith("/") ? commandRows : [...modelRows, ...commandRows];
-  }, [models, commands, activeModel, query, props]);
+  }, [others, commands, activeModel, query, props]);
 
   useEffect(() => {
     list.current

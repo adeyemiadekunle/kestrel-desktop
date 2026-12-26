@@ -83,6 +83,7 @@ pub trait EngineBackend: Send + Sync {
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot>;
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>>;
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
+    fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile>;
     fn open_interactions(&self) -> OpenInteractions;
     fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool;
     fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool;
@@ -549,6 +550,10 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>> {
         Ok(project::find_files(&canonical(workspace)?, query, 40))
+    }
+
+    fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile> {
+        project::read_file(&canonical(workspace)?, file)
     }
 
     fn open_interactions(&self) -> OpenInteractions {

@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod commands;
 pub mod environment;
+pub mod pages;
 
 use backend::approvals::{
     ApprovalRequestPayload, InteractionClosedPayload, InteractionEmitter, QuestionRequestPayload,
@@ -72,7 +73,7 @@ pub fn run() {
             app.manage(AppState { backend });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(pages::only_for_the_app(tauri::generate_handler![
             commands::open_workspace,
             commands::trust_workspace,
             commands::create_session,
@@ -96,6 +97,13 @@ pub fn run() {
             commands::get_inspector,
             commands::list_models,
             commands::list_workspace_files,
+            commands::read_file,
+            pages::open_page,
+            pages::place_page,
+            pages::steer_page,
+            pages::page_address,
+            pages::close_page,
+            pages::close_pages,
             commands::open_interactions,
             commands::answer_approval,
             commands::answer_question,
@@ -116,7 +124,7 @@ pub fn run() {
             commands::github_start,
             commands::github_finish,
             commands::github_cancel,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("Kestrel Desktop could not be started")
         // However the app ends: its window, its menu, or the computer shutting down.

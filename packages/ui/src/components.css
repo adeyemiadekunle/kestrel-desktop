@@ -372,6 +372,8 @@ button.k-step-head:hover { color: var(--k-text); }
 .k-diff-empty { margin: 0; color: var(--k-text-muted); font-size: var(--k-size-ui); }
 .k-diff { display: grid; gap: 12px; }
 .k-file { overflow: hidden; border: 1px solid var(--k-border); border-radius: var(--k-radius-md); }
+.k-file-bar { display: flex; align-items: center; background: var(--k-surface-subtle); }
+.k-file-bar > .k-btn { flex: none; margin-right: 4px; }
 .k-file-head {
   display: flex;
   align-items: center;
