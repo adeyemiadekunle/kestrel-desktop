@@ -105,7 +105,20 @@ pub struct HydratedTool {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A file of the project, as it can be shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ShownFile {
+    Text {
+        text: String,
+    },
+    Image(HydratedImage),
+    /// Neither text nor an image
+    Binary,
+    TooLarge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HydratedImage {
     pub media_type: String,

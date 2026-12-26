@@ -29,6 +29,10 @@
   }
 }
 
+.side-panel {
+  max-width: calc(100% - 400px);
+}
+
 /* In a narrow window the panel lies above the conversation instead of squeezing it. */
 @media (max-width: 1119px) {
   .side-panel {
@@ -37,7 +41,93 @@
     top: 0;
     right: 0;
     bottom: 0;
+    max-width: calc(100% - 48px);
     box-shadow: var(--k-shadow-lg);
+  }
+}
+
+/* The edge between the conversation and the panel */
+.panel-grip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.panel-grip::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+}
+.panel-grip:hover::after,
+.panel-grip:focus-visible::after,
+.panel-grip[data-held]::after {
+  background: var(--k-slate);
+}
+
+/* Tabs as in a browser: the one that is shown belongs to what is below it. */
+.panel-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 8px 8px 0;
+  border-bottom: 1px solid var(--k-border);
+  background: var(--k-surface-subtle);
+}
+.panel-tab {
+  display: flex;
+  /* Its width does not depend on its name, so that nothing moves when that changes. */
+  container-type: inline-size;
+  flex: 0 1 160px;
+  align-items: center;
+  min-width: 30px;
+  height: 40px;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--k-radius-md) var(--k-radius-md) 0 0;
+  color: var(--k-text-muted);
+}
+.panel-tab:hover {
+  color: var(--k-text);
+}
+.panel-tab[data-active] {
+  flex-shrink: 0.5;
+  border-color: var(--k-border);
+  background: var(--k-surface);
+  color: var(--k-text);
+}
+.panel-tab > [role="tab"] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 8px;
+  border-radius: inherit;
+}
+.panel-tab > [role="tab"]:focus-visible {
+  outline: 2px solid var(--k-slate);
+  outline-offset: -2px;
+}
+.panel-tab-close {
+  flex: none;
+  min-height: 0;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+}
+/* Many tabs leave no room for it, except on the one that is shown. */
+@container (max-width: 112px) {
+  .panel-tab:not([data-active]) > .panel-tab-close {
+    display: none;
   }
 }
 

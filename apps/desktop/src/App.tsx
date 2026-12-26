@@ -7,19 +7,21 @@ import {
   IconButton,
   QuestionCard,
 } from "@kestrel-code/ui/react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ChatView, type Own } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
-import { Inspector, type InspectorTab } from "./components/Inspector";
 import { SessionHeader } from "./components/SessionHeader";
+import { SidePanel } from "./components/SidePanel";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar } from "./components/Sidebar";
 import { FirstMessage, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
 import { errorText, isMac } from "./lib/names";
+import { usePages } from "./lib/pages";
+import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
 import { loadProjects, saveProjects } from "./lib/projects";
 import { titleOf } from "./lib/sessions";
 import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
@@ -50,7 +52,7 @@ export function App() {
   const [openError, setOpenError] = useState<string | null>(null);
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
-  const [tab, setTab] = useState<InspectorTab>("changes");
+  const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
@@ -108,14 +110,34 @@ export function App() {
   );
   const newSession = useCallback((path: string) => show(path, api.createSession), [show]);
 
+  const [otherModels, setOtherModels] = useState<Record<string, ModelCatalogItem[]>>({});
   const readModels = useCallback(async () => {
     const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
     setProviders(auth);
     setModels(list);
+    setOtherModels({});
   }, [activeId]);
   useEffect(() => {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
   }, [readModels, dispatch]);
+
+  // Only once the user looks for a model, as each provider is asked with the key of the user.
+  const isChoosing = overlay?.kind === "palette";
+  useEffect(() => {
+    if (!isChoosing) return;
+    let isLate = false;
+    for (const { provider, hasCredentials } of providers) {
+      if (!hasCredentials) continue;
+      // Without an answer, there are still those that Kestrel knows.
+      api.providerModels(provider).then(
+        (list) => !isLate && setOtherModels((all) => ({ ...all, [provider]: list })),
+        () => {},
+      );
+    }
+    return () => {
+      isLate = true;
+    };
+  }, [isChoosing, providers]);
 
   start.current = () => {
     if (projects.length === 0) return;
@@ -123,6 +145,19 @@ export function App() {
     // A folder that is gone, such as on a drive that is not connected, stays on the list.
     for (const other of projects.slice(1)) readProject(other.path).catch(() => {});
   };
+
+  const place = snapshot?.workspace;
+  const strip = stripOf(panel, place);
+  const openInPanel = (what: Content) => {
+    if (!place) return;
+    changePanel({ type: "open", place, what });
+    setPanelOpen(true);
+  };
+  const onPanel = (action: PanelAction) => {
+    if (action.type === "close" && strip.tabs.length === 1) setPanelOpen(false);
+    changePanel(action);
+  };
+  usePages(panel, changePanel, (text) => dispatch({ type: "failed", text }));
 
   const openFolder = async () => {
     const path = await attempt(pickFolder());
@@ -147,7 +182,13 @@ export function App() {
     k: () => view && setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
+    t: () => openInPanel({ kind: "new" }),
     ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
+  };
+  const follow = useRef((_url: string) => {});
+  follow.current = (url) => {
+    if (isLocal(url) && place) openInPanel(pageAt(url));
+    else void attempt(openPage(url));
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -157,12 +198,12 @@ export function App() {
       e.preventDefault();
       act();
     };
-    // Links open in the browser. This window shows nothing but the app.
+    // Links open in the browser, or beside the conversation if they lead to this computer.
     const onClick = (e: MouseEvent) => {
       const link = (e.target as Element).closest?.("a[href]");
       if (!link) return;
       e.preventDefault();
-      void attempt(openPage(link.getAttribute("href") ?? ""));
+      follow.current(link.getAttribute("href") ?? "");
     };
     // A file that is dropped beside the composer would replace the app.
     const onDrop = (e: DragEvent) => e.preventDefault();
@@ -238,10 +279,9 @@ export function App() {
     });
   }, [isPartial, activeId, snapshot, attempt, dispatch]);
 
-  const workspace = snapshot?.workspace;
   const lookupFiles = useCallback(
-    (query: string) => (workspace ? api.listFiles(workspace, query) : Promise.resolve([])),
-    [workspace],
+    (query: string) => (place ? api.listFiles(place, query) : Promise.resolve([])),
+    [place],
   );
   const loadUsage = useCallback(() => api.getUsageReport(30), []);
 
@@ -360,8 +400,22 @@ export function App() {
     void attempt(readModels());
   };
 
+  // Beside the panel, as a page in it would lie above them.
+  const failures = state.failures.length > 0 && (
+    <div role="alert" className="absolute top-3 left-1/2 z-40 flex w-[min(560px,90%)] -translate-x-1/2 flex-col gap-2">
+      {state.failures.map((failure) => (
+        <div key={failure.id} className="k-notice k-notice-bad flex-nowrap! shadow-k-md">
+          <p className="can-select">{failure.text}</p>
+          <IconButton label="Close" onClick={() => dispatch({ type: "dismissed", id: failure.id })}>
+            <CloseIcon />
+          </IconButton>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="relative flex h-full overflow-hidden">
       {projects.length > 0 && (
         <Sidebar
           projects={projects}
@@ -389,7 +443,8 @@ export function App() {
       )}
       {projects.length > 0 && (
         <main className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-k-lg bg-k-surface shadow-k-sm">
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="relative flex min-w-0 flex-1 flex-col">
+            {failures}
             <SessionHeader
               key={activeId}
               view={view}
@@ -469,49 +524,34 @@ export function App() {
                     void change(api.setThinkingLevel(snapshot.sessionId, level))
                   }
                   onChooseModel={() => setOverlay({ kind: "palette" })}
-                  onShowContext={() => {
-                    setTab("context");
-                    setPanelOpen(true);
-                  }}
+                  onShowContext={() => openInPanel({ kind: "context" })}
                   runningTasks={runningTasks}
-                  onShowTasks={() => {
-                    setTab("tasks");
-                    setPanelOpen(true);
-                  }}
+                  onShowTasks={() => openInPanel({ kind: "tasks" })}
                   onProblem={(text) => dispatch({ type: "failed", text })}
                 />
               </>
             )}
           </div>
           {panelOpen && view && snapshot && (
-            <Inspector
+            <SidePanel
+              strip={strip}
+              onPanel={onPanel}
+              isCovered={overlay !== null || (state.failures.length > 0 && window.innerWidth < 1120)}
+              onLookupFiles={lookupFiles}
+              onOpenOutside={(url) => void attempt(openPage(url))}
               view={view}
               data={details}
               tasks={tasks}
-              tab={tab}
-              onTab={setTab}
               onUndo={() => void undo()}
               onStopTask={(id) => void stopTask(id)}
               onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
               onLoadUsage={loadUsage}
-              onOpenSettings={(section) => setOverlay({ kind: "settings", section })}
             />
           )}
         </main>
       )}
 
-      {state.failures.length > 0 && (
-        <div role="alert" className="fixed top-3 left-1/2 z-40 flex w-[min(560px,90vw)] -translate-x-1/2 flex-col gap-2">
-          {state.failures.map((failure) => (
-            <div key={failure.id} className="k-notice k-notice-bad flex-nowrap! shadow-k-md">
-              <p className="can-select">{failure.text}</p>
-              <IconButton label="Close" onClick={() => dispatch({ type: "dismissed", id: failure.id })}>
-                <CloseIcon />
-              </IconButton>
-            </div>
-          ))}
-        </div>
-      )}
+      {projects.length === 0 && failures}
       {overlay?.kind === "settings" && (
         <SettingsDialog
           section={overlay.section}
@@ -524,6 +564,7 @@ export function App() {
           models={models}
           wanted={overlay.wanted ?? null}
           onConnected={readModels}
+          problems={[...(details?.mcpProblems ?? []), ...(snapshot?.notes ?? [])]}
           onChanged={() => {
             isBehind.current = true;
           }}
@@ -539,6 +580,7 @@ export function App() {
       {overlay?.kind === "palette" && snapshot && (
         <CommandPalette
           models={models}
+          others={otherModels}
           commands={details?.commands ?? []}
           activeModel={snapshot.nextModel ?? snapshot.model}
           onClose={() => setOverlay(null)}

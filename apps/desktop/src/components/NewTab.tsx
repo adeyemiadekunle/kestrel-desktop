@@ -1,0 +1,116 @@
+import { Gauge, FileDiff, FileText, Globe, type LucideIcon, SquareTerminal } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
+
+export interface NewTabProps {
+  /** Pages that commands in the background say they serve. */
+  served: string[];
+  onLookupFiles: (query: string) => Promise<string[]>;
+  onOpen: (what: Content) => void;
+}
+
+interface Choice {
+  label: string;
+  icon: LucideIcon;
+  what: Content;
+}
+
+const VIEWS: Choice[] = [
+  { label: "Changes", icon: FileDiff, what: { kind: "changes" } },
+  { label: "Context", icon: Gauge, what: { kind: "context" } },
+  { label: "Background", icon: SquareTerminal, what: { kind: "tasks" } },
+];
+
+export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
+  const [typed, setTyped] = useState("");
+  const [files, setFiles] = useState<string[]>([]);
+  const [chosen, setChosen] = useState(0);
+  const query = typed.trim();
+  useEffect(() => {
+    setChosen(0);
+    if (!query) return setFiles([]);
+    let isLate = false;
+    const timer = window.setTimeout(() => {
+      onLookupFiles(query).then(
+        (found) => !isLate && setFiles(found),
+        () => {},
+      );
+    }, 80);
+    return () => {
+      isLate = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, onLookupFiles]);
+
+  const page = (url: string): Choice => ({ label: hostOf(url), icon: Globe, what: pageAt(url) });
+  const address = addressOf(query);
+  const found = files.map((path): Choice => ({
+    label: path,
+    icon: FileText,
+    what: { kind: "file", path },
+  }));
+  const views = VIEWS.filter((view) => view.label.toLowerCase().startsWith(query.toLowerCase()));
+  // `main.rs` is a file, and could be an address too.
+  const isSure = address !== null && (isLocal(address) || /^https?:/i.test(query));
+  const choices = !query
+    ? [...served.map(page), ...VIEWS]
+    : [
+        ...(address && isSure ? [page(address)] : []),
+        ...views,
+        ...found,
+        ...(address && !isSure ? [page(address)] : []),
+      ];
+  const at = Math.min(chosen, choices.length - 1);
+
+  return (
+    <div className="flex h-full flex-col gap-2 p-4">
+      <input
+        autoFocus
+        role="combobox"
+        aria-label="Find a file or enter an address"
+        aria-expanded={choices.length > 0}
+        aria-controls="new-tab-choices"
+        aria-activedescendant={choices.length > 0 ? `new-tab-${at}` : undefined}
+        placeholder="Find a file or enter an address"
+        className="k-field shrink-0"
+        spellCheck={false}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => {
+          const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+          if (by && choices.length > 0) {
+            e.preventDefault();
+            setChosen((at + by + choices.length) % choices.length);
+          } else if (e.key === "Enter" && !e.nativeEvent.isComposing && choices[at]) {
+            e.preventDefault();
+            onOpen(choices[at].what);
+          }
+        }}
+      />
+      {choices.length > 0 ? (
+        <div
+          id="new-tab-choices"
+          role="listbox"
+          aria-label="What to open"
+          className="k-scroll min-h-0 flex-1 overflow-y-auto"
+        >
+          {choices.map(({ label, icon: Icon, what }, index) => (
+            <div
+              key={`${what.kind} ${label}`}
+              id={`new-tab-${index}`}
+              role="option"
+              aria-selected={index === at}
+              className="k-row"
+              onClick={() => onOpen(what)}
+            >
+              <Icon size={14} className="shrink-0 text-k-muted" />
+              <span className="truncate">{label}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-k-muted">Nothing found.</p>
+      )}
+    </div>
+  );
+}

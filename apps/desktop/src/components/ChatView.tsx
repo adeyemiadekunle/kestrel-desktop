@@ -163,26 +163,27 @@ interface SaidProps {
 
 const Said = memo(function Said({ item, onGoBack }: SaidProps) {
   return (
-    <section
-      aria-label="You"
-      className="group relative flex flex-col gap-2 rounded-k-lg bg-k-slate-soft py-3 pr-11 pl-4"
-    >
-      <Images images={item.images} />
-      {item.text && (
-        <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">{item.text}</p>
-      )}
-      {item.steer === "waiting" && (
-        <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
-      )}
+    <section aria-label="You" className="group flex items-start justify-end gap-1 pl-12">
       {onGoBack && !item.steer && (
         <IconButton
           label="Go back to before this message"
-          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          className="mt-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
           onClick={() => onGoBack(item)}
         >
           <Undo2 size={14} />
         </IconButton>
       )}
+      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg bg-k-slate-soft px-4 py-3">
+        <Images images={item.images} />
+        {item.text && (
+          <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">
+            {item.text}
+          </p>
+        )}
+        {item.steer === "waiting" && (
+          <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
+        )}
+      </div>
     </section>
   );
 });

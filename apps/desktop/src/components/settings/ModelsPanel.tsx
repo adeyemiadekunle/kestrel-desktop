@@ -1,9 +1,8 @@
-import { formatTokenCount } from "@kestrel-code/ui/core";
 import { Badge, Button } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
-import { errorText, modelName } from "../../lib/names";
-import { modelsOf, providerOf } from "../../lib/providers";
+import { errorText } from "../../lib/names";
+import { providerOf } from "../../lib/providers";
 import { api } from "../../lib/tauri";
 import type { ModelCatalogItem, ProviderAuthStatus } from "../../types";
 import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from "./parts";
@@ -20,51 +19,32 @@ export interface ModelsPanelProps {
 }
 
 export function ModelsPanel({ providers, models, wanted, onConnected, panel }: ModelsPanelProps) {
-  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(wanted);
-  const [live, setLive] = useState<Record<string, ModelCatalogItem[]>>({});
   const chosen = String(panel?.view.values.default_model.own ?? "");
   const own = panel?.view.models ?? [];
   const specs = models.map((model) => model.choice);
-
-  const shown = providers
-    .map((provider) => ({
-      provider,
-      models: modelsOf(provider.provider, models, live[provider.provider] ?? [], query),
-    }))
-    .filter(({ models }) => models.length > 0 || !query);
   return (
     <>
-      <input
-        className="k-field mb-2"
-        type="search"
-        aria-label="Find a model"
-        placeholder="Find a model"
-        spellCheck={false}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
       <ul className="mb-8 flex flex-col">
-        {shown.map(({ provider, models }) => (
+        {providers.map((provider) => (
           <Provider
             key={provider.provider}
             provider={provider}
-            models={models}
-            isOpen={query.trim() !== "" || open === provider.provider}
+            isOpen={open === provider.provider}
             isWanted={wanted === provider.provider}
-            chosen={panel && chosen}
             onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
-            onChoose={(model) =>
-              void panel?.change({ type: "set", name: "default_model", value: model.choice })
-            }
-            onLive={(list) => setLive((all) => ({ ...all, [provider.provider]: list }))}
             onConnected={onConnected}
           />
         ))}
-        {shown.length === 0 && <li className="py-2 text-k-muted">Nothing found.</li>}
       </ul>
       {panel && (
         <>
+          <Group title="Used for">
+            <TextField {...panel} name="default_model" label="New sessions" usual="Not chosen" suggestions={specs} />
+            <TextField {...panel} name="router.planner_model" label="Planning" usual="Off" suggestions={specs} />
+            <TextField {...panel} name="router.fast_model" label="Small tasks" usual="Same model" suggestions={specs} />
+            <ListField {...panel} name="router.fallback_models" label="Fallbacks" example="gemini/some-model" />
+          </Group>
           <Group title="Custom models">
             <Rows>
               {own.map((model) => (
@@ -120,11 +100,6 @@ export function ModelsPanel({ providers, models, wanted, onConnected, panel }: M
               }}
             />
           </Group>
-          <Group title="Other roles">
-            <TextField {...panel} name="router.planner_model" label="Planning" usual="Off" suggestions={specs} />
-            <TextField {...panel} name="router.fast_model" label="Small tasks" usual="Same model" suggestions={specs} />
-            <ListField {...panel} name="router.fallback_models" label="Fallbacks" example="gemini/some-model" />
-          </Group>
         </>
       )}
     </>
@@ -133,77 +108,25 @@ export function ModelsPanel({ providers, models, wanted, onConnected, panel }: M
 
 interface ProviderProps {
   provider: ProviderAuthStatus;
-  models: ModelCatalogItem[];
   isOpen: boolean;
   isWanted: boolean;
-  /** The default model, or null if none can be chosen now. */
-  chosen: string | null;
   onToggle: () => void;
-  onChoose: (model: ModelCatalogItem) => void;
-  onLive: (models: ModelCatalogItem[]) => void;
   onConnected: () => Promise<void>;
 }
 
 function Provider(props: ProviderProps) {
-  const { provider, models, isOpen, chosen, onLive } = props;
-  const { provider: id, hasCredentials } = provider;
-  const [problem, setProblem] = useState<string | null>(null);
-  const [isReading, setIsReading] = useState(false);
-  const { name } = providerOf(id);
-
-  // Only what the user opens, as each one is asked with the key of the user.
-  const isAsked = isOpen && hasCredentials;
-  const from = provider.source;
-  useEffect(() => {
-    if (!isAsked) return;
-    let isLate = false;
-    setIsReading(true);
-    setProblem(null);
-    api
-      .providerModels(id)
-      .then((list) => !isLate && onLive(list))
-      .catch((error) => !isLate && setProblem(errorText(error)))
-      .finally(() => !isLate && setIsReading(false));
-    return () => {
-      isLate = true;
-    };
-    // `onLive` is new each time, and does the same.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, isAsked, from]);
-
+  const { provider, isOpen, onToggle } = props;
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   return (
     <li className="border-b border-k-border py-1">
-      <button type="button" className="k-row min-h-9!" aria-expanded={isOpen} onClick={props.onToggle}>
+      <button type="button" className="k-row min-h-9!" aria-expanded={isOpen} onClick={onToggle}>
         <Chevron size={14} className="shrink-0 text-k-muted" />
-        <span className="flex-1">{name}</span>
-        {hasCredentials && <Badge tone="good">connected</Badge>}
+        <span className="flex-1">{providerOf(provider.provider).name}</span>
+        {provider.hasCredentials && <Badge tone="good">connected</Badge>}
       </button>
       {isOpen && (
-        <div className="flex flex-col gap-3 pt-1 pb-3 pl-8">
+        <div className="pt-1 pb-3 pl-8">
           <Access {...props} />
-          {problem && <p className="can-select text-k-small text-k-bad wrap-anywhere">{problem}</p>}
-          <ul className="k-scroll flex max-h-72 flex-col overflow-y-auto" aria-label={`Models of ${name}`}>
-            {models.map((model) => (
-              <li key={model.choice}>
-                <label className="flex min-h-7 items-center gap-2 pr-2" title={model.notes}>
-                  {hasCredentials && chosen !== null && (
-                    <input
-                      type="radio"
-                      name="default-model"
-                      checked={model.choice === chosen}
-                      onChange={() => props.onChoose(model)}
-                    />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{modelName(model.spec)}</span>
-                  <span className="text-k-small text-k-muted">
-                    {formatTokenCount(model.contextWindow)}
-                  </span>
-                </label>
-              </li>
-            ))}
-            {isReading && <li className="text-k-small text-k-muted" role="status">Loading</li>}
-          </ul>
         </div>
       )}
     </li>

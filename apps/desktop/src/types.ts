@@ -71,6 +71,12 @@ export interface OpenedSession {
 
 export type Delivery = "started" | "steered" | "queued";
 
+/** A file of the project, as it can be shown. */
+export type ShownFile =
+  | { kind: "text"; text: string }
+  | { kind: "image"; mediaType: string; dataBase64: string }
+  | { kind: "binary" | "tooLarge" };
+
 /** A message of the user that the conversation can go back to. */
 export interface EarlierMessage {
   text: string;
