@@ -378,6 +378,11 @@ fn stop_ends_everything_and_gives_unread_messages_back() {
     );
     assert_eq!(desk.send(&session, "then the next thing"), Delivery::Queued);
     assert!(desk.backend.stop(&session.session_id).unwrap());
+    // There, closing a connection does not wake a read that waits for it, so Kestrel only stops once
+    // a model that it reaches without TLS has answered.
+    if cfg!(windows) {
+        gate.open();
+    }
     let returned = desk.wait("returned");
     let texts: Vec<_> = returned["messages"]
         .as_array()
