@@ -1,18 +1,34 @@
+import { formatTokenCount, formatUsd } from "@kestrel-code/ui/core";
 import { Badge, Button, ContextMeter, DiffView } from "@kestrel-code/ui/react";
-import { RefreshCw, Undo2 } from "lucide-react";
+import { Minimize2, RefreshCw, Undo2 } from "lucide-react";
 import React, { useState } from "react";
-import type { InspectorSnapshot } from "../types";
+import type { InspectorSnapshot, UsageReportData } from "../types";
 
 export interface InspectorProps {
   data: InspectorSnapshot | null;
+  usage: UsageReportData | null;
+  compacting: boolean;
   onRefresh: () => void;
   onUndo: () => void;
+  onCompact: () => void;
 }
 
 type Tab = "diff" | "context" | "extensions";
 
-export function Inspector({ data, onRefresh, onUndo }: InspectorProps) {
+export function Inspector({
+  data,
+  usage,
+  compacting,
+  onRefresh,
+  onUndo,
+  onCompact,
+}: InspectorProps) {
   const [tab, setTab] = useState<Tab>("diff");
+
+  const maxPartTokens = Math.max(
+    ...(data?.contextParts.map((p) => p.tokens) ?? [1]),
+    1,
+  );
 
   return (
     <aside className="flex flex-col h-full w-[340px] shrink-0 bg-k-surface border-l border-k-border">
@@ -52,14 +68,79 @@ export function Inspector({ data, onRefresh, onUndo }: InspectorProps) {
           </div>
         ) : tab === "context" ? (
           <div className="flex flex-col gap-4">
-            <div className="k-card p-3 flex flex-col gap-2">
-              <div className="text-xs font-semibold">Context & Cost</div>
+            <div className="k-card p-3 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Context & Cost</span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={compacting}
+                  onClick={onCompact}
+                  title="Summarize older turns to free context"
+                >
+                  <Minimize2 size={12} />
+                  <span>{compacting ? "Compacting…" : "Compact"}</span>
+                </Button>
+              </div>
               <ContextMeter
                 usedTokens={data.usedTokens}
                 limitTokens={data.contextWindow}
                 costUsd={data.totalCostUsd}
               />
             </div>
+
+            {data.contextParts.length > 0 && (
+              <div className="k-card p-3 flex flex-col gap-2">
+                <div className="text-xs font-semibold">Context Breakdown</div>
+                <div className="flex flex-col gap-2">
+                  {data.contextParts.map((part) => (
+                    <div key={part.name} className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11.5px]">
+                        <span className="text-k-muted truncate">{part.name}</span>
+                        <span className="font-mono text-k-subtle">
+                          {formatTokenCount(part.tokens)}
+                        </span>
+                      </div>
+                      <div className="k-meter-track">
+                        <div
+                          className="k-meter-fill"
+                          style={{ width: `${Math.max(4, Math.round((part.tokens / maxPartTokens) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {usage && (
+              <div className="k-card p-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold">Last {usage.days} Days</span>
+                  <span className="font-mono text-k-accent">
+                    {formatUsd(usage.total.cost_usd ?? 0)}
+                  </span>
+                </div>
+                <div className="text-[11px] text-k-subtle">
+                  {usage.sessions} session{usage.sessions === 1 ? "" : "s"} ·{" "}
+                  {formatTokenCount(
+                    (usage.total.input_tokens ?? 0) + (usage.total.output_tokens ?? 0),
+                  )}{" "}
+                  tokens
+                </div>
+                {usage.by_model.slice(0, 6).map((row) => (
+                  <div
+                    key={row.name}
+                    className="flex items-center justify-between gap-2 text-[11.5px] pt-1 border-t border-k-border/60"
+                  >
+                    <span className="font-mono truncate text-k-muted">{row.name}</span>
+                    <span className="font-mono shrink-0 text-k-subtle">
+                      {formatUsd(row.cost_usd ?? 0)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-4 text-xs">

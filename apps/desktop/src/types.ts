@@ -53,16 +53,60 @@ export interface McpSummary {
   target: string;
 }
 
+export interface ContextPartSummary {
+  name: string;
+  tokens: number;
+}
+
 export interface InspectorSnapshot {
   diff: string;
   usedTokens: number;
   contextWindow: number;
   totalCostUsd: number;
+  contextParts: ContextPartSummary[];
   skills: SkillSummary[];
   plugins: PluginSummary[];
   commands: CommandSummary[];
   mcpServers: McpSummary[];
   mcpProblems: string[];
+}
+
+export interface ResumedSessionPayload {
+  snapshot: SessionSnapshot;
+  messages: Array<{
+    id: string;
+    role: "user" | "assistant" | "system" | "error";
+    text: string;
+    thinking: string | null;
+    tools: ToolActivity[];
+    images: PromptImageInput[];
+  }>;
+}
+
+export interface CompactionSummary {
+  beforeTokens: number;
+  afterTokens: number;
+  snapshot: SessionSnapshot;
+}
+
+export interface UsageRow {
+  name: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_usd?: number;
+  turns?: number;
+}
+
+export interface UsageReportData {
+  days: number;
+  sessions: number;
+  total: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_usd?: number;
+    turns?: number;
+  };
+  by_model: UsageRow[];
 }
 
 export interface ModelCatalogItem {
@@ -112,12 +156,19 @@ export interface ToolActivity {
   durationMs?: number;
 }
 
+export interface SubagentActivity {
+  id: number;
+  role: string;
+  steps: string[];
+}
+
 export interface ChatTurnItem {
   id: string;
   role: "user" | "assistant" | "system" | "error";
   text: string;
   thinking?: string;
   tools?: ToolActivity[];
+  subagents?: SubagentActivity[];
   images?: PromptImageInput[];
   streaming?: boolean;
 }

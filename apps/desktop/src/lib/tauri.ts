@@ -4,12 +4,15 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   ApprovalRequest,
+  CompactionSummary,
   InspectorSnapshot,
   ModelCatalogItem,
   PromptImageInput,
   ProviderAuthStatus,
   QuestionRequest,
+  ResumedSessionPayload,
   SessionSnapshot,
+  UsageReportData,
   WorkspaceSummary,
 } from "../types";
 
@@ -34,7 +37,17 @@ export const kestrelApi = {
       permissionMode: permissionMode ?? null,
     }),
   resumeSession: (workspace: string, sessionId: string) =>
-    invoke<SessionSnapshot>("resume_session", { workspace, sessionId }),
+    invoke<ResumedSessionPayload>("resume_session", { workspace, sessionId }),
+  forkSession: (sessionId: string) =>
+    invoke<ResumedSessionPayload>("fork_session", { sessionId }),
+  renameSession: (sessionId: string, name: string) =>
+    invoke<string>("rename_session", { sessionId, name }),
+  compactSession: (sessionId: string, focus?: string) =>
+    invoke<CompactionSummary>("compact_session", { sessionId, focus: focus ?? null }),
+  exportSessionMarkdown: (sessionId: string) =>
+    invoke<string>("export_session_markdown", { sessionId }),
+  getUsageReport: (sessionId: string, days = 30, onlyHere = false) =>
+    invoke<UsageReportData>("get_usage_report", { sessionId, days, onlyHere }),
   sessionSnapshot: (sessionId: string) =>
     invoke<SessionSnapshot>("session_snapshot", { sessionId }),
   sendPrompt: (sessionId: string, prompt: string, images: PromptImageInput[] = []) =>

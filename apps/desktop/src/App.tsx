@@ -1,6 +1,6 @@
 import { applyTheme, readStoredTheme, type ThemeMode } from "@kestrel-code/ui/core";
 import { type ApprovalChoice, Badge, Button } from "@kestrel-code/ui/react";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { Download, GitFork, PanelRightClose, PanelRightOpen } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { AuthModal } from "./components/AuthModal";
 import { ChatView } from "./components/ChatView";
@@ -17,12 +17,46 @@ import type {
   PromptImageInput,
   ProviderAuthStatus,
   QuestionRequest,
+  ResumedSessionPayload,
   SessionSnapshot,
+  UsageReportData,
   WorkspaceSummary,
 } from "./types";
 
+const WORKSPACES_STORAGE_KEY = "kestrel-desktop-recent-workspaces";
+
 function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function loadSavedWorkspacePaths(): string[] {
+  try {
+    const raw = window.localStorage.getItem(WORKSPACES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWorkspacePaths(paths: string[]): void {
+  try {
+    window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(paths.slice(0, 12)));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function summarizeSubagentEvent(ev: Record<string, unknown>): string | null {
+  const kind = String(ev.type ?? "");
+  if (kind === "tool_call_requested") return `call ${String(ev.name ?? "tool")}`;
+  if (kind === "tool_call_completed") {
+    return `${String(ev.name ?? "tool")} (${ev.is_error ? "error" : "ok"}, ${Number(ev.duration_ms ?? 0)}ms)`;
+  }
+  if (kind === "status" && ev.detail) return String(ev.detail);
+  if (kind === "turn_finished") return `finished in ${Number(ev.steps ?? 0)} step(s)`;
+  return null;
 }
 
 export function App() {
@@ -34,6 +68,8 @@ export function App() {
   const [statusDetail, setStatusDetail] = useState("");
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
+  const [usage, setUsage] = useState<UsageReportData | null>(null);
+  const [compacting, setCompacting] = useState(false);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
   const [authOpen, setAuthOpen] = useState(false);
@@ -74,16 +110,56 @@ export function App() {
   const refreshInspector = useCallback(async (sessionId: string) => {
     if (!isTauriRuntime()) return;
     try {
-      const snap = await kestrelApi.getInspector(sessionId);
+      const [snap, report] = await Promise.all([
+        kestrelApi.getInspector(sessionId),
+        kestrelApi.getUsageReport(sessionId, 30, false).catch(() => null),
+      ]);
       setInspector(snap);
+      if (report) setUsage(report);
     } catch {
       // Ignore transient lock while busy.
     }
   }, []);
 
+  const refreshWorkspaceList = useCallback(async (path: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const summary = await kestrelApi.openWorkspace(path);
+      setWorkspaces((prev) => {
+        const next = [summary, ...prev.filter((w) => w.path !== summary.path)];
+        saveWorkspacePaths(next.map((w) => w.path));
+        return next;
+      });
+    } catch {
+      // Folder may have been moved or deleted.
+    }
+  }, []);
+
+  // Restore saved recent workspaces on startup.
   useEffect(() => {
     void refreshAuthAndModels();
-  }, [refreshAuthAndModels]);
+    if (!isTauriRuntime()) return;
+    const saved = loadSavedWorkspacePaths();
+    if (saved.length === 0) return;
+    void (async () => {
+      const loaded: WorkspaceSummary[] = [];
+      for (const p of saved) {
+        try {
+          loaded.push(await kestrelApi.openWorkspace(p));
+        } catch {
+          // Drop stale folders silently.
+        }
+      }
+      if (loaded.length > 0) {
+        setWorkspaces(loaded);
+        saveWorkspacePaths(loaded.map((w) => w.path));
+        setActiveWorkspacePath(loaded[0].path);
+        const snap = await kestrelApi.createSession(loaded[0].path);
+        setSession(snap);
+        await Promise.all([refreshAuthAndModels(snap.sessionId), refreshInspector(snap.sessionId)]);
+      }
+    })();
+  }, [refreshAuthAndModels, refreshInspector]);
 
   // Subscribe to streaming Kestrel backend events.
   useEffect(() => {
@@ -96,7 +172,11 @@ export function App() {
           const ensureAssistant = () => {
             const last = list[list.length - 1];
             if (last && last.role === "assistant" && last.streaming) {
-              return { ...last, tools: [...(last.tools ?? [])] };
+              return {
+                ...last,
+                tools: [...(last.tools ?? [])],
+                subagents: [...(last.subagents ?? [])],
+              };
             }
             const fresh: ChatTurnItem = {
               id: uid(),
@@ -104,6 +184,7 @@ export function App() {
               text: "",
               thinking: "",
               tools: [],
+              subagents: [],
               streaming: true,
             };
             list.push(fresh);
@@ -123,6 +204,10 @@ export function App() {
           } else if (kind === "thinking_delta") {
             updateLastAssistant((a) => {
               a.thinking = (a.thinking ?? "") + String(ev.text ?? "");
+            });
+          } else if (kind === "reply_discarded") {
+            updateLastAssistant((a) => {
+              a.text = "";
             });
           } else if (kind === "status") {
             setStatusDetail(String(ev.detail ?? ""));
@@ -152,6 +237,46 @@ export function App() {
                   : t,
               );
             });
+          } else if (kind === "subagent") {
+            const saId = Number(ev.id ?? 0);
+            const role = String(ev.role ?? "subagent");
+            const innerEv = (ev.event ?? {}) as Record<string, unknown>;
+            const summary = summarizeSubagentEvent(innerEv);
+            if (summary) {
+              updateLastAssistant((a) => {
+                const existing = [...(a.subagents ?? [])];
+                const idx = existing.findIndex((s) => s.id === saId);
+                if (idx >= 0) {
+                  existing[idx] = { ...existing[idx], steps: [...existing[idx].steps, summary] };
+                } else {
+                  existing.push({ id: saId, role, steps: [summary] });
+                }
+                a.subagents = existing;
+              });
+            }
+          } else if (kind === "edits_checked") {
+            const passed = Boolean(ev.passed);
+            list.push({
+              id: uid(),
+              role: "system",
+              text: passed
+                ? "Verified edited code: checks passed."
+                : `Verification reported issues:\n${String(ev.report ?? "").slice(0, 300)}`,
+            });
+          } else if (kind === "context_compacted") {
+            list.push({
+              id: uid(),
+              role: "system",
+              text: `Compacted context (${Number(ev.before_est_tokens ?? 0)} → ${Number(ev.after_est_tokens ?? 0)} tokens).`,
+            });
+          } else if (kind === "model_failover") {
+            list.push({
+              id: uid(),
+              role: "system",
+              text: `Switched from ${String(ev.from ?? "")} to ${String(ev.to ?? "")}: ${String(ev.reason ?? "")}`,
+            });
+          } else if (kind === "turn_stopped") {
+            list.push({ id: uid(), role: "system", text: "Turn stopped." });
           } else if (kind === "notice") {
             list.push({ id: uid(), role: "system", text: String(ev.text ?? "") });
           } else if (kind === "turn_finished") {
@@ -159,7 +284,13 @@ export function App() {
               list[list.length - 1] = { ...list[list.length - 1], streaming: false };
             }
             setStatusDetail("");
-            void kestrelApi.sessionSnapshot(sessionId).then(setSession).catch(() => {});
+            void kestrelApi
+              .sessionSnapshot(sessionId)
+              .then((snap) => {
+                setSession(snap);
+                void refreshWorkspaceList(snap.workspace);
+              })
+              .catch(() => {});
             void refreshInspector(sessionId);
           }
 
@@ -182,15 +313,36 @@ export function App() {
     return () => {
       unlisten?.();
     };
-  }, [refreshInspector]);
+  }, [refreshInspector, refreshWorkspaceList]);
+
+  const applyHydratedPayload = useCallback(
+    async (resumed: ResumedSessionPayload) => {
+      setSession(resumed.snapshot);
+      setChatBySession((prev) => ({
+        ...prev,
+        [resumed.snapshot.sessionId]: resumed.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          text: m.text,
+          thinking: m.thinking ?? undefined,
+          tools: m.tools,
+          images: m.images,
+          streaming: false,
+        })),
+      }));
+      await refreshInspector(resumed.snapshot.sessionId);
+    },
+    [refreshInspector],
+  );
 
   const handleOpenFolder = async () => {
     const path = await pickWorkspaceFolder();
     if (!path || !isTauriRuntime()) return;
     const summary = await kestrelApi.openWorkspace(path);
     setWorkspaces((prev) => {
-      const rest = prev.filter((w) => w.path !== summary.path);
-      return [summary, ...rest];
+      const next = [summary, ...prev.filter((w) => w.path !== summary.path)];
+      saveWorkspacePaths(next.map((w) => w.path));
+      return next;
     });
     setActiveWorkspacePath(summary.path);
     const snap = await kestrelApi.createSession(summary.path);
@@ -201,9 +353,8 @@ export function App() {
   const handleSelectWorkspace = async (path: string) => {
     setActiveWorkspacePath(path);
     if (!isTauriRuntime()) return;
-    const summary = await kestrelApi.openWorkspace(path);
-    setWorkspaces((prev) => prev.map((w) => (w.path === summary.path ? summary : w)));
-    const snap = await kestrelApi.createSession(summary.path);
+    await refreshWorkspaceList(path);
+    const snap = await kestrelApi.createSession(path);
     setSession(snap);
     await refreshInspector(snap.sessionId);
   };
@@ -217,9 +368,51 @@ export function App() {
 
   const handleResumeSession = async (sessionId: string) => {
     if (!activeWorkspacePath || !isTauriRuntime()) return;
-    const snap = await kestrelApi.resumeSession(activeWorkspacePath, sessionId);
-    setSession(snap);
-    await refreshInspector(snap.sessionId);
+    const resumed = await kestrelApi.resumeSession(activeWorkspacePath, sessionId);
+    await applyHydratedPayload(resumed);
+  };
+
+  const handleForkSession = async () => {
+    if (!session || !isTauriRuntime()) return;
+    const forked = await kestrelApi.forkSession(session.sessionId);
+    await applyHydratedPayload(forked);
+    if (activeWorkspacePath) await refreshWorkspaceList(activeWorkspacePath);
+  };
+
+  const handleExportMarkdown = async () => {
+    if (!session || !isTauriRuntime()) return;
+    const md = await kestrelApi.exportSessionMarkdown(session.sessionId);
+    await navigator.clipboard.writeText(md);
+    setChatBySession((prev) => ({
+      ...prev,
+      [session.sessionId]: [
+        ...(prev[session.sessionId] ?? []),
+        { id: uid(), role: "system", text: "Copied full session Markdown to clipboard." },
+      ],
+    }));
+  };
+
+  const handleCompact = async () => {
+    if (!session || !isTauriRuntime()) return;
+    setCompacting(true);
+    try {
+      const res = await kestrelApi.compactSession(session.sessionId);
+      setSession(res.snapshot);
+      setChatBySession((prev) => ({
+        ...prev,
+        [session.sessionId]: [
+          ...(prev[session.sessionId] ?? []),
+          {
+            id: uid(),
+            role: "system",
+            text: `Compacted conversation: ${res.beforeTokens.toLocaleString()} → ${res.afterTokens.toLocaleString()} tokens.`,
+          },
+        ],
+      }));
+      await refreshInspector(session.sessionId);
+    } finally {
+      setCompacting(false);
+    }
   };
 
   const activeItems = session ? (chatBySession[session.sessionId] ?? []) : [];
@@ -333,7 +526,6 @@ export function App() {
       />
 
       <main className="flex-1 min-w-0 flex flex-col h-full">
-        {/* Top workspace bar */}
         <header
           data-tauri-drag-region
           className="flex items-center justify-between px-5 pt-3 pb-2.5 shrink-0 border-b border-k-border bg-k-surface"
@@ -345,14 +537,38 @@ export function App() {
             {session && <Badge tone="accent">{session.permissionMode}</Badge>}
             {session && <Badge>{session.turnsCompleted} turns</Badge>}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setInspectorOpen((v) => !v)}
-            title="Toggle Inspector"
-          >
-            {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-          </Button>
+          <div className="flex items-center gap-1">
+            {session && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleForkSession()}
+                  title="Fork session into a copy"
+                >
+                  <GitFork size={13} />
+                  <span>Fork</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleExportMarkdown()}
+                  title="Copy full session Markdown"
+                >
+                  <Download size={13} />
+                  <span>Export</span>
+                </Button>
+              </>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setInspectorOpen((v) => !v)}
+              title="Toggle Inspector"
+            >
+              {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            </Button>
+          </div>
         </header>
 
         <ChatView
@@ -384,10 +600,13 @@ export function App() {
       {inspectorOpen && (
         <Inspector
           data={inspector}
+          usage={usage}
+          compacting={compacting}
           onRefresh={() => {
             if (session) void refreshInspector(session.sessionId);
           }}
           onUndo={() => void handleUndo()}
+          onCompact={() => void handleCompact()}
         />
       )}
 

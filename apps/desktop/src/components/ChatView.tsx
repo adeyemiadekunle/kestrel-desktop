@@ -8,7 +8,8 @@ import {
   ThinkingBlock,
   ToolCard,
 } from "@kestrel-code/ui/react";
-import React, { useEffect, useRef } from "react";
+import { Bot, Check, Copy } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
 import { renderSafeMarkdown } from "../lib/markdown";
 import type { ApprovalRequest, ChatTurnItem, QuestionRequest } from "../types";
 
@@ -36,10 +37,21 @@ export function ChatView({
   onOpenFolder,
 }: ChatViewProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [items, pendingApproval, pendingQuestion, statusDetail]);
+
+  const copyReply = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    } catch {
+      // Clipboard unavailable.
+    }
+  };
 
   if (!hasWorkspace) {
     return (
@@ -118,7 +130,7 @@ export function ChatView({
           }
 
           return (
-            <div key={item.id} className="flex flex-col gap-2.5">
+            <div key={item.id} className="group flex flex-col gap-2.5">
               {item.thinking && (
                 <ThinkingBlock text={item.thinking} streaming={Boolean(item.streaming)} />
               )}
@@ -136,11 +148,48 @@ export function ChatView({
                   ))}
                 </div>
               )}
+              {item.subagents && item.subagents.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  {item.subagents.map((sa) => (
+                    <div
+                      key={sa.id}
+                      className="rounded-k-sm border border-k-border bg-k-surface-subtle px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-1.5 font-medium text-k-accent mb-1">
+                        <Bot size={13} />
+                        <span>Subagent: {sa.role}</span>
+                      </div>
+                      <div className="flex flex-col gap-0.5 font-mono text-[11px] text-k-muted">
+                        {sa.steps.slice(-6).map((s, idx) => (
+                          <div key={idx} className="truncate">
+                            · {s}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {item.text && (
-                <div
-                  className="k-prose"
-                  dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(item.text) }}
-                />
+                <div className="relative">
+                  <div
+                    className="k-prose"
+                    dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(item.text) }}
+                  />
+                  {!item.streaming && (
+                    <div className="mt-1 opacity-0 group-hover:opacity-100 transition-opacity flex">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void copyReply(item.id, item.text)}
+                        title="Copy reply as Markdown"
+                      >
+                        {copiedId === item.id ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedId === item.id ? "Copied" : "Copy"}</span>
+                      </Button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           );

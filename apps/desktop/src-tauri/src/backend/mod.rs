@@ -13,11 +13,13 @@ use approvals::{ApprovalChoice, DesktopApprovalHandler, InteractionBroker, Inter
 use events::{EventForwarder, SessionErrorEvent, SessionEventSink};
 use kestrel::llm::capabilities::ProviderKind;
 use kestrel::llm::has_provider_credentials;
+use kestrel::llm::types::{Message, Role};
 use kestrel::turn::TurnControl;
 use kestrel_sdk::{
     CatalogItem, ContentPart, HeadlessHarness, PermissionMode, Session, ThinkingLevel,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,16 +63,67 @@ pub struct SessionSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ContextPartSummary {
+    pub name: String,
+    pub tokens: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InspectorSnapshot {
     pub diff: String,
     pub used_tokens: usize,
     pub context_window: usize,
     pub total_cost_usd: f64,
+    pub context_parts: Vec<ContextPartSummary>,
     pub skills: Vec<SkillSummary>,
     pub plugins: Vec<PluginSummary>,
     pub commands: Vec<CommandSummary>,
     pub mcp_servers: Vec<McpSummary>,
     pub mcp_problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedTool {
+    pub id: String,
+    pub name: String,
+    pub arguments_text: String,
+    pub output_text: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedImage {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HydratedMessage {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+    pub thinking: Option<String>,
+    pub tools: Vec<HydratedTool>,
+    pub images: Vec<HydratedImage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumedSessionPayload {
+    pub snapshot: SessionSnapshot,
+    pub messages: Vec<HydratedMessage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSummary {
+    pub before_tokens: usize,
+    pub after_tokens: usize,
+    pub snapshot: SessionSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,7 +197,13 @@ pub trait EngineBackend: Send + Sync {
         model: Option<String>,
         mode: Option<PermissionMode>,
     ) -> Result<SessionSnapshot>;
-    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<SessionSnapshot>;
+    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<ResumedSessionPayload>;
+    fn session_messages(&self, session_id: &str) -> Result<Vec<HydratedMessage>>;
+    fn fork_session(&self, session_id: &str) -> Result<ResumedSessionPayload>;
+    fn rename_session(&self, session_id: &str, name: &str) -> Result<String>;
+    fn compact_session(&self, session_id: &str, focus: Option<&str>) -> Result<CompactionSummary>;
+    fn export_session_markdown(&self, session_id: &str) -> Result<String>;
+    fn usage_report(&self, session_id: &str, days: u32, only_here: bool) -> Result<Value>;
     fn session_snapshot(&self, session_id: &str) -> Result<SessionSnapshot>;
     fn send_prompt(
         &self,
@@ -481,8 +540,58 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.open_or_resume(workspace, model, mode, None)
     }
 
-    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<SessionSnapshot> {
-        self.open_or_resume(workspace, None, None, Some(session_id))
+    fn resume_session(&self, workspace: &Path, session_id: &str) -> Result<ResumedSessionPayload> {
+        let snapshot = self.open_or_resume(workspace, None, None, Some(session_id))?;
+        let messages = self.session_messages(&snapshot.session_id)?;
+        Ok(ResumedSessionPayload { snapshot, messages })
+    }
+
+    fn session_messages(&self, session_id: &str) -> Result<Vec<HydratedMessage>> {
+        let managed = self.get_session(session_id)?;
+        let harness = managed.harness.lock().unwrap();
+        Ok(hydrate_session_messages(&harness.inner().session.messages))
+    }
+
+    fn fork_session(&self, session_id: &str) -> Result<ResumedSessionPayload> {
+        let (workspace, forked_id) = {
+            let managed = self.get_session(session_id)?;
+            let mut harness = managed.harness.lock().unwrap();
+            let id = harness.fork()?;
+            (managed.workspace.clone(), id)
+        };
+        self.resume_session(&workspace, &forked_id)
+    }
+
+    fn rename_session(&self, session_id: &str, name: &str) -> Result<String> {
+        let managed = self.get_session(session_id)?;
+        let mut harness = managed.harness.lock().unwrap();
+        harness.save_session(Some(name))
+    }
+
+    fn compact_session(&self, session_id: &str, focus: Option<&str>) -> Result<CompactionSummary> {
+        let managed = self.get_session(session_id)?;
+        let mut harness = managed.harness.lock().unwrap();
+        let (before_tokens, after_tokens) = harness.compact(focus)?;
+        let snapshot = Self::build_snapshot(&harness, false, managed.queued.lock().unwrap().len());
+        *managed.snapshot.lock().unwrap() = snapshot.clone();
+        Ok(CompactionSummary {
+            before_tokens,
+            after_tokens,
+            snapshot,
+        })
+    }
+
+    fn export_session_markdown(&self, session_id: &str) -> Result<String> {
+        let managed = self.get_session(session_id)?;
+        let harness = managed.harness.lock().unwrap();
+        Ok(harness.export_markdown())
+    }
+
+    fn usage_report(&self, session_id: &str, days: u32, only_here: bool) -> Result<Value> {
+        let managed = self.get_session(session_id)?;
+        let harness = managed.harness.lock().unwrap();
+        let report = harness.usage_report(days, only_here)?;
+        Ok(serde_json::to_value(report)?)
     }
 
     fn session_snapshot(&self, session_id: &str) -> Result<SessionSnapshot> {
@@ -638,11 +747,21 @@ impl EngineBackend for EmbeddedKestrelBackend {
             })
             .collect();
 
+        let context_parts = harness
+            .context_parts()
+            .into_iter()
+            .map(|p| ContextPartSummary {
+                name: p.name.to_string(),
+                tokens: p.tokens,
+            })
+            .collect();
+
         Ok(InspectorSnapshot {
             diff,
             used_tokens: inner.session.total_usage.input_tokens as usize,
             context_window: inner.client.capabilities.context_window,
             total_cost_usd: inner.session.total_cost_usd,
+            context_parts,
             skills,
             plugins,
             commands,
@@ -735,5 +854,185 @@ impl EngineBackend for EmbeddedKestrelBackend {
         let kind = parse_provider(provider)?;
         let removed = kestrel::credentials::remove(kind, base_url)?;
         Ok(removed.len())
+    }
+}
+
+/// Converts Kestrel's persisted `Session.messages` into UI-ready chat items, pairing tool calls
+/// with their matching tool results and preserving reasoning + image attachments.
+pub fn hydrate_session_messages(messages: &[Message]) -> Vec<HydratedMessage> {
+    let mut out: Vec<HydratedMessage> = Vec::new();
+    let mut seq = 0usize;
+
+    for msg in messages {
+        match msg.role {
+            Role::System => continue,
+            Role::User => {
+                let mut text_parts = Vec::new();
+                let mut images = Vec::new();
+                for part in &msg.parts {
+                    match part {
+                        ContentPart::Text { text } => {
+                            let trimmed = text.trim();
+                            if !trimmed.is_empty() {
+                                text_parts.push(trimmed.to_string());
+                            }
+                        }
+                        ContentPart::Image {
+                            media_type,
+                            data_base64,
+                        } => {
+                            images.push(HydratedImage {
+                                media_type: media_type.clone(),
+                                data_base64: data_base64.clone(),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                if !text_parts.is_empty() || !images.is_empty() {
+                    seq += 1;
+                    out.push(HydratedMessage {
+                        id: format!("hist-{seq}"),
+                        role: "user".into(),
+                        text: text_parts.join("\n\n"),
+                        thinking: None,
+                        tools: Vec::new(),
+                        images,
+                    });
+                }
+            }
+            Role::Assistant => {
+                let mut text_parts = Vec::new();
+                let mut thinking_parts = Vec::new();
+                let mut tools = Vec::new();
+                for part in &msg.parts {
+                    match part {
+                        ContentPart::Text { text } if !text.is_empty() => {
+                            text_parts.push(text.clone());
+                        }
+                        ContentPart::Thinking { text, .. } if !text.is_empty() => {
+                            thinking_parts.push(text.clone());
+                        }
+                        ContentPart::ToolCall(tc) => {
+                            tools.push(HydratedTool {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                arguments_text: serde_json::to_string_pretty(&tc.arguments)
+                                    .unwrap_or_else(|_| tc.arguments.to_string()),
+                                output_text: None,
+                                status: "ok".into(),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                if !text_parts.is_empty() || !thinking_parts.is_empty() || !tools.is_empty() {
+                    // Merge consecutive assistant tool steps into the same visual assistant turn.
+                    if let Some(last) = out.last_mut().filter(|m| m.role == "assistant") {
+                        if !text_parts.is_empty() {
+                            if !last.text.is_empty() {
+                                last.text.push_str("\n\n");
+                            }
+                            last.text.push_str(&text_parts.join("\n"));
+                        }
+                        if !thinking_parts.is_empty() {
+                            let existing = last.thinking.get_or_insert_with(String::new);
+                            if !existing.is_empty() {
+                                existing.push('\n');
+                            }
+                            existing.push_str(&thinking_parts.join("\n"));
+                        }
+                        last.tools.extend(tools);
+                    } else {
+                        seq += 1;
+                        out.push(HydratedMessage {
+                            id: format!("hist-{seq}"),
+                            role: "assistant".into(),
+                            text: text_parts.join("\n"),
+                            thinking: (!thinking_parts.is_empty())
+                                .then(|| thinking_parts.join("\n")),
+                            tools,
+                            images: Vec::new(),
+                        });
+                    }
+                }
+            }
+            Role::Tool => {
+                for part in &msg.parts {
+                    if let ContentPart::ToolResult(tr) = part {
+                        if let Some(last) = out.last_mut().filter(|m| m.role == "assistant") {
+                            if let Some(tool) =
+                                last.tools.iter_mut().find(|t| t.id == tr.tool_call_id)
+                            {
+                                let preview: String = tr.content.chars().take(1200).collect();
+                                tool.output_text = Some(preview);
+                                tool.status = if tr.is_error {
+                                    "error".into()
+                                } else {
+                                    "ok".into()
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kestrel::llm::types::{ToolCall, ToolResultData};
+    use serde_json::json;
+
+    #[test]
+    fn hydrates_user_assistant_thinking_and_paired_tool_results() {
+        let msgs = vec![
+            Message::user("Fix the failing test"),
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    ContentPart::Thinking {
+                        text: "Checking test file".into(),
+                        signature: None,
+                    },
+                    ContentPart::ToolCall(ToolCall {
+                        id: "tc-1".into(),
+                        name: "read_file".into(),
+                        arguments: json!({"path": "src/lib.rs"}),
+                        thought_signature: None,
+                    }),
+                ],
+            },
+            Message {
+                role: Role::Tool,
+                parts: vec![ContentPart::ToolResult(ToolResultData {
+                    tool_call_id: "tc-1".into(),
+                    name: "read_file".into(),
+                    content: "fn add(a: i32, b: i32) -> i32 { a + b }".into(),
+                    is_error: false,
+                })],
+            },
+            Message::assistant_text("Fixed and verified!"),
+        ];
+
+        let hydrated = hydrate_session_messages(&msgs);
+        assert_eq!(hydrated.len(), 2);
+        assert_eq!(hydrated[0].role, "user");
+        assert_eq!(hydrated[0].text, "Fix the failing test");
+        assert_eq!(hydrated[1].role, "assistant");
+        assert_eq!(hydrated[1].thinking.as_deref(), Some("Checking test file"));
+        assert_eq!(hydrated[1].text, "Fixed and verified!");
+        assert_eq!(hydrated[1].tools.len(), 1);
+        assert_eq!(hydrated[1].tools[0].name, "read_file");
+        assert_eq!(hydrated[1].tools[0].status, "ok");
+        assert!(hydrated[1].tools[0]
+            .output_text
+            .as_deref()
+            .unwrap()
+            .contains("fn add"));
     }
 }

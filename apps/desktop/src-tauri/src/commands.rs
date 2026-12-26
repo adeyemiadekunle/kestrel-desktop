@@ -2,10 +2,11 @@
 
 use crate::backend::approvals::ApprovalChoice;
 use crate::backend::{
-    EngineBackend, InspectorSnapshot, ModelCatalogItem, PromptImageInput, ProviderAuthStatus,
-    SessionSnapshot, WorkspaceSummary,
+    CompactionSummary, EngineBackend, HydratedMessage, InspectorSnapshot, ModelCatalogItem,
+    PromptImageInput, ProviderAuthStatus, ResumedSessionPayload, SessionSnapshot, WorkspaceSummary,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
@@ -68,10 +69,80 @@ pub fn resume_session(
     state: State<'_, AppState>,
     workspace: String,
     session_id: String,
-) -> Result<SessionSnapshot, String> {
+) -> Result<ResumedSessionPayload, String> {
     state
         .backend
         .resume_session(&PathBuf::from(workspace), &session_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn get_session_messages(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<HydratedMessage>, String> {
+    state
+        .backend
+        .session_messages(&session_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn fork_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<ResumedSessionPayload, String> {
+    state
+        .backend
+        .fork_session(&session_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn rename_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    name: String,
+) -> Result<String, String> {
+    state
+        .backend
+        .rename_session(&session_id, &name)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn compact_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    focus: Option<String>,
+) -> Result<CompactionSummary, String> {
+    state
+        .backend
+        .compact_session(&session_id, focus.as_deref())
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn export_session_markdown(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<String, String> {
+    state
+        .backend
+        .export_session_markdown(&session_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn get_usage_report(
+    state: State<'_, AppState>,
+    session_id: String,
+    days: Option<u32>,
+    only_here: Option<bool>,
+) -> Result<Value, String> {
+    state
+        .backend
+        .usage_report(&session_id, days.unwrap_or(30), only_here.unwrap_or(false))
         .map_err(|e| format!("{e:#}"))
 }
 
