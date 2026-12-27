@@ -31,6 +31,12 @@ export const ChevronIcon = ({ open }: { open: boolean }) => (
   </Icon>
 );
 
+export const CheckIcon = () => (
+  <Icon>
+    <path d="M2.5 7.5l3 3 6-7" />
+  </Icon>
+);
+
 export const OpenIcon = () => (
   <Icon>
     <path d="M5.5 3H3v8h8V8.5M8 3h3v3M11 3L6.5 7.5" />

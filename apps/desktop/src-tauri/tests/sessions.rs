@@ -345,6 +345,9 @@ fn nothing_waits_for_a_turn_that_asks_the_user() {
     assert_eq!(desk.backend.undo(id).unwrap().files, ["a.txt"]);
     assert!(!desk.backend.inspector(id).unwrap().can_undo);
     assert!(!file.exists());
+    assert_eq!(desk.backend.redo(id).unwrap(), ["a.txt"]);
+    assert!(file.exists() && desk.backend.inspector(id).unwrap().can_undo);
+    assert!(desk.backend.redo(id).unwrap().is_empty());
 }
 
 #[test]

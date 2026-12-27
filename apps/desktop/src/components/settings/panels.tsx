@@ -33,17 +33,23 @@ export function General(props: PanelProps & { theme: ThemeMode; onTheme: (theme:
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   return (
     <>
-      <Line label="Theme">
-        <ThemeToggle size="md" variant="secondary" mode={props.theme} onChange={props.onTheme} />
-      </Line>
-      <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />
-      <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
-      <TextField {...props} name="max_cost_usd" label="Cost limit per session ($)" usual="None" isNumber />
-      <SwitchField {...props} name="verify" label="Check edited code" />
-      <TextField {...props} name="verify_command" label="Check command" usual="Automatic" />
+      <Group>
+        <Line label="Theme">
+          <ThemeToggle mode={props.theme} onChange={props.onTheme} />
+        </Line>
+      </Group>
+      <Group>
+        <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />
+        <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
+        <TextField {...props} name="max_cost_usd" label="Cost limit per session ($)" usual="None" isNumber />
+      </Group>
+      <Group>
+        <SwitchField {...props} name="verify" label="Check edited code" />
+        <TextField {...props} name="verify_command" label="Check command" usual="Automatic" />
+      </Group>
       <button
         type="button"
-        className="k-row mt-4 w-auto! self-start text-k-muted!"
+        className="k-row -ml-2 w-auto! self-start text-k-muted!"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
       >

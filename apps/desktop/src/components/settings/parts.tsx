@@ -1,5 +1,5 @@
-import { Button, CloseIcon, IconButton, Select, Switch } from "@kestrel-code/ui/react";
-import React, { useEffect, useId, useState } from "react";
+import { Button, CloseIcon, IconButton, Select, Switch, SuggestField } from "@kestrel-code/ui/react";
+import React, { useEffect, useState } from "react";
 import { fromLines } from "../../lib/settings";
 import type { SettingContent, SettingsChange, SettingsView } from "../../types";
 
@@ -14,10 +14,11 @@ export interface PanelProps {
   work: <T>(act: () => Promise<T>) => Promise<T | undefined>;
 }
 
-export function Group({ title, children }: { title: string; children: React.ReactNode }) {
+/** Settings that belong together. Without a title, only the space around it says so. */
+export function Group({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
-    <section className="mb-8 flex flex-col">
-      <h3 className="mb-1 text-k-read font-semibold">{title}</h3>
+    <section className="mb-8 flex flex-col last:mb-0">
+      {title && <h3 className="mb-1 font-semibold">{title}</h3>}
       {children}
     </section>
   );
@@ -32,7 +33,7 @@ export function Line({ label, about, isWide, children }: {
 }) {
   return (
     <label
-      className={`flex min-h-12 gap-x-6 gap-y-2 border-b border-k-border py-2 ${isWide ? "flex-col" : "items-center"}`}
+      className={`setting flex min-h-12 gap-x-6 gap-y-2 py-2 ${isWide ? "flex-col" : "items-center"}`}
     >
       <span className="min-w-0 flex-1">
         <span className="block">{label}</span>
@@ -59,10 +60,7 @@ function Field(
   const { own, usual, now } = props.view.values[props.name];
   const isOverruled = !isSame(own ?? usual, now);
   const note = isOverruled && (
-    <span
-      className="text-k-warn"
-      title="The project, an administrator or an environment variable sets this."
-    >
+    <span title="The project, an administrator or an environment variable sets this.">
       Overridden here: {props.asText?.(now) ?? asText(now)}
     </span>
   );
@@ -101,7 +99,7 @@ export function ChoiceField(props: FieldProps & { options: Array<{ value: string
       <Select
         label={props.label}
         size="md"
-        variant="secondary"
+        className="setting-choice"
         value={String(own ?? usual ?? "")}
         options={props.options}
         onChange={(value) =>
@@ -119,39 +117,45 @@ export function TextField(
   const { view, name, label, usual, isNumber, suggestions, change } = props;
   const saved = String(view.values[name].own ?? "");
   const [text, setText] = useState(saved);
-  const listId = useId();
   useEffect(() => setText(saved), [saved]);
-  const save = () => {
-    const typed = text.trim();
+  const save = (wanted: string) => {
+    const typed = wanted.trim();
     if (typed === saved) return;
     const value = typed === "" ? null : isNumber ? Number(typed) : typed;
     void change({ type: "set", name, value });
   };
+  if (suggestions) {
+    return (
+      <Field {...props}>
+        <SuggestField
+          label={label}
+          className="w-[230px] shrink-0"
+          placeholder={usual}
+          suggestions={suggestions}
+          value={text}
+          onChange={setText}
+          onDone={save}
+        />
+      </Field>
+    );
+  }
   return (
     <Field {...props}>
       <input
-        className="k-field w-64! shrink-0"
+        className="k-field w-[230px]! shrink-0"
         aria-label={label}
         type={isNumber ? "number" : "text"}
         min={0}
         step="any"
         spellCheck={false}
-        list={suggestions && listId}
         placeholder={usual}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        onBlur={save}
+        onBlur={() => save(text)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) save(text);
         }}
       />
-      {suggestions && (
-        <datalist id={listId}>
-          {suggestions.map((suggestion) => (
-            <option key={suggestion} value={suggestion} />
-          ))}
-        </datalist>
-      )}
     </Field>
   );
 }
@@ -200,7 +204,7 @@ export function Row(props: {
   const removing = props.removing ?? "Remove";
   const [asks, setAsks] = useState(false);
   return (
-    <li className="flex flex-col gap-1 border-b border-k-border py-2.5">
+    <li className="setting flex flex-col justify-center gap-1 py-2">
       <div className="flex min-h-7 items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="wrap-anywhere">{props.title}</p>

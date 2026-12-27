@@ -1,5 +1,6 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
-import { Button, Dialog } from "@kestrel-code/ui/react";
+import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
+import { Blocks, BookOpen, Brain, Cpu, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
@@ -10,14 +11,14 @@ import { Data, General, Memory, Permissions, Skills } from "./settings/panels";
 import type { PanelProps } from "./settings/parts";
 
 const SECTIONS = [
-  { id: "general", label: "General" },
-  { id: "models", label: "Models" },
-  { id: "permissions", label: "Permissions" },
-  { id: "integrations", label: "Integrations" },
-  { id: "skills", label: "Skills" },
-  { id: "memory", label: "Memory" },
-  { id: "data", label: "Data" },
-] as const;
+  { id: "general", label: "General", Icon: SlidersHorizontal },
+  { id: "models", label: "Models", Icon: Cpu },
+  { id: "permissions", label: "Permissions", Icon: ShieldCheck },
+  { id: "integrations", label: "Integrations", Icon: Blocks },
+  { id: "skills", label: "Skills", Icon: BookOpen },
+  { id: "memory", label: "Memory", Icon: Brain },
+  { id: "data", label: "Data", Icon: HardDrive },
+] as const satisfies ReadonlyArray<{ id: string; label: string; Icon: LucideIcon }>;
 
 export type SettingsSection = (typeof SECTIONS)[number]["id"];
 
@@ -39,7 +40,7 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
-  const { section, onSection, workspace, projectName, wanted, onClose, onChanged } = props;
+  const { section, onSection, workspace, projectName, onClose, onChanged } = props;
   const [view, setView] = useState<SettingsView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -83,54 +84,70 @@ export function SettingsDialog(props: SettingsDialogProps) {
     <Dialog
       title="Settings"
       onClose={onClose}
-      className="h-[min(680px,calc(100vh-48px))] w-[min(820px,calc(100vw-48px))]!"
+      bare
+      className="h-[min(680px,calc(100vh-48px))] w-[min(880px,calc(100vw-48px))]!"
     >
-      <div className="flex min-h-0 flex-1 border-t border-k-border">
-        <nav aria-label="Settings" className="w-40 shrink-0 border-r border-k-border p-2">
-          {sections.map(({ id, label }) => (
+      <div className="flex min-h-0 flex-1">
+        <nav
+          aria-label="Settings"
+          className="w-48 shrink-0 border-r border-k-border bg-k-sky p-2 outline-none"
+          tabIndex={-1}
+          data-autofocus
+        >
+          <h2 className="flex h-10 items-center px-2 text-k-read font-semibold">Settings</h2>
+          {sections.map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
               className="k-row"
               aria-current={id === section}
-              // To connect a provider, the focus is on the field for its key.
-              data-autofocus={id === section && !wanted ? true : undefined}
               onClick={() => {
                 setProblem(null);
                 onSection(id);
               }}
             >
+              <Icon size={15} className="shrink-0 text-k-muted" />
               {label}
             </button>
           ))}
         </nav>
-        <div className="k-scroll min-w-0 flex-1 overflow-y-auto px-6 py-5">
-          {problem && (
-            <div role="alert" className="k-notice k-notice-bad mb-5">
-              <p className="can-select whitespace-pre-wrap">{problem}</p>
-              {!view && workspace && (
-                <>
-                  <Button size="sm" onClick={() => void work(() => api.showInFolder(workspace, "settings"))}>
-                    Show the file
-                  </Button>
-                  <Button size="sm" onClick={() => void read()}>
-                    Try again
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-          {section === "models" && <ModelsPanel {...props} key={wanted} panel={panel} />}
-          {panel && (
-            <div key={`${workspace} ${section}`} className="flex flex-col">
-              {section === "general" && <General {...panel} theme={props.theme} onTheme={props.onTheme} />}
-              {section === "permissions" && <Permissions {...panel} />}
-              {section === "integrations" && <IntegrationsPanel {...panel} problems={props.problems} onChanged={onChanged} />}
-              {section === "skills" && <Skills {...panel} />}
-              {section === "memory" && <Memory {...panel} />}
-              {section === "data" && <Data {...panel} onSessions={props.onSessions} />}
-            </div>
-          )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-14 shrink-0 items-center pr-3 pl-7">
+            <h2 className="flex-1 text-k-title font-semibold">
+              {SECTIONS.find(({ id }) => id === section)?.label}
+            </h2>
+            <IconButton label="Close" onClick={onClose}>
+              <CloseIcon />
+            </IconButton>
+          </div>
+          <div key={section} className="k-scroll min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+            {problem && (
+              <div role="alert" className="k-notice k-notice-bad mb-5">
+                <p className="can-select whitespace-pre-wrap">{problem}</p>
+                {!view && workspace && (
+                  <>
+                    <Button size="sm" onClick={() => void work(() => api.showInFolder(workspace, "settings"))}>
+                      Show the file
+                    </Button>
+                    <Button size="sm" onClick={() => void read()}>
+                      Try again
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {section === "models" && <ModelsPanel {...props} panel={panel} />}
+            {panel && (
+              <div key={`${workspace} ${section}`} className="flex flex-col">
+                {section === "general" && <General {...panel} theme={props.theme} onTheme={props.onTheme} />}
+                {section === "permissions" && <Permissions {...panel} />}
+                {section === "integrations" && <IntegrationsPanel {...panel} problems={props.problems} onChanged={onChanged} />}
+                {section === "skills" && <Skills {...panel} />}
+                {section === "memory" && <Memory {...panel} />}
+                {section === "data" && <Data {...panel} onSessions={props.onSessions} />}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </Dialog>

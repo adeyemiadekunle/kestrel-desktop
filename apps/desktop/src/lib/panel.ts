@@ -116,7 +116,7 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
 const NAMES: Record<View, string> = {
   changes: "Changes",
   context: "Context",
-  tasks: "Background",
+  tasks: "Tasks",
   new: "New tab",
 };
 

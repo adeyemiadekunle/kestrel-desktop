@@ -72,10 +72,11 @@ export function Sidebar(props: SidebarProps) {
       {active && (
         <div className="flex gap-2 px-3 pt-3 pb-2">
           <input
+            id="find-session"
             type="search"
             aria-label="Find a session"
             placeholder="Find a session"
-            className="k-field min-w-0 border-transparent bg-k-surface/60"
+            className="k-field k-field-quiet min-w-0 bg-k-surface/60"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -87,7 +88,7 @@ export function Sidebar(props: SidebarProps) {
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="px-2 pt-3 pb-1 text-k-small text-k-muted">{group.label}</h3>
+            <h3 className="px-[8px] pt-3 pb-1 text-k-small text-k-muted">{group.label}</h3>
             {group.rows.map((row) => {
               const isRunning = desk.sessions[row.id]?.snapshot.running;
               const hasMenu = menuFor === row.id;
@@ -133,7 +134,7 @@ export function Sidebar(props: SidebarProps) {
         ))}
         {bySaid.length > 0 && (
           <section aria-label="Said in the session">
-            <h3 className="px-2 pt-3 pb-1 text-k-small text-k-muted">Said in the session</h3>
+            <h3 className="px-[8px] pt-3 pb-1 text-k-small text-k-muted">Said in the session</h3>
             {bySaid.map((session) => (
               <button
                 key={session.id}

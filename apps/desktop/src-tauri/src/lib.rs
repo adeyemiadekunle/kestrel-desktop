@@ -97,6 +97,7 @@ pub fn run() {
             commands::set_permission_mode,
             commands::set_thinking_level,
             commands::undo_turn,
+            commands::redo_turn,
             commands::earlier_messages,
             commands::go_back,
             commands::background_tasks,

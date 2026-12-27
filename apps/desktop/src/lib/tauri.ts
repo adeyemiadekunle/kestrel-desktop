@@ -51,8 +51,8 @@ export const api = {
     invoke<SessionSnapshot>("add_folder", { sessionId, folder, forProject }),
   removeFolder: (sessionId: string, folder: string) =>
     invoke<SessionSnapshot>("remove_folder", { sessionId, folder }),
-  compactSession: (sessionId: string) =>
-    invoke<void>("compact_session", { sessionId, focus: null }),
+  compactSession: (sessionId: string, focus: string | null = null) =>
+    invoke<void>("compact_session", { sessionId, focus }),
   exportSession: (sessionId: string, path: string) =>
     invoke<void>("export_session", { sessionId, path }),
   getUsageReport: (days: number) => invoke<UsageReport>("get_usage_report", { days }),
@@ -67,6 +67,7 @@ export const api = {
     invoke<SessionSnapshot>("set_permission_mode", { sessionId, mode }),
   setThinkingLevel: (sessionId: string, level: string | null) =>
     invoke<SessionSnapshot>("set_thinking_level", { sessionId, level }),
+  redoTurn: (sessionId: string) => invoke<string[]>("redo_turn", { sessionId }),
   undoTurn: (sessionId: string) => invoke<UndoneTurn>("undo_turn", { sessionId }),
   earlierMessages: (sessionId: string) =>
     invoke<EarlierMessage[]>("earlier_messages", { sessionId }),

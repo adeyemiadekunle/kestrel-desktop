@@ -35,6 +35,13 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The same where there is little space. */
+export function taskNote(task: BackgroundTask, now = Date.now()): string {
+  if (task.state === "stopped") return "Stopped";
+  if (task.state === "ended") return task.exitCode ? "Failed" : "Done";
+  return formatDuration(Math.max(1000, now - task.startedAt * 1000));
+}
+
 /** How a command in the background is doing. */
 export function taskState(task: BackgroundTask, now = Date.now()): string {
   if (task.state === "stopped") return "Stopped";

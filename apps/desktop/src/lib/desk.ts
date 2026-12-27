@@ -25,7 +25,8 @@ export type ChatItem = { id: number } & (
       steer?: "waiting" | "seen";
     }
   /** `open` as long as the model still writes it. */
-  | { kind: "text" | "thinking"; text: string; open: boolean }
+  | { kind: "text"; text: string; open: boolean }
+  | { kind: "thinking"; text: string; open: boolean }
   | {
       kind: "step";
       callId: string;

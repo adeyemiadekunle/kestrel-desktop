@@ -1,11 +1,24 @@
-import { Badge, Button, CloseIcon, IconButton, Select } from "@kestrel-code/ui/react";
-import { ArrowUp, ImagePlus, ListPlus, Square, SquareTerminal } from "lucide-react";
+import { Badge, Button, CloseIcon, ContextRing, IconButton, Select } from "@kestrel-code/ui/react";
+import {
+  ArrowUp,
+  AtSign,
+  ImagePlus,
+  ListPlus,
+  type LucideIcon,
+  Plus,
+  Slash,
+  Square,
+  SquareTerminal,
+} from "lucide-react";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, SessionView } from "../lib/desk";
 import { readImages } from "../lib/images";
 import { contextLeft, MOD, MODES, modelName } from "../lib/names";
-import { complete, rank, typingAt } from "../lib/suggest";
-import type { CommandSummary, PermissionMode } from "../types";
+import { type OwnCommand, ownCommand } from "../lib/ownCommands";
+import { complete, rank, startTyping, typingAt } from "../lib/suggest";
+import { usePopover } from "../lib/usePopover";
+import type { CommandSummary, ModelCatalogItem, PermissionMode } from "../types";
+import { ModelPicker } from "./ModelPicker";
 
 export interface ComposerProps {
   view: SessionView;
@@ -17,11 +30,19 @@ export interface ComposerProps {
   onLookupFiles: (query: string) => Promise<string[]>;
   /** With `steer`, a running turn gets it at its next step. Otherwise it waits for the turn's end. */
   onSend: (steer: boolean) => void;
+  /** For a command that the app itself carries out. */
+  onCommand: (command: OwnCommand) => void;
   onUnqueue: (messageId: number) => void;
   onStop: () => void;
   onModeChange: (mode: PermissionMode) => void;
   onThinkingChange: (level: string | null) => void;
-  onChooseModel: () => void;
+  models: ModelCatalogItem[];
+  /** Those that only the providers know, by provider. */
+  otherModels: Record<string, ModelCatalogItem[]>;
+  isChoosingModel: boolean;
+  onChoosingModel: (isChoosing: boolean) => void;
+  onModelChange: (model: string) => void;
+  onConnect: () => void;
   onShowContext: () => void;
   /** How many commands run in the background. */
   runningTasks: number;
@@ -67,15 +88,19 @@ export function Composer(props: ComposerProps) {
 
   const suggestions = useMemo((): Suggestion[] => {
     if (typing?.kind === "command") {
-      return rank(commands, typing.query, (c) => [c.name, c.description])
-        .slice(0, 8)
-        .map((c) => ({ value: c.name, about: c.description }));
+      return rank(commands, typing.query, (c) => [c.name, c.description]).map((c) => ({
+        value: c.name,
+        about: c.description,
+      }));
     }
     return typing ? found.slice(0, 8).map((value) => ({ value })) : [];
   }, [typing, commands, found]);
   const typed = typing && draft.text.slice(typing.start, typing.end);
   const isOpen = suggestions.length > 0 && closed !== typed;
   useEffect(() => setChosen(0), [typed]);
+  useEffect(() => {
+    document.getElementById(`${listId}-${chosen}`)?.scrollIntoView({ block: "nearest" });
+  }, [listId, chosen, isOpen]);
 
   // As high as its text, up to a limit in the styles.
   useLayoutEffect(() => {
@@ -86,10 +111,9 @@ export function Composer(props: ComposerProps) {
   }, [draft.text]);
   useEffect(() => input.current?.focus(), [snapshot.sessionId]);
 
-  const accept = (suggestion: Suggestion) => {
-    if (!typing) return;
-    const [text, at] = complete(draft.text, typing, suggestion.value);
+  const write = ([text, at]: [string, number]) => {
     onDraft({ ...draft, text });
+    setClosed(null);
     setCaret(at);
     // Once the new text is in the field.
     requestAnimationFrame(() => {
@@ -97,14 +121,45 @@ export function Composer(props: ComposerProps) {
       input.current?.setSelectionRange(at, at);
     });
   };
+  const accept = (suggestion: Suggestion) => {
+    if (typing) write(complete(draft.text, typing, suggestion.value));
+  };
+  const modeButton = useRef<HTMLButtonElement>(null);
+  const thinkingButton = useRef<HTMLButtonElement>(null);
+  const carryOut = (command: OwnCommand) => {
+    onDraft({ ...draft, text: "" });
+    setClosed(null);
+    const { name } = command;
+    const wanted = command.argument.toLowerCase();
+    if (name === "image") files.current?.click();
+    else if (name === "model" && wanted) props.onModelChange(command.argument);
+    else if (name === "model") props.onChoosingModel(true);
+    else if (name === "mode") {
+      const mode = MODES.find(({ value }) => value === wanted);
+      if (mode) props.onModeChange(mode.value);
+      else modeButton.current?.click();
+    } else if (name === "thinking" && snapshot.thinkingLevels.length > 0) {
+      if (wanted === "default") props.onThinkingChange(null);
+      else if (snapshot.thinkingLevels.includes(wanted)) props.onThinkingChange(wanted);
+      else thinkingButton.current?.click();
+    } else props.onCommand(command);
+  };
+  /** A command of the app needs nothing after its name, so it starts right away. */
+  const choose = (suggestion: Suggestion) => {
+    const command = typing?.kind === "command" && ownCommand(`/${suggestion.value}`);
+    if (command) carryOut(command);
+    else accept(suggestion);
+  };
   const attach = async (list: Iterable<File>) => {
     const { images, problems } = await readImages([...list]);
     for (const problem of problems) props.onProblem(problem);
     if (images.length > 0) onDraft({ ...draft, images: [...draft.images, ...images] });
   };
   const canSend = !needsModel && (draft.text.trim() !== "" || draft.images.length > 0);
+  const own = ownCommand(draft.text);
   const send = (steer: boolean) => {
-    if (canSend) onSend(steer);
+    if (own) carryOut(own);
+    else if (canSend) onSend(steer);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -119,9 +174,14 @@ export function Composer(props: ComposerProps) {
       }
       // What is complete already is sent, not completed.
       const isWhole = typed?.slice(1) === suggestions[chosen].value;
-      if ((e.key === "Enter" && !e.shiftKey && !isWhole) || (e.key === "Tab" && !e.shiftKey)) {
+      if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         accept(suggestions[chosen]);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !isWhole) {
+        e.preventDefault();
+        choose(suggestions[chosen]);
         return;
       }
       if (e.key === "Escape") {
@@ -142,11 +202,22 @@ export function Composer(props: ComposerProps) {
     }
   };
 
+  const add = usePopover<HTMLDivElement>();
+  const picker = useRef<HTMLDivElement>(null);
+  const { isChoosingModel, onChoosingModel } = props;
+  useEffect(() => {
+    if (!isChoosingModel) return;
+    const elsewhere = (e: MouseEvent) => {
+      if (!picker.current?.contains(e.target as Node)) onChoosingModel(false);
+    };
+    document.addEventListener("mousedown", elsewhere);
+    return () => document.removeEventListener("mousedown", elsewhere);
+  }, [isChoosingModel, onChoosingModel]);
   const model = snapshot.nextModel ?? snapshot.model;
   const left = contextLeft(snapshot);
   return (
-    <div className="shrink-0 px-8 pb-3">
-      <div className="relative mx-auto max-w-[760px]">
+    <div className="shrink-0 px-6 pb-2">
+      <div className="relative mx-auto max-w-[740px]">
         {snapshot.queue.length > 0 && (
           <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1">
             {snapshot.queue.map((message) => (
@@ -167,7 +238,7 @@ export function Composer(props: ComposerProps) {
             id={listId}
             role="listbox"
             aria-label={typing?.kind === "command" ? "Commands" : "Files"}
-            className="k-popover inset-x-0 bottom-full mb-2"
+            className="k-popover k-scroll inset-x-0 bottom-full mb-2 max-h-[min(312px,50vh)] overflow-y-auto"
           >
             {suggestions.map((suggestion, index) => (
               <div
@@ -178,7 +249,7 @@ export function Composer(props: ComposerProps) {
                 className="k-row"
                 // The field keeps the focus.
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => accept(suggestion)}
+                onClick={() => choose(suggestion)}
               >
                 <span className="shrink-0 max-w-full truncate">
                   {typing?.kind === "command" && "/"}
@@ -190,7 +261,7 @@ export function Composer(props: ComposerProps) {
           </div>
         )}
         <div
-          className={`k-card flex flex-col rounded-k-lg! focus-within:border-k-slate ${isOver ? "border-k-slate! bg-k-slate-soft!" : ""}`}
+          className={`message-box k-card flex flex-col rounded-k-lg! ${isOver ? "border-k-slate! bg-k-slate-soft!" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
             setIsOver(true);
@@ -226,36 +297,7 @@ export function Composer(props: ComposerProps) {
               {cannotSee && <Badge tone="warn">{modelName(model)} cannot see images</Badge>}
             </div>
           )}
-          <textarea
-            ref={input}
-            rows={2}
-            value={draft.text}
-            aria-label="Message to Kestrel"
-            role="combobox"
-            aria-expanded={isOpen}
-            aria-controls={listId}
-            aria-autocomplete="list"
-            aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
-            placeholder={
-              running
-                ? "Add something for Kestrel’s next step"
-                : "Describe a task. Type / for commands, @ for files"
-            }
-            className="k-scroll max-h-[38vh] w-full resize-none bg-transparent px-4 pt-3 pb-1 text-k-read leading-[1.55] outline-none placeholder:text-k-subtle"
-            onChange={(e) => {
-              setCaret(e.target.selectionStart);
-              setClosed(null);
-              onDraft({ ...draft, text: e.target.value });
-            }}
-            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-            onKeyDown={onKeyDown}
-            onPaste={(e) => {
-              if (e.clipboardData.files.length === 0) return;
-              e.preventDefault();
-              void attach(e.clipboardData.files);
-            }}
-          />
-          <div className="flex items-center gap-1 px-2 pb-2">
+          <div className="flex items-end gap-1 p-2">
             <input
               ref={files}
               type="file"
@@ -268,52 +310,73 @@ export function Composer(props: ComposerProps) {
                 e.target.value = "";
               }}
             />
-            <IconButton label="Add images" onClick={() => files.current?.click()}>
-              <ImagePlus size={15} />
-            </IconButton>
-            <Button
-              variant={needsModel ? "primary" : "ghost"}
-              size="sm"
-              className="min-w-0 shrink!"
-              title={
-                snapshot.nextModel
-                  ? `${snapshot.nextModel}, once this turn is over`
-                  : `Model: ${model}. Change it with ${MOD}K`
-              }
-              onClick={props.onChooseModel}
-            >
-              <span className="truncate">{needsModel ? "Choose a model" : modelName(model)}</span>
-            </Button>
-            {snapshot.thinkingLevels.length > 0 && (
-              <Select
-                label="How much the model thinks"
-                value={snapshot.thinkingLevel ?? ""}
-                options={[
-                  { value: "", label: "Usual effort" },
-                  ...snapshot.thinkingLevels.map((level) => ({
-                    value: level,
-                    label: `${level[0].toUpperCase()}${level.slice(1)} effort`,
-                  })),
-                ]}
-                onChange={(level) => props.onThinkingChange(level || null)}
-              />
-            )}
-            <Select
-              label="What Kestrel may do without asking"
-              className="min-w-16"
-              value={snapshot.permissionMode}
-              options={MODES}
-              onChange={(mode) => props.onModeChange(mode as PermissionMode)}
+            <div ref={add.ref} className="relative">
+              <IconButton label="Add" size="md" {...add.button}>
+                <Plus size={17} />
+              </IconButton>
+              {add.isOpen && (
+                <div className="k-popover bottom-full -left-2 mb-3 w-44" role="menu" onKeyDown={add.move}>
+                  <AddEntry
+                    label="Images"
+                    Icon={ImagePlus}
+                    onChoose={() => {
+                      add.close();
+                      files.current?.click();
+                    }}
+                  />
+                  <AddEntry
+                    label="File"
+                    Icon={AtSign}
+                    onChoose={() => {
+                      add.close();
+                      write(startTyping(draft.text, caret, "file"));
+                    }}
+                  />
+                  <AddEntry
+                    label="Command"
+                    Icon={Slash}
+                    // It is the first word of a message.
+                    isOff={draft.text.trim() !== ""}
+                    onChoose={() => {
+                      add.close();
+                      write(startTyping("", 0, "command"));
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            <textarea
+              ref={input}
+              rows={1}
+              value={draft.text}
+              aria-label="Message to Kestrel"
+              role="combobox"
+              aria-expanded={isOpen}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
+              placeholder={running ? "Add something for the next step" : "Describe a task or ask a question"}
+              className="k-scroll max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
+              onChange={(e) => {
+                setCaret(e.target.selectionStart);
+                setClosed(null);
+                onDraft({ ...draft, text: e.target.value });
+              }}
+              onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+              onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                if (e.clipboardData.files.length === 0) return;
+                e.preventDefault();
+                void attach(e.clipboardData.files);
+              }}
             />
-            <div className="flex-1" />
-            {running && canSend && (
-              <span className="text-k-small text-k-muted">Enter to add, Tab to queue</span>
-            )}
             {/* One place for both, as only one of them makes sense at a time. */}
             {running ? (
               <IconButton
                 label="Stop (Esc)"
-                variant="primary"
+                variant="secondary"
+                size="md"
+                className="rounded-k-md!"
                 disabled={stopping}
                 onClick={onStop}
               >
@@ -323,26 +386,103 @@ export function Composer(props: ComposerProps) {
               <IconButton
                 label="Send (Enter)"
                 variant="primary"
-                disabled={!canSend}
+                size="md"
+                className="rounded-k-md!"
+                disabled={!canSend && !own}
                 onClick={() => send(true)}
               >
-                <ArrowUp size={16} strokeWidth={2.5} />
+                <ArrowUp size={17} strokeWidth={2.25} />
               </IconButton>
             )}
           </div>
         </div>
-        <div className="flex justify-end pt-1">
+        <div className="flex min-h-8 items-center px-1 pt-1">
+          <Select
+            ref={modeButton}
+            label="What Kestrel may do without asking"
+            className="min-w-16"
+            value={snapshot.permissionMode}
+            options={MODES}
+            onChange={(mode) => props.onModeChange(mode as PermissionMode)}
+          />
           {props.runningTasks > 0 && (
-            <Button variant="ghost" size="sm" className="mr-auto" onClick={props.onShowTasks}>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Commands in the background"
+              onClick={props.onShowTasks}
+            >
               <SquareTerminal size={13} />
-              {props.runningTasks} in the background
+              {props.runningTasks} running
             </Button>
           )}
-          <Button variant="ghost" size="sm" onClick={props.onShowContext}>
-            {left}% of the context left
-          </Button>
+          <span className="min-w-0 flex-1 truncate px-2 text-right text-k-small text-k-subtle">
+            {running && canSend && !own && "Enter to add, Tab to queue"}
+          </span>
+          <div ref={picker} className="k-select">
+            {isChoosingModel && (
+              <ModelPicker
+                models={props.models}
+                others={props.otherModels}
+                activeModel={model}
+                onSelect={props.onModelChange}
+                onConnect={props.onConnect}
+                onClose={() => {
+                  onChoosingModel(false);
+                  input.current?.focus();
+                }}
+              />
+            )}
+            <Button
+              variant={needsModel ? "primary" : "ghost"}
+              size="sm"
+              className="min-w-0 shrink!"
+              title={
+                snapshot.nextModel
+                  ? `${snapshot.nextModel}, once this turn is over`
+                  : `Model: ${model}. Change it with ${MOD}K`
+              }
+              aria-haspopup="listbox"
+              aria-expanded={isChoosingModel}
+              onClick={() => onChoosingModel(!isChoosingModel)}
+            >
+              <span className="truncate">{needsModel ? "Choose a model" : modelName(model)}</span>
+            </Button>
+          </div>
+          {snapshot.thinkingLevels.length > 0 && (
+            <Select
+              ref={thinkingButton}
+              label="How much the model thinks"
+              value={snapshot.thinkingLevel ?? ""}
+              options={[
+                { value: "", label: "Auto" },
+                ...snapshot.thinkingLevels.map((level) => ({
+                  value: level,
+                  label: `${level[0].toUpperCase()}${level.slice(1)}`,
+                })),
+              ]}
+              onChange={(level) => props.onThinkingChange(level || null)}
+            />
+          )}
+          <IconButton label={`${left}% of the context left`} onClick={props.onShowContext}>
+            <ContextRing usedTokens={snapshot.usedTokens} limitTokens={snapshot.contextWindow} />
+          </IconButton>
         </div>
       </div>
     </div>
+  );
+}
+
+function AddEntry({ label, Icon, isOff, onChoose }: {
+  label: string;
+  Icon: LucideIcon;
+  isOff?: boolean;
+  onChoose: () => void;
+}) {
+  return (
+    <button type="button" role="menuitem" className="k-row" disabled={isOff} onClick={onChoose}>
+      <Icon size={14} className="text-k-muted" />
+      {label}
+    </button>
   );
 }

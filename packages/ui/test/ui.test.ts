@@ -7,6 +7,7 @@ import {
   nextThemeMode,
   parseUnifiedDiff,
 } from "../src/core/index.js";
+import { moveByKey, placeMenu } from "../src/core/menu.js";
 
 const diff = (...lines: string[]) => parseUnifiedDiff(lines.join("\n"));
 
@@ -126,5 +127,29 @@ describe("words and numbers", () => {
     expect(nextThemeMode("dark")).toBe("light");
     expect(nextThemeMode("light")).toBe("system");
     expect(kestrelBirdSvg({ working: true })).toContain("k-bird-working");
+  });
+});
+
+describe("menus", () => {
+  it("open below, or above where there is more room", () => {
+    const at = (left: number, top: number) => ({ left, top, right: left + 100, bottom: top + 30 });
+    expect(placeMenu(at(10, 100), 4, 1000, 800)).toEqual({
+      top: 134,
+      left: 10,
+      minWidth: 100,
+      maxHeight: 320,
+    });
+    expect(placeMenu(at(880, 750), 4, 1000, 800)).toMatchObject({ bottom: 54, right: 20 });
+    // Never higher than the room there is.
+    expect(placeMenu(at(10, 60), 40, 1000, 200)).toMatchObject({ top: 94, maxHeight: 102 });
+  });
+
+  it("follow arrows, Home, End and letters", () => {
+    const labels = ["Auto", "Low", "Medium", "High", "Highest"];
+    const move = (from: number, key: string) => moveByKey(labels, from, key);
+    expect([move(0, "ArrowDown"), move(4, "ArrowDown"), move(0, "ArrowUp")]).toEqual([1, 4, 0]);
+    expect([move(2, "Home"), move(2, "End")]).toEqual([0, 4]);
+    expect([move(0, "h"), move(3, "H"), move(4, "h"), move(0, "x")]).toEqual([3, 4, 3, null]);
+    expect([move(0, "Shift"), moveByKey([], 0, "End")]).toEqual([null, null]);
   });
 });

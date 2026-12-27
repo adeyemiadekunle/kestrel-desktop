@@ -85,6 +85,8 @@ pub trait EngineBackend: Send + Sync {
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot>;
     fn undo(&self, session_id: &str) -> Result<UndoneTurn>;
+    /// Brings back what was undone last, and says which files that changed.
+    fn redo(&self, session_id: &str) -> Result<Vec<String>>;
     /// The messages of the user that the conversation can go back to, the last one first.
     fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>>;
     /// Goes back to before one of them, where 1 is the last one, and keeps a copy of all.
@@ -578,6 +580,12 @@ impl EngineBackend for EmbeddedKestrelBackend {
             files: session.names_of(&undone.restored),
             note: undone.note(),
         })
+    }
+
+    fn redo(&self, session_id: &str) -> Result<Vec<String>> {
+        let session = self.session(session_id)?;
+        let files = session.with_agent(|agent| agent.inner_mut().redo())?;
+        Ok(session.names_of(&files))
     }
 
     fn earlier_messages(&self, session_id: &str) -> Result<Vec<EarlierMessage>> {
