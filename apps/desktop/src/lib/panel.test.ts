@@ -26,32 +26,34 @@ const names = (...actions: PanelAction[]) => {
 
 describe("tabs", () => {
   it("open beside the one that is shown, and only once", () => {
-    expect(names()).toEqual(["Changes*", "Context"]);
-    expect(names(open(file("src/a.ts")))).toEqual(["Changes", "a.ts*", "Context"]);
-    const twice = [open(file("a.ts")), open({ kind: "changes" }), open(file("a.ts"))];
-    expect(names(...twice)).toEqual(["Changes", "a.ts*", "Context"]);
+    expect(names()).toEqual(["Changes*"]);
+    const twice = [open(file("src/a.ts")), open({ kind: "changes" }), open(file("src/a.ts"))];
+    expect(names(...twice)).toEqual(["Changes", "a.ts*"]);
+    const between = [open({ kind: "tasks" }), open({ kind: "changes" }), open(file("a.ts"))];
+    expect(names(...between)).toEqual(["Changes", "a.ts*", "Tasks"]);
   });
 
   it("take the place of a new tab", () => {
     const asked = open({ kind: "new" });
-    expect(names(asked, open(file("a.ts"), 1))).toEqual(["Changes", "a.ts*", "Context"]);
+    expect(names(asked, open(file("a.ts"), 1))).toEqual(["Changes", "a.ts*"]);
     // What is open already is shown, and the new tab goes.
-    expect(names(asked, open({ kind: "context" }, 1))).toEqual(["Changes", "Context*"]);
+    expect(names(asked, open({ kind: "changes" }, 1))).toEqual(["Changes*"]);
   });
 
   it("show a neighbour once closed, and start anew after the last", () => {
     const close = (id: number): PanelAction => ({ type: "close", place: "/p", id });
-    expect(names(open(file("a.ts")), close(1))).toEqual(["Changes", "Context*"]);
-    expect(names(open(file("a.ts")), close(-2))).toEqual(["Changes", "a.ts*"]);
-    expect(names(close(-1), close(-2))).toEqual(["Changes*", "Context"]);
-    expect(names(close(9))).toEqual(["Changes*", "Context"]);
+    const both = [open(file("a.ts")), open({ kind: "tasks" })];
+    expect(names(...both, close(2))).toEqual(["Changes", "a.ts*"]);
+    expect(names(...both, close(-1))).toEqual(["a.ts", "Tasks*"]);
+    expect(names(...both, close(-1), close(1), close(2))).toEqual(["Changes*"]);
+    expect(names(close(9))).toEqual(["Changes*"]);
   });
 
   it("can be moved", () => {
     const move = (id: number, to: number): PanelAction => ({ type: "move", place: "/p", id, to });
-    const both = [open(file("a.ts"))];
-    expect(names(...both, move(-1, -2))).toEqual(["a.ts*", "Context", "Changes"]);
-    expect(names(...both, move(-2, -1))).toEqual(["Context", "Changes", "a.ts*"]);
+    const both = [open(file("a.ts")), open({ kind: "tasks" })];
+    expect(names(...both, move(-1, 2))).toEqual(["a.ts", "Tasks*", "Changes"]);
+    expect(names(...both, move(2, -1))).toEqual(["Tasks*", "Changes", "a.ts"]);
   });
 
   it("belong to a project, and a page knows its own wherever it is", () => {
@@ -61,8 +63,8 @@ describe("tabs", () => {
       { type: "page", id: 1, change: { title: "Shop", state: "ready" } },
       { type: "page", id: 2, change: { title: "not a page" } },
     );
-    expect(stripOf(state, "/q").tabs.map(tabName)).toEqual(["Changes", "Shop", "Context"]);
-    expect(stripOf(state, "/p").tabs.map(tabName)).toEqual(["Changes", "a.ts", "Context"]);
+    expect(stripOf(state, "/q").tabs.map(tabName)).toEqual(["Changes", "Shop"]);
+    expect(stripOf(state, "/p").tabs.map(tabName)).toEqual(["Changes", "a.ts"]);
   });
 });
 
