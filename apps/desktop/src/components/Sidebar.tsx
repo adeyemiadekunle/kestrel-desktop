@@ -1,5 +1,12 @@
-import { Button, IconButton, KestrelMark } from "@kestrel-code/ui/react";
-import { ChevronsUpDown, FolderOpen, FolderX, Settings, SquarePen } from "lucide-react";
+import { Button, IconButton, KestrelLogo, KestrelMark } from "@kestrel-code/ui/react";
+import {
+  ChevronsUpDown,
+  FolderOpen,
+  FolderX,
+  Settings,
+  SquarePaddingLeft,
+  SquarePen,
+} from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
 import { folderName, isMac, MOD, modelName } from "../lib/names";
@@ -16,6 +23,33 @@ export interface Project {
 
 export function projectName({ path, summary }: Project): string {
   return summary?.name ?? folderName(path);
+}
+
+export interface SidebarButtonProps {
+  isOpen: boolean;
+  /** Someone else than the open session waits, which nothing shows while the sidebar is hidden. */
+  isWaiting: boolean;
+  onToggle: () => void;
+}
+
+/** At the end of the sidebar, or where the sidebar was. */
+export function SidebarButton({ isOpen, isWaiting, onToggle }: SidebarButtonProps) {
+  const action = `${isOpen ? "Hide" : "Show"} sidebar (${MOD}B)`;
+  const place = isOpen ? "left-[209px]" : isMac ? "left-[84px]" : "left-[12px]";
+  return (
+    <div className={`absolute top-[9px] z-10 ${place}`}>
+      <IconButton label={action} onClick={onToggle}>
+        <SquarePaddingLeft size={16} />
+      </IconButton>
+      {!isOpen && isWaiting && (
+        <span
+          className="k-dot pointer-events-none absolute top-0 right-0"
+          role="img"
+          aria-label="Another session waits for your answer"
+        />
+      )}
+    </div>
+  );
 }
 
 export interface SidebarProps {
@@ -66,8 +100,13 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <nav aria-label="Projects and sessions" className="flex w-[248px] shrink-0 flex-col">
-      {/* On a Mac, the buttons of the window are here. */}
-      <div data-tauri-drag-region className={isMac ? "h-[38px] shrink-0" : "h-2 shrink-0"} />
+      {/* The button that hides it is here, and on a Mac those of the window. */}
+      <div
+        data-tauri-drag-region
+        className={`flex h-[44px] shrink-0 items-center ${isMac ? "pl-[90px]" : "pl-[18px]"}`}
+      >
+        <KestrelLogo className="pointer-events-none" />
+      </div>
       <ProjectMenu {...props} waiting={waiting} />
       {active && (
         <div className="flex gap-2 px-3 pt-3 pb-2">
@@ -76,7 +115,7 @@ export function Sidebar(props: SidebarProps) {
             type="search"
             aria-label="Find a session"
             placeholder="Find a session"
-            className="k-field k-field-quiet min-w-0 bg-k-surface/60"
+            className="k-field k-field-quiet min-w-0 bg-k-surface/60 pl-[7px]"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -159,7 +198,7 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
       <div className="flex items-center justify-between px-3 py-2">
-        <Button variant="ghost" size="sm" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
+        <Button variant="ghost" size="sm" className="-ml-[2px]" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
           <Settings size={14} />
           Settings
         </Button>
@@ -184,7 +223,7 @@ function ProjectMenu({
   const elsewhere = projects.some((project) => project !== active && waitsIn(project.path));
   return (
     <div ref={menu.ref} className="relative px-3">
-      <button type="button" className="k-row" {...menu.button} title={active?.path}>
+      <button type="button" className="k-row pr-[9px]" {...menu.button} title={active?.path}>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-k-read font-semibold">
             {active ? projectName(active) : "Choose a project"}

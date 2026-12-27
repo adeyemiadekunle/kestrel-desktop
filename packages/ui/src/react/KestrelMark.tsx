@@ -22,3 +22,19 @@ export function KestrelMark({ size = 18, working = false, className }: KestrelMa
     </svg>
   );
 }
+
+export interface KestrelLogoProps {
+  /** The width of the bird. The name follows it. */
+  size?: number;
+  className?: string;
+}
+
+/** The bird with its name, where it says which app this is. */
+export function KestrelLogo({ size = 20, className }: KestrelLogoProps) {
+  return (
+    <span className={clsx("k-logo", className)} style={{ fontSize: size * 0.75 }}>
+      <KestrelMark size={size} />
+      Kestrel
+    </span>
+  );
+}

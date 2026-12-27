@@ -38,7 +38,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (model.spec !== activeModel) onSelect(model.choice);
   };
   return (
-    <div className="k-popover right-0 bottom-full mb-2 flex max-h-[min(420px,60vh)] w-[300px] flex-col p-0!">
+    <div className="k-popover right-0 bottom-full mb-2 flex max-h-[min(420px,50vh)] w-[300px] flex-col p-0!">
       <input
         autoFocus
         role="combobox"

@@ -238,7 +238,7 @@ export function Composer(props: ComposerProps) {
             id={listId}
             role="listbox"
             aria-label={typing?.kind === "command" ? "Commands" : "Files"}
-            className="k-popover k-scroll inset-x-0 bottom-full mb-2 max-h-[min(312px,50vh)] overflow-y-auto"
+            className="k-popover k-scroll inset-x-0 bottom-full mb-2 max-h-[min(312px,calc(50vh-70px))] overflow-y-auto"
           >
             {suggestions.map((suggestion, index) => (
               <div
