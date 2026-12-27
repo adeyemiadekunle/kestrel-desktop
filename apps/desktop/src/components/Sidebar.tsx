@@ -5,6 +5,7 @@ import { type DeskState, waitingSessions } from "../lib/desk";
 import { isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
 import { usePopover } from "../lib/usePopover";
+import { MenuButton, type MenuPlace, type MenuSession } from "./SessionMenu";
 import type { FoundInSession, WorkspaceSummary } from "../types";
 
 export interface Project {
@@ -28,11 +29,14 @@ export interface SidebarProps {
   onOpenSession: (sessionId: string) => void;
   /** Finds sessions by what was said in them. */
   onSearch: (words: string) => Promise<FoundInSession[]>;
+  /** The session whose menu is open. */
+  menuFor: string | null;
+  onMenu: (session: MenuSession, place: MenuPlace | null) => void;
   onOpenSettings: () => void;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { active, desk, onNewSession, onOpenSession, onSearch, onOpenSettings } = props;
+  const { active, desk, menuFor, onMenu, onNewSession, onOpenSession, onSearch, onOpenSettings } = props;
   const [query, setQuery] = useState("");
   const saved = active?.summary?.sessions;
   const path = active?.path ?? "";
@@ -86,26 +90,43 @@ export function Sidebar(props: SidebarProps) {
             <h3 className="px-2 pt-3 pb-1 text-k-small text-k-muted">{group.label}</h3>
             {group.rows.map((row) => {
               const isRunning = desk.sessions[row.id]?.snapshot.running;
+              const hasMenu = menuFor === row.id;
               return (
-                <button
+                <div
                   key={row.id}
-                  type="button"
-                  className="k-row"
-                  aria-current={row.id === desk.activeId}
-                  title={`${row.title}\n${modelName(row.model)}`}
-                  onClick={() => onOpenSession(row.id)}
+                  className="group relative"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onMenu(row, { x: e.clientX, y: e.clientY });
+                  }}
                 >
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                  {waiting.has(row.id) ? (
-                    <span className="k-dot" role="img" aria-label="Waits for your answer" />
-                  ) : (
-                    isRunning && (
-                      <span role="img" aria-label="Works" className="flex text-k-accent">
-                        <KestrelMark size={14} working />
-                      </span>
-                    )
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    className="k-row"
+                    aria-current={row.id === desk.activeId}
+                    data-active={hasMenu}
+                    title={`${row.title}\n${modelName(row.model)}`}
+                    onClick={() => onOpenSession(row.id)}
+                  >
+                    <span className={`min-w-0 flex-1 truncate group-focus-within:pr-6 group-hover:pr-6 ${hasMenu ? "pr-6" : ""}`}>
+                      {row.title}
+                    </span>
+                    {waiting.has(row.id) ? (
+                      <span className="k-dot" role="img" aria-label="Waits for your answer" />
+                    ) : (
+                      isRunning && (
+                        <span role="img" aria-label="Works" className="flex text-k-accent">
+                          <KestrelMark size={14} working />
+                        </span>
+                      )
+                    )}
+                  </button>
+                  <MenuButton
+                    isOpen={hasMenu}
+                    onOpen={(place) => onMenu(row, place)}
+                    className={`absolute! top-1/2 right-1 -translate-y-1/2 ${hasMenu ? "" : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"}`}
+                  />
+                </div>
               );
             })}
           </section>
@@ -154,7 +175,7 @@ function ProjectMenu({
   onOpenFolder,
   onSelectProject,
   onForgetProject,
-}: Omit<SidebarProps, "onSearch" | "onOpenSettings"> & { waiting: Set<string> }) {
+}: Omit<SidebarProps, "onSearch" | "onOpenSettings" | "menuFor" | "onMenu"> & { waiting: Set<string> }) {
   const menu = usePopover<HTMLDivElement>();
   const waitsIn = (path: string) =>
     [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);

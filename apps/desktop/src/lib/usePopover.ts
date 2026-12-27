@@ -1,6 +1,17 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
+/** Moves the focus in a menu with the arrows. Returns whether the key was for that. */
+export function moveInMenu(menu: HTMLElement | null, e: React.KeyboardEvent): boolean {
+  const entries = [...(menu?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
+  const at = entries.indexOf(document.activeElement as HTMLElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1 }[e.key];
+  if (to === undefined) return false;
+  e.preventDefault();
+  entries[(to + entries.length) % entries.length]?.focus();
+  return true;
+}
+
 /** A menu below a button: closes with Esc and with a click elsewhere, and the arrows move in it. */
 export function usePopover<T extends HTMLElement>() {
   const [isOpen, setIsOpen] = useState(false);
@@ -24,12 +35,7 @@ export function usePopover<T extends HTMLElement>() {
       close();
       return;
     }
-    const entries = [...(ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? [])];
-    const at = entries.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    entries[(to + entries.length) % entries.length]?.focus();
+    moveInMenu(ref.current, e);
   };
   const button = {
     "aria-haspopup": "menu" as const,

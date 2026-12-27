@@ -14,6 +14,7 @@ import type {
   PermissionMode,
   PromptImage,
   ProviderAuthStatus,
+  SessionListItem,
   SessionSnapshot,
   SettingsChange,
   SettingsView,
@@ -36,6 +37,20 @@ export const api = {
   forkSession: (sessionId: string) => invoke<OpenedSession>("fork_session", { sessionId }),
   renameSession: (workspace: string, sessionId: string, name: string) =>
     invoke<void>("rename_session", { workspace, sessionId, name }),
+  pinSession: (workspace: string, sessionId: string, on: boolean) =>
+    invoke<void>("pin_session", { workspace, sessionId, on }),
+  archiveSession: (workspace: string, sessionId: string, on: boolean) =>
+    invoke<void>("archive_session", { workspace, sessionId, on }),
+  archivedSessions: (workspace: string) =>
+    invoke<SessionListItem[]>("archived_sessions", { workspace }),
+  deleteSession: (workspace: string, sessionId: string) =>
+    invoke<void>("delete_session", { workspace, sessionId }),
+  moveSession: (workspace: string, sessionId: string, to: string) =>
+    invoke<string>("move_session", { workspace, sessionId, to }),
+  addFolder: (sessionId: string, folder: string, forProject: boolean) =>
+    invoke<SessionSnapshot>("add_folder", { sessionId, folder, forProject }),
+  removeFolder: (sessionId: string, folder: string) =>
+    invoke<SessionSnapshot>("remove_folder", { sessionId, folder }),
   compactSession: (sessionId: string) =>
     invoke<void>("compact_session", { sessionId, focus: null }),
   exportSession: (sessionId: string, path: string) =>
@@ -102,8 +117,8 @@ export const api = {
   githubCancel: () => invoke<void>("github_cancel"),
 };
 
-export async function pickFolder(): Promise<string | null> {
-  const chosen = await open({ directory: true, multiple: false, title: "Open a project folder" });
+export async function pickFolder(title = "Open a project folder"): Promise<string | null> {
+  const chosen = await open({ directory: true, multiple: false, title });
   return typeof chosen === "string" ? chosen : null;
 }
 

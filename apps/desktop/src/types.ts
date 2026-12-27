@@ -6,6 +6,7 @@ export interface SessionListItem {
   model: string;
   turns: number;
   isCopy: boolean;
+  isPinned: boolean;
   /** Seconds since 1970 */
   modifiedAt: number;
 }
@@ -46,6 +47,8 @@ export interface SessionSnapshot {
   queue: QueuedMessage[];
   mcpProblems: string[];
   notes: string[];
+  /** The folders it works in besides the project. */
+  folders: Array<{ path: string; ofSession: boolean }>;
   untrustedSettings: string[];
 }
 
@@ -196,6 +199,8 @@ export interface SettingsView {
     everywhere: boolean;
     isOwn: boolean;
   }>;
+  /** Those that sessions work in besides the project. */
+  folders: Array<{ path: string; everywhere: boolean; isOwn: boolean }>;
   skills: Array<{
     name: string;
     description: string;
@@ -242,6 +247,8 @@ export type SettingsChange =
       everywhere: boolean;
     }
   | { type: "removeRule"; command: string }
+  | { type: "addFolder"; folder: string }
+  | { type: "removeFolder"; folder: string; everywhere: boolean }
   | { type: "turnSkill"; name: string; on: boolean }
   | { type: "installPlugin"; source: string }
   | { type: "turnPlugin"; name: string; on: boolean }

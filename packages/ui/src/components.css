@@ -179,7 +179,8 @@
   text-align: left;
   cursor: pointer;
 }
-.k-row:hover { background: color-mix(in srgb, var(--k-slate) 12%, transparent); }
+.k-row:disabled { opacity: 0.45; cursor: default; }
+.k-row:hover:not(:disabled) { background: color-mix(in srgb, var(--k-slate) 12%, transparent); }
 .k-row[aria-current="true"],
 .k-row[aria-selected="true"],
 .k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 20%, transparent); }

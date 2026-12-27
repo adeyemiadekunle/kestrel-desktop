@@ -4,9 +4,10 @@
 //! in the lists beside it. Nothing here writes into the settings of a project.
 
 use anyhow::{bail, ensure, Context, Result};
-use kestrel::config::ModelProfile;
+use kestrel::config::{ModelProfile, ProjectFolder};
 use kestrel::mcp::McpServerConfig;
 use kestrel::plugins::{PluginManager, PluginScope, PluginStateStore, TrustedPluginsStore};
+use kestrel::policy::WorkspacePolicy;
 use kestrel::rules::{CommandRule, RuleAction};
 use kestrel::skills::{SkillChoices, SkillManager};
 use kestrel_sdk::{HarnessConfig, MemoryScope, MemoryStore, PermissionMode, SkillSource};
@@ -57,7 +58,6 @@ const SETTINGS: &[(&str, Kind)] = &[
         "sandbox_mode",
         Kind::OneOf(&["auto", "os-enforced", "env-scrub", "none"]),
     ),
-    ("folders", Kind::List),
     ("sandbox_localhost", Kind::Switch),
     ("sandbox_writable", Kind::List),
     ("sandbox_readable", Kind::List),
@@ -83,6 +83,7 @@ pub struct SettingsView {
     pub values: BTreeMap<&'static str, SettingValue>,
     pub servers: Vec<ServerRow>,
     pub rules: Vec<RuleRow>,
+    pub folders: Vec<FolderRow>,
     pub skills: Vec<SkillRow>,
     pub plugins: Vec<PluginRow>,
     pub memories: Vec<MemoryRow>,
@@ -110,6 +111,16 @@ pub struct RuleRow {
     pub command: String,
     pub action: RuleAction,
     pub network: bool,
+    pub everywhere: bool,
+    pub is_own: bool,
+}
+
+/// A folder that sessions work in besides the project.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRow {
+    pub path: String,
+    /// In all projects, and not only in this one.
     pub everywhere: bool,
     pub is_own: bool,
 }
@@ -202,6 +213,14 @@ pub enum SettingsChange {
     RemoveRule {
         command: String,
     },
+    /// Lets all sessions of this project work in another folder too.
+    AddFolder {
+        folder: PathBuf,
+    },
+    RemoveFolder {
+        folder: String,
+        everywhere: bool,
+    },
     TurnSkill {
         name: String,
         on: bool,
@@ -270,6 +289,7 @@ impl Place<'_> {
             values: values.collect(),
             servers: self.servers(&doc),
             rules: self.rules(&doc),
+            folders: self.folders(&doc),
             skills: self.skills(),
             plugins: self.plugins(),
             memories: self.memories(),
@@ -310,6 +330,25 @@ impl Place<'_> {
             is_own: own.contains(&rule.command),
         })
         .collect()
+    }
+
+    fn folders(&self, doc: &DocumentMut) -> Vec<FolderRow> {
+        let own = own_folders(doc);
+        let own_here = names_in(doc, "project_folders", "folder");
+        let everywhere = self.config.folders.iter().map(|folder| FolderRow {
+            path: folder.clone(),
+            everywhere: true,
+            is_own: own.contains(folder),
+        });
+        let here = self.config.project_folders.iter();
+        let here = here.filter(|added| added.project == self.workspace);
+        let here = here.map(|added| added.folder.display().to_string());
+        let here = here.map(|path| FolderRow {
+            is_own: own_here.contains(&path),
+            everywhere: false,
+            path,
+        });
+        here.chain(everywhere).collect()
     }
 
     fn discover_plugins(&self) -> PluginManager {
@@ -436,6 +475,29 @@ impl Place<'_> {
                 let found =
                     HarnessConfig::remove_command_rule(&self.file, &command, self.workspace)?;
                 ensure!(found, "{command} is not in {}", self.file.display());
+                Ok(())
+            }
+            SettingsChange::AddFolder { folder } => {
+                // This says what is wrong with it, if anything is.
+                let mut policy =
+                    WorkspacePolicy::new(self.workspace.into(), PermissionMode::ReadOnly)?;
+                let real = policy.add_folder(&folder)?;
+                ensure!(!policy.folders.is_empty(), "it is in this project already");
+                add_folder(&self.file, self.workspace, &real)
+            }
+            SettingsChange::RemoveFolder { folder, everywhere } => {
+                if everywhere {
+                    let mut rest = own_folders(&read(&self.file)?);
+                    rest.retain(|own| *own != folder);
+                    let rest = (!rest.is_empty()).then(|| Array::from_iter(rest).into());
+                    return put(&self.file, "folders", rest);
+                }
+                let added = ProjectFolder {
+                    project: self.workspace.into(),
+                    folder: folder.into(),
+                };
+                let found = HarnessConfig::remove_project_folder(&self.file, &added)?;
+                ensure!(found, "it is not in {}", self.file.display());
                 Ok(())
             }
             SettingsChange::TurnSkill { name, on } => {
@@ -668,6 +730,22 @@ fn to_json(item: &Item) -> Option<Value> {
 }
 
 /// The names in a list, which can be written as `[[list]]` or as `list = [{ … }]`.
+/// Those for all projects.
+fn own_folders(doc: &DocumentMut) -> Vec<String> {
+    let list = doc.get("folders").and_then(Item::as_array);
+    let texts = list.into_iter().flatten().filter_map(|dir| dir.as_str());
+    texts.map(str::to_string).collect()
+}
+
+/// Lets all sessions of a project work in another folder too.
+pub fn add_folder(file: &Path, project: &Path, folder: &Path) -> Result<()> {
+    let added = ProjectFolder {
+        project: project.into(),
+        folder: folder.into(),
+    };
+    HarnessConfig::add_project_folder(file, &added)
+}
+
 fn names_in(doc: &DocumentMut, list: &str, key: &str) -> Vec<String> {
     let Some(item) = doc.get(list) else {
         return Vec::new();
@@ -687,7 +765,10 @@ fn set(file: &Path, name: &str, value: Option<Value>) -> Result<()> {
     let (_, kind) = known.with_context(|| format!("there is no setting {name}"))?;
     let value = value.map(|value| to_toml(kind, &value)).transpose();
     let value = value.with_context(|| format!("this does not work for {name}"))?;
+    put(file, name, value)
+}
 
+fn put(file: &Path, name: &str, value: Option<toml_edit::Value>) -> Result<()> {
     let mut doc = read(file)?;
     let (table, key) = match name.split_once('.') {
         Some((table, key)) => {

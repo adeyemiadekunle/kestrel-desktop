@@ -10,6 +10,7 @@ const saved = (id: string, hoursAgo: number): SessionListItem => ({
   model: "m",
   turns: 1,
   isCopy: false,
+  isPinned: false,
   modifiedAt: now.getTime() / 1000 - hoursAgo * 3600,
 });
 const view = (sessionId: string, title: string | null, items: unknown[] = []) =>
@@ -37,5 +38,8 @@ it("groups sessions by age, and adds open ones that are not saved yet", () => {
     ["Older", ["Task d"]],
   ]);
   expect(sessionGroups([saved("a", 1)], state, "/p", "task", now)).toEqual([]);
+  const pinned = { ...saved("d", 900), isPinned: true };
+  const withPinned = sessionGroups([saved("b", 10), pinned], EMPTY_DESK, "/p", "", now);
+  expect(withPinned.map((group) => [group.label, group.rows.length])).toEqual([["Pinned", 1], ["Yesterday", 1]]);
   expect(sessionGroups([saved("a", 1)], state, "/p", "RENAM", now)).toHaveLength(1);
 });

@@ -44,6 +44,23 @@ pub trait EngineBackend: Send + Sync {
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession>;
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession>;
     fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()>;
+    /// Keeps a session at the top of the list, or no longer.
+    fn pin_session(&self, workspace: &Path, session_id: &str, on: bool) -> Result<()>;
+    /// Takes a session out of the list, or brings it back. An open one is closed.
+    fn archive_session(&self, workspace: &Path, session_id: &str, on: bool) -> Result<()>;
+    fn archived_sessions(&self, workspace: &Path) -> Result<Vec<SessionListItem>>;
+    fn delete_session(&self, workspace: &Path, session_id: &str) -> Result<()>;
+    /// Moves a session to another project, and returns its ID there.
+    fn move_session(&self, workspace: &Path, session_id: &str, to: &Path) -> Result<String>;
+    /// Lets a session work in another folder too, or all sessions of its project.
+    fn add_folder(
+        &self,
+        session_id: &str,
+        folder: &Path,
+        for_project: bool,
+    ) -> Result<SessionSnapshot>;
+    /// Takes a folder away again that was added to this session.
+    fn remove_folder(&self, session_id: &str, folder: &Path) -> Result<SessionSnapshot>;
     fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()>;
     fn export_session(&self, session_id: &str, to: &Path) -> Result<()>;
     fn usage_report(&self, days: u32) -> Result<UsageReport>;
@@ -241,6 +258,7 @@ impl EmbeddedKestrelBackend {
         // undo a turn after a restart.
         inner.save_each_step = true;
         inner.undo_dir = kestrel::undo_store::default_dir();
+        inner.folder_store = Some(Default::default());
         if let Some(earlier) = earlier {
             inner.resume(earlier);
         }
@@ -292,6 +310,19 @@ impl EmbeddedKestrelBackend {
     }
 }
 
+fn list_item(session: kestrel::session::SessionInfo) -> SessionListItem {
+    let modified = session.modified.duration_since(std::time::UNIX_EPOCH);
+    SessionListItem {
+        id: session.id,
+        title: session.title,
+        model: session.model,
+        turns: session.turns,
+        is_copy: session.is_copy,
+        is_pinned: session.pinned,
+        modified_at: modified.unwrap_or_default().as_secs(),
+    }
+}
+
 fn opened(session: &ManagedSession) -> OpenedSession {
     session.touch();
     OpenedSession {
@@ -311,17 +342,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn open_workspace(&self, path: &Path) -> Result<WorkspaceSummary> {
         let folder = canonical(path)?;
         let name = folder.file_name().map(|name| name.to_string_lossy().into());
-        let sessions = Session::overview(&folder)?.into_iter().map(|s| {
-            let modified = s.modified.duration_since(std::time::UNIX_EPOCH);
-            SessionListItem {
-                id: s.id,
-                title: s.title,
-                model: s.model,
-                turns: s.turns,
-                is_copy: s.is_copy,
-                modified_at: modified.unwrap_or_default().as_secs(),
-            }
-        });
+        let sessions = Session::overview(&folder)?.into_iter().map(list_item);
         Ok(WorkspaceSummary {
             path: folder.display().to_string(),
             name: name.unwrap_or_else(|| folder.display().to_string()),
@@ -402,10 +423,73 @@ impl EngineBackend for EmbeddedKestrelBackend {
             session.with_agent(|agent| agent.save_session(Some(name)))?;
             return Ok(());
         }
-        let mut session = Session::find(&canonical(workspace)?, session_id)?;
-        session.name = Some(name.into());
-        session.save()?;
+        Session::set_name(&canonical(workspace)?, session_id, name)?;
         Ok(())
+    }
+
+    fn pin_session(&self, workspace: &Path, session_id: &str, on: bool) -> Result<()> {
+        if let Ok(session) = self.session(session_id) {
+            session.with_agent(|agent| agent.inner_mut().pin_session("", on))?;
+            return Ok(());
+        }
+        Session::set_pinned(&canonical(workspace)?, session_id, on)
+    }
+
+    fn archive_session(&self, workspace: &Path, session_id: &str, on: bool) -> Result<()> {
+        let folder = canonical(workspace)?;
+        self.close(&folder, session_id)?;
+        Session::set_archived(&folder, session_id, on)
+    }
+
+    fn archived_sessions(&self, workspace: &Path) -> Result<Vec<SessionListItem>> {
+        let archived = Session::archived(&canonical(workspace)?)?;
+        Ok(archived.into_iter().map(list_item).collect())
+    }
+
+    fn delete_session(&self, workspace: &Path, session_id: &str) -> Result<()> {
+        let folder = canonical(workspace)?;
+        self.close(&folder, session_id)?;
+        Session::delete(&folder, session_id)
+    }
+
+    fn move_session(&self, workspace: &Path, session_id: &str, to: &Path) -> Result<String> {
+        let folder = canonical(workspace)?;
+        let to = canonical(to)?;
+        self.close(&folder, session_id)?;
+        Session::move_to(&folder, session_id, &to)
+    }
+
+    fn add_folder(
+        &self,
+        session_id: &str,
+        folder: &Path,
+        for_project: bool,
+    ) -> Result<SessionSnapshot> {
+        let session = self.session(session_id)?;
+        session.with_agent(|agent| {
+            let agent = agent.inner_mut();
+            let real = agent.add_folder(folder)?;
+            if for_project {
+                let file = self.settings_file(&session.workspace);
+                settings::add_folder(&file, &session.workspace, &real)?;
+                agent.leave_folder_to_settings(&real);
+            }
+            Ok(())
+        })?;
+        if for_project {
+            self.settings_changed();
+            self.renew_if_stale(&session)?;
+        }
+        Ok(session.snapshot())
+    }
+
+    fn remove_folder(&self, session_id: &str, folder: &Path) -> Result<SessionSnapshot> {
+        let session = self.session(session_id)?;
+        session.with_agent(|agent| {
+            agent.inner_mut().remove_folder(folder);
+            Ok(())
+        })?;
+        Ok(session.snapshot())
     }
 
     fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()> {
@@ -682,6 +766,30 @@ impl EmbeddedKestrelBackend {
         })
     }
 
+    /// Closes a session, if it is open and nothing goes on in it, and waits until its file is free.
+    fn close(&self, workspace: &Path, id: &str) -> Result<()> {
+        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let open = self.sessions().get(id).cloned();
+        if let Some(session) = &open {
+            ensure!(
+                !session.is_running(),
+                "Kestrel is still working in this session. Stop it, or wait until it is done."
+            );
+            ensure!(
+                !session.has_background_work(),
+                "A command of this session still runs in the background. Stop it first."
+            );
+            self.sessions().remove(id);
+        }
+        drop(open);
+        // Its MCP servers may take a moment to end, and something may still read from it.
+        let start = Instant::now();
+        while Session::is_open(workspace, id) && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
     /// Open sessions follow the new settings the next time they are used.
     fn settings_changed(&self) {
         for session in self.sessions().values() {
@@ -698,7 +806,7 @@ impl EmbeddedKestrelBackend {
     }
 
     fn renew(&self, session: &ManagedSession) -> Result<()> {
-        let earlier = (!session.is_blank())
+        let earlier = (!session.is_empty())
             .then(|| Session::find(&session.workspace, &session.id))
             .transpose()?;
         let (agent, model) = self.build(&session.workspace, earlier)?;
