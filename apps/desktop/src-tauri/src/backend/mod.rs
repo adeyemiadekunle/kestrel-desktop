@@ -522,19 +522,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot> {
         let session = self.session(session_id)?;
-        let (diff, diff_note) = match project::changes(&session.workspace) {
-            Ok(Some(changes)) => (changes.diff, changes.note),
-            Ok(None) => {
-                let changes = session.checkpoints().changes_of_last_turn();
-                let diff = project::changes_of_turn(&session.workspace, &changes);
-                let note = "This folder is not under Git, so only the last turn is shown.";
-                (diff, Some(note.into()))
-            }
-            Err(e) => (String::new(), Some(format!("{e:#}"))),
-        };
+        let of_turn = session.checkpoints().changes_of_last_turn();
+        let changes = project::all_changes(&session.workspace, &session.folders(), &of_turn);
         Ok(InspectorSnapshot {
-            diff,
-            diff_note,
+            diff: changes.diff,
+            diff_note: changes.note,
             details: session.details(),
         })
     }
@@ -553,7 +545,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
     }
 
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile> {
-        project::read_file(&canonical(workspace)?, file)
+        let workspace = canonical(workspace)?;
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        let here = sessions.iter().filter(|s| s.workspace == workspace);
+        let folders: Vec<_> = here.flat_map(|session| session.folders()).collect();
+        project::read_file(&workspace, &folders, file)
     }
 
     fn open_interactions(&self) -> OpenInteractions {

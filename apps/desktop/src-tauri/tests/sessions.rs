@@ -931,3 +931,53 @@ fn background_tasks_show_while_a_turn_runs_and_can_be_stopped() {
         "{asked}"
     );
 }
+
+#[test]
+fn works_in_other_folders_that_the_user_names() {
+    let other = tempfile::tempdir().unwrap();
+    let other = kestrel::paths::PathExt::canonical(other.path()).unwrap();
+    let file = other.join("a.txt");
+    let path = file.display().to_string();
+    let wanted = path.clone();
+    let desk = desk("", move |request| {
+        if last_message(request)["role"] == "tool" || !last_words(request).starts_with("write") {
+            return say("ok");
+        }
+        call("write_file", json!({ "path": wanted, "content": "new\n" }))
+    });
+    let session = desk.new_session();
+    let id = &session.session_id;
+    let read = |file: &str| desk.backend.read_file(desk.project.path(), file);
+    let folders = |value: Value| {
+        change(
+            &desk,
+            json!({ "type": "set", "name": "folders", "value": value }),
+        )
+        .unwrap();
+        desk.backend.renew_session(id).unwrap().snapshot
+    };
+    assert!(read("a.txt").is_err());
+    folders(json!([other]));
+
+    desk.send(&session, "write");
+    let request = desk.wait("approval")["requestId"].as_u64().unwrap();
+    assert!(desk
+        .backend
+        .resolve_approval(request, ApprovalChoice::AllowOnce));
+    desk.wait("idle");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+    let shown = desk.backend.inspector(id).unwrap();
+    assert!(
+        shown.diff.contains(&path.replace('\\', "/")),
+        "{}",
+        shown.diff
+    );
+    assert!(read(&path).is_ok());
+
+    // Without the setting, the folder is closed again, and the session says how to go on there.
+    let now = folders(Value::Null);
+    assert!(read(&path).is_err());
+    let notes = now.notes.join("\n");
+    assert!(notes.contains("Settings, under Permissions"), "{notes}");
+    assert!(!notes.contains("/add-dir"), "{notes}");
+}

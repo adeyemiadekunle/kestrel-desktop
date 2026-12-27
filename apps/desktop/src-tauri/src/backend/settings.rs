@@ -57,6 +57,7 @@ const SETTINGS: &[(&str, Kind)] = &[
         "sandbox_mode",
         Kind::OneOf(&["auto", "os-enforced", "env-scrub", "none"]),
     ),
+    ("folders", Kind::List),
     ("sandbox_localhost", Kind::Switch),
     ("sandbox_writable", Kind::List),
     ("sandbox_readable", Kind::List),
