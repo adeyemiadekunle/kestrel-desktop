@@ -211,11 +211,13 @@ mod tests {
     fn program(text: &str) -> (tempfile::TempDir, GitHub) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("gh");
-        std::fs::write(
-            &path,
-            format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{text}\n"),
-        )
-        .unwrap();
+        let draft = folder.path().join("draft");
+        let text = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{text}\n");
+        std::fs::write(&draft, text).unwrap();
+        // Linux starts no program that is open for writing. If this process wrote it, one that
+        // another test starts at the same moment could still have it open.
+        let copied = Command::new("cp").args([&draft, &path]).status();
+        assert!(copied.unwrap().success());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         (folder, GitHub::new(path))
     }

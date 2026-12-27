@@ -2134,8 +2134,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code"
-version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed5a0d91dc188d947624f65caf7228965933d37fa72c86c0b97c0915d583f5cc"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2164,8 +2165,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code-core"
-version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d38e7c4e5929792a0c5931e82ab4e5d56de054aff3431d3626711fcb1363a599"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -2196,8 +2198,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-sdk"
-version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f92349635cc410d1e653888b5dfa794b4de203cc8a9a1e78ec065dc14b8b5bea"
 dependencies = [
  "anyhow",
  "kestrel-code",

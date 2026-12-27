@@ -41,6 +41,8 @@
     "category": "DeveloperTool",
     "shortDescription": "A coding agent for your projects",
     "copyright": "Kestrel Contributors",
-    "license": "MIT"
+    "license": "MIT",
+    "homepage": "https://kunemi-group.github.io/kestrel/",
+    "macOS": { "signingIdentity": "-" }
   }
 }
