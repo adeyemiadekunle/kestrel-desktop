@@ -41,7 +41,7 @@ export function PageView({ page, isCovered, onAddress, onMoved, onOpenOutside }:
   return (
     <div className="flex h-full flex-col">
       <form
-        className="flex shrink-0 items-center gap-0.5 px-2 py-1.5"
+        className="k-pane-head gap-0.5! px-2!"
         onSubmit={(e) => {
           e.preventDefault();
           const url = addressOf(typed ?? page.url);
@@ -64,7 +64,7 @@ export function PageView({ page, isCovered, onAddress, onMoved, onOpenOutside }:
         </IconButton>
         <input
           aria-label="Address"
-          className="k-field mx-1 min-w-0 flex-1"
+          className="k-field k-field-quiet mx-1 min-h-[28px]! min-w-0 flex-1 py-[3px]!"
           spellCheck={false}
           value={typed ?? page.url}
           onFocus={(e) => e.target.select()}
@@ -123,9 +123,9 @@ function Opening({ url, onAgain }: { url: string; onAgain: () => void }) {
     const timer = window.setTimeout(() => setIsLate(true), 5000);
     return () => window.clearTimeout(timer);
   }, [isLate]);
-  if (!isLate) return <p className="p-4 text-k-muted">Opening {hostOf(url)}</p>;
+  if (!isLate) return <p className="p-[16px] text-k-muted">Opening {hostOf(url)}</p>;
   return (
-    <div className="flex flex-col items-start gap-3 p-4">
+    <div className="flex flex-col items-start gap-3 p-[16px]">
       <p>{hostOf(url)} has not answered.</p>
       <Button
         size="sm"

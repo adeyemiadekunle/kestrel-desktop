@@ -7,9 +7,8 @@ import {
   IconButton,
   QuestionCard,
 } from "@kestrel-code/ui/react";
-import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ChatView, type Own } from "./components/ChatView";
-import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
 import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
@@ -27,6 +26,7 @@ import { FirstMessage, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
 import { errorText, isMac } from "./lib/names";
+import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
 import { loadProjects, saveProjects } from "./lib/projects";
@@ -42,8 +42,8 @@ import type {
 } from "./types";
 
 type Overlay =
-  | { kind: "palette" }
-  | { kind: "settings"; section: SettingsSection; wanted?: string }
+  | { kind: "model" }
+  | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
   | null;
@@ -135,7 +135,7 @@ export function App() {
   }, [readModels, dispatch]);
 
   // Only once the user looks for a model, as each provider is asked with the key of the user.
-  const isChoosing = overlay?.kind === "palette";
+  const isChoosing = overlay?.kind === "model";
   useEffect(() => {
     if (!isChoosing) return;
     let isLate = false;
@@ -192,7 +192,7 @@ export function App() {
   // Shortcuts that work wherever the focus is.
   const shortcuts = useRef<Record<string, () => void>>({});
   shortcuts.current = {
-    k: () => view && setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
+    k: () => view && setOverlay((now) => (now?.kind === "model" ? null : { kind: "model" })),
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
     t: () => openInPanel({ kind: "new" }),
@@ -248,6 +248,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [activeId, steps, running, readInspector]);
   const details = inspector?.id === activeId ? inspector.data : null;
+  const commands = useMemo(() => allCommands(details), [details]);
 
   // Commands in the background. They end by themselves, so they are looked at now and then.
   const tasks = background?.id === activeId ? background.tasks : NO_TASKS;
@@ -458,11 +459,89 @@ export function App() {
   };
   const approval = state.approvals.find((ask) => ask.sessionId === activeId);
   const question = state.questions.find((ask) => ask.sessionId === activeId);
+  const carryOut = async ({ name, argument }: OwnCommand) => {
+    if (!view || !activeId || !activePath) return;
+    const say = (text: string) => dispatch({ type: "note", sessionId: activeId, text });
+    const settings = (section: SettingsSection) => setOverlay({ kind: "settings", section });
+    const session = menuSession(view);
+    switch (name) {
+      case "diff":
+        return openInPanel({ kind: "changes" });
+      case "tasks":
+        return openInPanel({ kind: "tasks" });
+      case "tokens":
+      case "usage":
+        return openInPanel({ kind: "context" });
+      case "undo":
+        return undo();
+      case "redo": {
+        const files = await attempt(api.redoTurn(activeId));
+        if (!files) return;
+        say(files.length > 0 ? `Brought back: ${files.join(", ")}.` : "Nothing to bring back.");
+        return void readInspector(activeId);
+      }
+      case "compact":
+        if (view.snapshot.turnsCompleted === 0) return say("There is nothing to summarize yet.");
+        return void attempt(api.compactSession(activeId, argument || null));
+      case "copy": {
+        const isCode = argument === "code";
+        const text = lastReply(view.items, isCode);
+        if (text === null) return say(isCode ? "The last reply has no code." : "There is no reply yet.");
+        const isDone = await attempt(navigator.clipboard.writeText(text).then(() => true));
+        return isDone && say(isCode ? "Copied the last code." : "Copied the last reply.");
+      }
+      case "plan":
+        return say(lastPlan(view.items) ?? "There is no plan at the moment.");
+      case "thinking":
+        return say("This model has no levels of thinking to choose from.");
+      case "rewind": {
+        const last = view.items.findLast((item): item is Own => item.kind === "user");
+        return last ? askToGoBack(last) : say("There is no message to go back to yet.");
+      }
+      case "clear":
+        return void newSession(activePath);
+      case "resume":
+        return document.getElementById("find-session")?.focus();
+      case "rename":
+        if (session.isSaved && argument) return rename(session, argument);
+      // falls through
+      case "pin":
+      case "fork":
+      case "archive":
+      case "export":
+        return session.isSaved ? act(session, name) : say("Nothing has been said in this session yet.");
+      case "add-dir":
+        if (!argument) return addFolder(session, false);
+        return change(api.addFolder(activeId, argument, false));
+      case "remove-dir":
+        return act(session, "folders");
+      case "theme": {
+        const wanted = argument.toLowerCase();
+        if (wanted === "light" || wanted === "dark" || wanted === "system") return setTheme(wanted);
+        return settings("general");
+      }
+      case "limit":
+        return settings("general");
+      case "memory":
+        return settings("memory");
+      case "skills":
+        return settings("skills");
+      case "plugins":
+        return settings("integrations");
+      case "agents":
+        return settings("data");
+      case "models":
+      case "login":
+        return settings("models");
+    }
+  };
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
-  const connect = useCallback((wanted?: string) => {
-    setOverlay({ kind: "settings", section: "models", wanted });
-  }, []);
-  const openModels = useCallback(() => connect(), [connect]);
+  const openModels = useCallback(() => setOverlay({ kind: "settings", section: "models" }), []);
+  const chooseModel = useCallback(
+    (isChoosing: boolean) =>
+      setOverlay((now) => (isChoosing ? { kind: "model" } : now?.kind === "model" ? null : now)),
+    [],
+  );
   const searchSessions = useCallback(
     (words: string) => (activePath ? api.searchSessions(activePath, words) : Promise.resolve([])),
     [activePath],
@@ -527,7 +606,7 @@ export function App() {
         />
       )}
       {projects.length > 0 && (
-        <main className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-k-lg bg-k-surface shadow-k-sm">
+        <main className="relative flex min-w-0 flex-1 overflow-hidden border-l border-k-border bg-k-surface">
           <div className="relative flex min-w-0 flex-1 flex-col">
             {failures}
             <SessionHeader
@@ -561,7 +640,7 @@ export function App() {
                 ) : (
                   <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
                 )}
-                <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-8 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[760px]" aria-live="polite">
+                <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
                   {snapshot.untrustedSettings.length > 0 && (
                     <div className="k-notice">
                       <p>
@@ -598,7 +677,8 @@ export function App() {
                   key={wentBack}
                   view={view}
                   draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
-                  commands={details?.commands ?? []}
+                  commands={commands}
+                  onCommand={(command) => void carryOut(command)}
                   cannotSee={model?.supportsVision === false}
                   onDraft={setDraft}
                   onLookupFiles={lookupFiles}
@@ -609,7 +689,12 @@ export function App() {
                   onThinkingChange={(level) =>
                     void change(api.setThinkingLevel(snapshot.sessionId, level))
                   }
-                  onChooseModel={() => setOverlay({ kind: "palette" })}
+                  models={models}
+                  otherModels={otherModels}
+                  isChoosingModel={isChoosing}
+                  onChoosingModel={chooseModel}
+                  onModelChange={(model) => void change(api.switchModel(snapshot.sessionId, model))}
+                  onConnect={openModels}
                   onShowContext={() => openInPanel({ kind: "context" })}
                   runningTasks={runningTasks}
                   onShowTasks={() => openInPanel({ kind: "tasks" })}
@@ -648,7 +733,6 @@ export function App() {
           onTheme={setTheme}
           providers={providers}
           models={models}
-          wanted={overlay.wanted ?? null}
           onConnected={readModels}
           problems={[...(details?.mcpProblems ?? []), ...(snapshot?.notes ?? [])]}
           onChanged={() => {
@@ -705,18 +789,6 @@ export function App() {
         <GoBackDialog
           onGoBack={(keepFiles) => void goBack(overlay.item, overlay.number, keepFiles)}
           onClose={() => setOverlay(null)}
-        />
-      )}
-      {overlay?.kind === "palette" && snapshot && (
-        <CommandPalette
-          models={models}
-          others={otherModels}
-          commands={details?.commands ?? []}
-          activeModel={snapshot.nextModel ?? snapshot.model}
-          onClose={() => setOverlay(null)}
-          onSelectModel={(spec) => void change(api.switchModel(snapshot.sessionId, spec))}
-          onNeedsKey={connect}
-          onSelectCommand={(name) => setDraft({ ...EMPTY_DRAFT, text: `/${name} ` })}
         />
       )}
     </div>

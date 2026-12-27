@@ -77,7 +77,7 @@ function GitHub({ work }: PanelProps) {
           <Row
             key="github"
             title={status?.state === "signedIn" ? status.name || "Signed in" : "Issues and pull requests"}
-            badge={status?.state === "signedIn" && <Badge tone="good">connected</Badge>}
+            badge={status?.state === "signedIn" && <span className="text-k-small text-k-good">Connected</span>}
             actions={
               <>
                 {status?.state === "missing" && (

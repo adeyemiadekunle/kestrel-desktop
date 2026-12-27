@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ThoughtIcon } from "./icons.js";
+import { ChevronIcon, ThoughtIcon } from "./icons.js";
 
 export interface ThinkingBlockProps {
   text: string;
@@ -23,6 +23,7 @@ export function ThinkingBlock({ text, streaming = false, defaultOpen = false }: 
           <ThoughtIcon />
         </span>
         <span className="k-step-title">{streaming ? "Thinking" : "Thought about it"}</span>
+        <ChevronIcon open={open} />
       </button>
       {open && (
         <div className="k-step-body k-step-thought k-scroll" tabIndex={0}>

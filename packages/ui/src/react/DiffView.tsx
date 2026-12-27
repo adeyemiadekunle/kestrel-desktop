@@ -4,22 +4,31 @@ import { type DiffFile, type DiffLine, parseUnifiedDiff } from "../core/diff.js"
 import { Badge } from "./Badge.js";
 import { IconButton } from "./Button.js";
 import { ChevronIcon, OpenIcon } from "./icons.js";
+import { FilePath } from "./FilePath.js";
+import { LineCount } from "./Trail.js";
 
 export interface DiffViewProps {
   diff: string;
   emptyLabel?: string;
   /** Adds a button to each file that is there, for opening it. */
   onOpen?: (path: string) => void;
+  /** Shown at the end of the line that sums up the changes. */
+  actions?: React.ReactNode;
 }
 
 /** Longer files start closed, and show a part at a time. */
 const LONG = 400;
 
-export function DiffView({ diff, emptyLabel = "No file changes.", onOpen }: DiffViewProps) {
-  const { files } = useMemo(() => parseUnifiedDiff(diff), [diff]);
+export function DiffView({ diff, emptyLabel = "No file changes.", onOpen, actions }: DiffViewProps) {
+  const { files, totalAdditions, totalDeletions } = useMemo(() => parseUnifiedDiff(diff), [diff]);
   if (files.length === 0) return <p className="k-diff-empty">{emptyLabel}</p>;
   return (
     <div className="k-diff">
+      <div className="k-pane-head">
+        <span>{files.length === 1 ? "1 file" : `${files.length} files`}</span>
+        <LineCount added={totalAdditions} removed={totalDeletions} />
+        <span className="k-pane-actions">{actions}</span>
+      </div>
       {files.map((file, index) => (
         <FileChanges key={`${file.path}:${index}`} file={file} onOpen={onOpen} />
       ))}
@@ -30,7 +39,6 @@ export function DiffView({ diff, emptyLabel = "No file changes.", onOpen }: Diff
 function FileChanges({ file, onOpen }: { file: DiffFile } & Pick<DiffViewProps, "onOpen">) {
   const [open, setOpen] = useState(file.lines.length <= LONG);
   const [shown, setShown] = useState(LONG);
-  const at = file.path.lastIndexOf("/") + 1;
   const left = file.lines.length - shown;
   return (
     <section className="k-file">
@@ -43,15 +51,11 @@ function FileChanges({ file, onOpen }: { file: DiffFile } & Pick<DiffViewProps, 
           title={file.oldPath ? `${file.oldPath}, now ${file.path}` : file.path}
         >
           <ChevronIcon open={open} />
-          <span className="k-file-path">
-            {file.path.slice(at)}
-            {at > 0 && <span className="k-file-folder"> {file.path.slice(0, at - 1)}</span>}
-          </span>
+          <FilePath path={file.path} />
           {file.status !== "changed" && (
             <Badge tone={file.status === "deleted" ? "bad" : "slate"}>{file.status}</Badge>
           )}
-          {file.additions > 0 && <span className="k-count-add">+{file.additions}</span>}
-          {file.deletions > 0 && <span className="k-count-del">−{file.deletions}</span>}
+          <LineCount added={file.additions} removed={file.deletions} />
         </button>
         {onOpen && file.status !== "deleted" && (
           <IconButton label={`Open ${file.path}`} onClick={() => onOpen(file.path)}>

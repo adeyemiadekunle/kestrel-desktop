@@ -1,14 +1,17 @@
 import { clsx } from "clsx";
 import React, { useState } from "react";
 import { formatDuration } from "../core/brand.js";
-import { StepIcon } from "./icons.js";
+import { ChevronIcon, StepIcon } from "./icons.js";
 
 export interface ToolCardProps {
   /** The name of the tool. Shown if there is no `title`. */
   name: string;
   /** What the step does, in words, such as "Read `src/lib.rs`". */
   title?: React.ReactNode;
+  /** `null` for a step that stands alone, and not on a trail. */
   icon?: React.ReactNode;
+  /** What came of it, such as how many lines changed. */
+  note?: React.ReactNode;
   status: "running" | "ok" | "error";
   durationMs?: number;
   argumentsText?: string;
@@ -23,6 +26,7 @@ export function ToolCard({
   name,
   title = name,
   icon = <StepIcon />,
+  note,
   status,
   durationMs,
   argumentsText,
@@ -34,8 +38,9 @@ export function ToolCard({
   const hasMore = Boolean(argumentsText || outputText || children);
   const head = (
     <>
-      <span className="k-step-icon">{icon}</span>
+      {icon && <span className="k-step-icon">{icon}</span>}
       <span className="k-step-title">{title}</span>
+      {note}
       {status === "error" ? (
         <span className="k-step-state k-step-state-bad">Failed</span>
       ) : (
@@ -55,6 +60,7 @@ export function ToolCard({
           onClick={() => setOpen(!open)}
         >
           {head}
+          <ChevronIcon open={open} />
         </button>
       ) : (
         <div className="k-step-head">{head}</div>

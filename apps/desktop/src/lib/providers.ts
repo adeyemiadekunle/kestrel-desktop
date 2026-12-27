@@ -1,4 +1,6 @@
 import type { ModelCatalogItem } from "../types";
+import { modelName } from "./names";
+import { rank } from "./suggest";
 
 interface Provider {
   name: string;
@@ -56,4 +58,35 @@ export function withOthers(
 ): ModelCatalogItem[] {
   const specs = new Set(known.map((model) => model.spec));
   return [...known, ...others.filter((model) => !specs.has(model.spec))];
+}
+
+/**
+ * The models that can be used right away, those of one provider together. The provider with the best
+ * match comes first.
+ */
+export function modelsToChoose(
+  known: ModelCatalogItem[],
+  others: Record<string, ModelCatalogItem[]>,
+  query: string,
+): ModelCatalogItem[] {
+  const typed = query.trim();
+  // Ollama has only what the user has put there.
+  const more = typed ? Object.values(others).flat() : (others.ollama ?? []);
+  const usable = withOthers(known, more).filter((model) => model.hasCredentials);
+  const found = rank(usable, typed, (m) => [
+    modelName(m.spec),
+    m.spec,
+    m.choice,
+    providerName(m.provider),
+    m.notes,
+  ]);
+  const [provider, ...name] = typed.split("/");
+  const isWhole = /^[\w.-]+\/\S+$/.test(typed) && name.join("") !== "";
+  const sameProvider = usable.find((model) => model.provider === provider);
+  if (isWhole && sameProvider && !usable.some((model) => model.spec === typed)) {
+    // A name that is on no list, such as that of a new model.
+    found.push({ ...sameProvider, spec: typed, choice: typed, contextWindow: 0, notes: "" });
+  }
+  const order = [...new Set(found.map((model) => model.provider))];
+  return order.flatMap((id) => found.filter((model) => model.provider === id));
 }

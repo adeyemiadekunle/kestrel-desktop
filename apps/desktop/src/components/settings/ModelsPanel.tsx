@@ -10,19 +10,17 @@ import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from
 export interface ModelsPanelProps {
   providers: ProviderAuthStatus[];
   models: ModelCatalogItem[];
-  /** The provider to connect, if the user came for that. */
-  wanted: string | null;
   /** Reads providers and models again. */
   onConnected: () => Promise<void>;
   /** Missing while no project is open, as settings depend on it. */
   panel: PanelProps | null;
 }
 
-export function ModelsPanel({ providers, models, wanted, onConnected, panel }: ModelsPanelProps) {
-  const [open, setOpen] = useState(wanted);
+export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPanelProps) {
+  const [open, setOpen] = useState<string | null>(null);
   const chosen = String(panel?.view.values.default_model.own ?? "");
   const own = panel?.view.models ?? [];
-  const specs = models.map((model) => model.choice);
+  const specs = models.filter((model) => model.hasCredentials).map((model) => model.choice);
   return (
     <>
       <ul className="mb-8 flex flex-col">
@@ -31,7 +29,6 @@ export function ModelsPanel({ providers, models, wanted, onConnected, panel }: M
             key={provider.provider}
             provider={provider}
             isOpen={open === provider.provider}
-            isWanted={wanted === provider.provider}
             onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
             onConnected={onConnected}
           />
@@ -109,7 +106,6 @@ export function ModelsPanel({ providers, models, wanted, onConnected, panel }: M
 interface ProviderProps {
   provider: ProviderAuthStatus;
   isOpen: boolean;
-  isWanted: boolean;
   onToggle: () => void;
   onConnected: () => Promise<void>;
 }
@@ -118,14 +114,14 @@ function Provider(props: ProviderProps) {
   const { provider, isOpen, onToggle } = props;
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   return (
-    <li className="border-b border-k-border py-1">
-      <button type="button" className="k-row min-h-9!" aria-expanded={isOpen} onClick={onToggle}>
-        <Chevron size={14} className="shrink-0 text-k-muted" />
+    <li className="setting py-1">
+      <button type="button" className="k-row -mx-[8px] min-h-9! w-[calc(100%+16px)]!" aria-expanded={isOpen} onClick={onToggle}>
         <span className="flex-1">{providerOf(provider.provider).name}</span>
-        {provider.hasCredentials && <Badge tone="good">connected</Badge>}
+        {provider.hasCredentials && <span className="text-k-small text-k-good">Connected</span>}
+        <Chevron size={14} className="shrink-0 text-k-muted" />
       </button>
       {isOpen && (
-        <div className="pt-1 pb-3 pl-8">
+        <div className="pt-1 pb-3">
           <Access {...props} />
         </div>
       )}
@@ -134,7 +130,7 @@ function Provider(props: ProviderProps) {
 }
 
 /** How the user gets access to a provider, or what they have now. */
-function Access({ provider, isWanted, onConnected }: ProviderProps) {
+function Access({ provider, onConnected }: ProviderProps) {
   const { provider: id, source, isSaved, place, hasCredentials } = provider;
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
@@ -225,7 +221,6 @@ function Access({ provider, isWanted, onConnected }: ProviderProps) {
           }}
         >
           <input
-            data-autofocus={isWanted ? true : undefined}
             type="password"
             autoComplete="off"
             spellCheck={false}

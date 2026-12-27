@@ -1,7 +1,7 @@
 /** The main colours of `tokens.css`, for what cannot read CSS, such as a canvas. */
 export const KESTREL_PALETTE = {
   light: {
-    sky: "#d3e1eb",
+    sky: "#e9f0f5",
     bg: "#f3f7fa",
     surface: "#ffffff",
     ink: "#17232e",
@@ -15,7 +15,7 @@ export const KESTREL_PALETTE = {
     bad: "#b3261e",
   },
   dark: {
-    sky: "#0e1820",
+    sky: "#111b23",
     bg: "#121d26",
     surface: "#16222c",
     ink: "#0b1319",

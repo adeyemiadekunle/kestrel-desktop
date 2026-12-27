@@ -63,6 +63,8 @@
 
 .k-btn-primary { background: var(--k-accent); color: var(--k-accent-ink); }
 .k-btn-primary:hover:not(:disabled) { background: var(--k-accent-hover); }
+/* What cannot be done yet does not call for attention. */
+.k-btn-primary:disabled { background: var(--k-surface-hover); color: var(--k-text-muted); opacity: 1; }
 .k-btn-secondary { background: var(--k-surface); border-color: var(--k-border-strong); }
 .k-btn-secondary:hover:not(:disabled) { background: var(--k-surface-hover); }
 .k-btn-ghost { color: var(--k-text-muted); }
@@ -88,18 +90,16 @@
 }
 .k-field::placeholder { color: var(--k-text-subtle); opacity: 1; }
 .k-field:disabled { opacity: 0.5; }
+/* For looking something up, where a border would be one line too many. */
+.k-field-quiet { border-color: transparent; background: var(--k-surface-hover); }
+.k-field-quiet:focus-visible { outline: none; border-color: var(--k-slate); }
 .k-label { display: grid; gap: 4px; color: var(--k-text-muted); font-size: var(--k-size-small); }
 
-/* A choice from the system's own menu. */
+/* Something that opens a menu, which the arrow at its end says. */
 .k-select { position: relative; display: inline-flex; min-width: 0; }
-.k-select select {
-  appearance: none;
-  max-width: 100%;
-  padding-right: 24px;
-  /* As wide as what is chosen, where the browser can do that. */
-  field-sizing: content;
-  text-overflow: ellipsis;
-}
+.k-select > .k-btn { min-width: 0; max-width: 100%; padding-right: 24px; }
+.k-select > .k-field { padding-right: 26px; text-overflow: ellipsis; }
+.k-select > [aria-expanded="true"].k-btn { background: var(--k-surface-hover); }
 .k-select::after {
   content: "";
   position: absolute;
@@ -112,7 +112,14 @@
   transform: translateY(-75%) rotate(45deg);
   pointer-events: none;
 }
-.k-select option { background: var(--k-surface); color: var(--k-text); }
+
+/* A choice between a few things that can all be seen */
+.k-segmented { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--k-radius-md); background: var(--k-surface-hover); }
+.k-segmented label { position: relative; padding: 4px 12px; border-radius: 6px; color: var(--k-text-muted); font-size: var(--k-size-ui); cursor: pointer; }
+.k-segmented label:hover { color: var(--k-text); }
+.k-segmented label:has(:checked) { background: var(--k-surface); color: var(--k-text); box-shadow: var(--k-shadow-sm); }
+.k-segmented label:has(:focus-visible) { outline: 2px solid var(--k-slate); outline-offset: 1px; }
+.k-segmented input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 
 /* Badges: a word about the state of something. Not a button. */
 .k-badge {
@@ -185,6 +192,10 @@
 .k-row[aria-selected="true"],
 .k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 20%, transparent); }
 .k-row[aria-current="true"] { font-weight: 600; }
+.k-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The list of a field or a button that opens it */
+.k-menu { width: max-content; max-width: min(360px, calc(100vw - 16px)); overflow-y: auto; }
 
 /* On or off */
 .k-switch {
@@ -234,6 +245,20 @@
 .k-tab-panel { min-height: 0; overflow-y: auto; }
 
 /* A name and its value */
+/* The first line of a pane: what it shows, and at its end what can be done with it. */
+.k-pane-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--k-border);
+  color: var(--k-text-muted);
+  font-size: var(--k-size-ui);
+}
+.k-pane-actions { display: flex; flex: none; align-items: center; margin: 0 -4px 0 auto; }
+
 .k-between { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 
 /* Something to know or to decide, across the width of what it is about. */
@@ -271,39 +296,33 @@
 .k-dialog-head h2 { flex: 1; margin: 0; font-size: var(--k-size-title); font-weight: 600; line-height: 1.3; }
 .k-dialog-body { min-height: 0; overflow-y: auto; padding: 4px 20px 20px; }
 
-/* The flight line: what Kestrel did, in order, with the bird at its end while it works. */
-.k-trail { display: grid; gap: 10px; padding-left: 30px; }
+/* The flight line: what Kestrel did, in order. It shows when a group of steps is open. */
+.k-trail { display: grid; gap: 6px; margin: 6px 0 2px; padding-left: 28px; }
 .k-trail > * { position: relative; min-width: 0; }
 /* Each piece of the line leads from one entry to the next, so it ends at the last one. */
 .k-trail > :not(:last-child)::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: -10px;
-  left: -21px;
-  border-left: 1.5px solid var(--k-border);
+  top: 12px;
+  bottom: -18px;
+  left: -19px;
+  border-left: 1px solid var(--k-border);
 }
-.k-trail > :first-child::before { top: 12px; }
-.k-trail > :first-child:not(.k-step)::before { display: none; }
-.k-trail-end { display: flex; align-items: center; min-height: 24px; color: var(--k-text-muted); font-size: var(--k-size-ui); }
-.k-trail-end .k-bird {
-  position: absolute;
-  left: -31px;
-  padding: 2px;
-  background: var(--k-surface);
-  color: var(--k-accent);
-}
+
+/* What Kestrel does right now, with the bird */
+.k-working { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--k-text-muted); font-size: var(--k-size-ui); }
+.k-working .k-bird { color: var(--k-accent); }
 
 /* A step */
 .k-step { font-size: var(--k-size-ui); }
 .k-step-head {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: 100%;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% + 8px);
   min-height: 24px;
-  padding: 2px 4px;
-  margin-left: -4px;
+  padding: 1px 4px;
+  margin: 0 -4px;
   border: 0;
   border-radius: var(--k-radius-sm);
   background: none;
@@ -313,9 +332,11 @@
 }
 button.k-step-head { cursor: pointer; }
 button.k-step-head:hover { color: var(--k-text); }
+.k-step-head > svg { flex-shrink: 0; width: 12px; height: 12px; color: var(--k-text-subtle); }
 .k-step-icon {
   position: absolute;
-  left: -30px;
+  z-index: 1;
+  left: -29px;
   top: 2px;
   display: grid;
   place-items: center;
@@ -324,10 +345,11 @@ button.k-step-head:hover { color: var(--k-text); }
   background: var(--k-surface);
   color: var(--k-slate);
 }
-.k-step-error .k-step-icon, .k-step-state-bad { color: var(--k-bad); }
+.k-step-error > .k-step-head > .k-step-icon, .k-step-state-bad { color: var(--k-bad); }
 .k-step-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-step-title code { color: var(--k-text); font: 0.92em var(--k-font-mono); }
-.k-step-state { margin-left: auto; flex-shrink: 0; font-size: var(--k-size-small); }
+.k-step-state { flex-shrink: 0; }
+.k-step-head :is(.k-count-add, .k-count-del) { font-size: inherit; }
 .k-step-body {
   max-height: 320px;
   margin: 4px 0 2px;
@@ -371,29 +393,31 @@ button.k-step-head:hover { color: var(--k-text); }
 
 /* Changes to files */
 .k-diff-empty { margin: 0; color: var(--k-text-muted); font-size: var(--k-size-ui); }
-.k-diff { display: grid; gap: 12px; }
-.k-file { overflow: hidden; border: 1px solid var(--k-border); border-radius: var(--k-radius-md); }
-.k-file-bar { display: flex; align-items: center; background: var(--k-surface-subtle); }
-.k-file-bar > .k-btn { flex: none; margin-right: 4px; }
+/* One below the other, and the name of a file stays in view for as long as its changes do. */
+.k-file + .k-file { border-top: 1px solid var(--k-border); }
+.k-file-bar { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; padding-right: 12px; background: var(--k-surface); }
+.k-file-bar > .k-btn { flex: none; }
 .k-file-head {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
-  padding: 4px 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px 4px 16px;
   border: 0;
-  background: var(--k-surface-subtle);
+  background: none;
   color: var(--k-text);
-  font: 500 var(--k-size-small) / 1.4 var(--k-font-sans);
+  font: 500 var(--k-size-ui) / 1.4 var(--k-font-sans);
   text-align: left;
   cursor: pointer;
 }
-.k-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-file-path { flex: 1; min-width: 0; overflow: hidden; color: var(--k-text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .k-file-folder { color: var(--k-text-muted); font-weight: 400; }
+.k-count-add, .k-count-del { flex-shrink: 0; font-size: var(--k-size-small); font-variant-numeric: tabular-nums; }
 .k-count-add { color: var(--k-good); }
 .k-count-del { color: var(--k-bad); }
-.k-diff-lines { overflow-x: auto; padding: 4px 0; background: var(--k-surface); font: 12px/1.55 var(--k-font-mono); }
+.k-diff-lines { overflow-x: auto; padding: 0 0 8px; background: var(--k-surface); font: 12px/1.55 var(--k-font-mono); }
 .k-diff-line { display: grid; grid-template-columns: 44px 1fr; }
 .k-diff-ln { padding-right: 10px; color: var(--k-text-subtle); text-align: right; user-select: none; }
 .k-diff-text { padding-right: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -406,11 +430,14 @@ button.k-step-head:hover { color: var(--k-text); }
 .k-diff-gap { height: 1px; margin: 5px 0; background: var(--k-border); }
 
 /* How full the context is */
-.k-meter { display: grid; gap: 6px; }
 .k-meter-track { position: relative; height: 6px; overflow: hidden; border-radius: var(--k-radius-pill); background: var(--k-surface-hover); }
 .k-meter-fill { height: 100%; border-radius: inherit; background: var(--k-slate); transition: width var(--k-med) var(--k-ease); }
 .k-meter-fill-warn { background: var(--k-warn); }
 .k-meter-fill-bad { background: var(--k-bad); }
+.k-ring { flex-shrink: 0; fill: none; stroke: var(--k-slate); stroke-width: 2.5; transform: rotate(-90deg); }
+.k-ring > :first-child { stroke: color-mix(in srgb, var(--k-text-subtle) 30%, transparent); }
+.k-ring-warn { stroke: var(--k-warn); }
+.k-ring-bad { stroke: var(--k-bad); }
 .k-meter-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--k-text-subtle); }
 
 /* Text that a model wrote */

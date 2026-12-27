@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { complete, rank, typingAt } from "./suggest";
+import { complete, rank, startTyping, typingAt } from "./suggest";
 
 it("knows what is being typed at the caret", () => {
   expect(typingAt("/rev", 4)).toMatchObject({ kind: "command", query: "rev" });
@@ -16,6 +16,15 @@ it("completes in the middle of the text", () => {
   expect(next).toBe("look at @src/main.rs please");
   expect(next.slice(caret)).toBe("please");
   expect(complete("/r", typingAt("/r", 2)!, "review")).toEqual(["/review ", 8]);
+});
+
+it("starts a file or a command where suggestions come up for it", () => {
+  for (const [text, caret] of [["", 0], ["look at", 7], ["look at  now", 8]] as const) {
+    const [next, at] = startTyping(text, caret, "file");
+    expect(typingAt(next, at)).toMatchObject({ kind: "file", query: "" });
+  }
+  expect(startTyping("look at", 7, "file")).toEqual(["look at @", 9]);
+  expect(typingAt(...startTyping("", 0, "command"))).toMatchObject({ kind: "command" });
 });
 
 it("puts names that start with the query first", () => {

@@ -39,8 +39,8 @@ export function FirstMessage({ project, onChoose }: {
   onChoose: (text: string) => void;
 }) {
   return (
-    <div className="k-scroll flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-8 pb-6">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3">
+    <div className="k-scroll flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-6 pb-6">
+      <div className="mx-auto flex w-full max-w-[740px] flex-col gap-3">
         <h2 className="text-k-hero leading-tight font-semibold tracking-tight text-balance">
           What should change in {project}?
         </h2>

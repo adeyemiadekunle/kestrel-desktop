@@ -1,0 +1,141 @@
+/** What Kestrel did between two things that it said, on one line. */
+import { type ChatItem, describeStep } from "./desk";
+
+type Step = Extract<ChatItem, { kind: "step" }>;
+/** What Kestrel does, and not what it says. */
+export type Work = Extract<ChatItem, { kind: "step" | "thinking" | "helper" }>;
+export type Part = { kind: "work"; id: number; items: Work[] } | Exclude<ChatItem, Work>;
+
+/** Puts steps together that follow each other. */
+export function partsOf(items: ChatItem[]): Part[] {
+  const parts: Part[] = [];
+  for (const item of items) {
+    if (item.kind !== "step" && item.kind !== "thinking" && item.kind !== "helper") {
+      parts.push(item);
+      continue;
+    }
+    if (item.kind === "thinking" && !item.text.trim()) continue;
+    const last = parts.at(-1);
+    if (last?.kind === "work") last.items.push(item);
+    else parts.push({ kind: "work", id: item.id, items: [item] });
+  }
+  return parts;
+}
+
+export interface Summary {
+  /** Empty if nothing is done yet. */
+  text: string;
+  /** Missing if a step does not say how many lines it changed. */
+  changed?: { added: number; removed: number };
+  failed: number;
+}
+
+const some = (one: string, more: string) => (n: number) => (n === 1 ? one : more.replace("#", String(n)));
+const always = (text: string) => () => text;
+const FILES = some("edited a file", "edited # files");
+const COMMANDS = some("ran a command", "ran # commands");
+const HELPERS = some("asked a helper", "asked # helpers");
+const WORDS: Record<string, (n: number) => string> = {
+  read_file: some("read a file", "read # files"),
+  list_dir: some("looked into a folder", "looked into # folders"),
+  write_file: FILES,
+  edit_file: FILES,
+  apply_patch: FILES,
+  bash: COMMANDS,
+  code_execute: COMMANDS,
+  task_start: some("started a command in the background", "started # commands in the background"),
+  grep_search: always("searched the code"),
+  glob_files: always("searched the code"),
+  web_search: always("searched the web"),
+  web_fetch: some("opened a page", "opened # pages"),
+  subagent: HELPERS,
+  subagents_parallel: always("asked several helpers"),
+  skill_load: some("loaded a skill", "loaded # skills"),
+  memory_save: always("remembered something"),
+  check_edits: always("checked the changes"),
+};
+
+/** Says in a few words what the steps were. Steps that still run are left out. */
+export function summarize(items: Work[], root = ""): Summary {
+  const steps = items.filter((item): item is Step => item.kind === "step" && item.status !== "running");
+  const failed = steps.filter((step) => step.status === "error").length;
+  const kinds = new Map<string, { words: (n: number) => string; things: Set<string> }>();
+  const files = new Set<string>();
+  let changed: Summary["changed"] = { added: 0, removed: 0 };
+  steps.forEach((step, index) => {
+    const isEdit = WORDS[step.name] === FILES;
+    // It changed nothing.
+    if (isEdit && step.status === "error") return;
+    const { verb, target } = describeStep(step.name, step.args, step.status, root);
+    const server = step.name.match(/^mcp__(.+?)__/)?.[1];
+    const words =
+      WORDS[step.name] ??
+      always(server ? `used ${server}` : `${verb[0].toLowerCase()}${verb.slice(1)}`);
+    const key = WORDS[step.name] ? words(1) : words(0);
+    const kind = kinds.get(key) ?? { words, things: new Set() };
+    kinds.set(key, kind);
+    if (isEdit) {
+      const edit = editOf(step, target);
+      for (const file of edit.files) {
+        files.add(file);
+        kind.things.add(file);
+      }
+      changed =
+        changed && edit.lines
+          ? { added: changed.added + edit.lines.added, removed: changed.removed + edit.lines.removed }
+          : undefined;
+    } else {
+      // The same file read twice is one file, but a command that ran twice ran twice.
+      kind.things.add(step.name === "read_file" || step.name === "list_dir" ? target : `${index}`);
+    }
+  });
+  const texts = [...kinds.values()].map(({ words, things }) =>
+    words === FILES && files.size === 1 ? `edited ${nameOf([...files][0])}` : words(things.size),
+  );
+  if (texts.length === 0) {
+    if (failed > 0) return { text: some("A step", "# steps")(failed), failed };
+    const helpers = items.filter((item) => item.kind === "helper").length;
+    if (helpers > 0) return { text: capital(HELPERS(helpers)), failed };
+    const hasThought = items.some((item) => item.kind === "thinking" && !item.open);
+    return { text: hasThought ? "Thought about it" : "", failed };
+  }
+  return { text: capital(texts.join(", ")), changed: files.size > 0 ? changed : undefined, failed };
+}
+
+function nameOf(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The files that a step changed, and how many lines if it says so. */
+function editOf({ name, args }: Step, target: string): { files: string[]; lines?: Summary["changed"] } {
+  if (name === "apply_patch") {
+    const lines = String(args.patch ?? "").split("\n");
+    const files = lines.flatMap((line) => {
+      const [, path] = line.match(/^(?:\+\+\+ (?:b\/)?|\*\*\* (?:Add|Update|Delete) File: )(.+)$/) ?? [];
+      return path && path !== "/dev/null" ? [path.trim()] : [];
+    });
+    const count = (sign: string) =>
+      lines.filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
+    return { files: files.length > 0 ? files : ["files"], lines: { added: count("+"), removed: count("-") } };
+  }
+  const { old_string: before, new_string: after, replace_all: isEverywhere } = args;
+  // How often it was replaced, or what was in the file before, is not known here.
+  if (typeof before !== "string" || typeof after !== "string" || isEverywhere) return { files: [target] };
+  return { files: [target], lines: countEdit(before, after) };
+}
+
+/** How many lines are new and gone, without those around the change that stay as they were. */
+export function countEdit(before: string, after: string): { added: number; removed: number } {
+  const old = before === "" ? [] : before.split("\n");
+  const now = after === "" ? [] : after.split("\n");
+  let start = 0;
+  while (start < old.length && start < now.length && old[start] === now[start]) start += 1;
+  let end = 0;
+  const most = Math.min(old.length, now.length) - start;
+  while (end < most && old[old.length - 1 - end] === now[now.length - 1 - end]) end += 1;
+  return { added: now.length - start - end, removed: old.length - start - end };
+}

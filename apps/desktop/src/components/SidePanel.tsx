@@ -41,8 +41,8 @@ export function SidePanel(props: SidePanelProps) {
   const [width, setWidth] = useWidth();
   const [taskId, setTaskId] = useState<string | null>(null);
   const open = (what: Content, instead?: number) => onPanel({ type: "open", place, what, instead });
-  // These fill the panel, and the others are text with space around it.
-  const isFull = active.kind !== "changes" && active.kind !== "context";
+  // The others scroll parts of what they show.
+  const scrolls = active.kind === "changes" || active.kind === "context";
   return (
     <aside
       aria-label="Side panel"
@@ -55,7 +55,7 @@ export function SidePanel(props: SidePanelProps) {
         role="tabpanel"
         id={`${base}-panel`}
         aria-labelledby={`${base}-${active.id}`}
-        className={`min-h-0 flex-1 ${isFull ? "" : "k-scroll overflow-y-auto p-4"}`}
+        className={`min-h-0 flex-1 ${scrolls ? "k-scroll overflow-y-auto" : ""}`}
       >
         {active.kind === "changes" && (
           <Changes {...props} onOpenFile={(path) => open({ kind: "file", path })} />
@@ -116,6 +116,11 @@ const ICONS: Record<Tab["kind"], LucideIcon> = {
   page: Globe,
 };
 
+/** Names of files and pages are longer than those of the app. */
+function widthOf({ kind }: Tab): number {
+  return kind === "file" || kind === "page" ? 160 : 112;
+}
+
 interface TabStripProps {
   base: string;
   place: string;
@@ -149,8 +154,8 @@ function TabStrip({ base, place, strip, active, onPanel }: TabStripProps) {
         ref={list}
         role="tablist"
         aria-label="Side panel"
-        className="flex min-w-0 flex-1"
-        style={{ maxWidth: strip.tabs.length * 160 }}
+        className="flex min-w-0 flex-1 gap-0.5"
+        style={{ maxWidth: strip.tabs.reduce((sum, tab) => sum + widthOf(tab) + 2, 0) }}
         onKeyDown={onKeyDown}
       >
         {strip.tabs.map((tab) => {
@@ -161,6 +166,7 @@ function TabStrip({ base, place, strip, active, onPanel }: TabStripProps) {
               key={tab.id}
               role="presentation"
               className="panel-tab group"
+              style={{ flexBasis: widthOf(tab) }}
               data-active={tab === active || undefined}
               title={tab.kind === "file" ? tab.path : tab.kind === "page" ? tab.url : undefined}
               draggable

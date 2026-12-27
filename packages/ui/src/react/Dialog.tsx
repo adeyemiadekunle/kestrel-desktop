@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId, useLayoutEffect, useRef } from "react";
 import { CloseIcon } from "./icons.js";
 import { IconButton } from "./Button.js";
 
@@ -18,12 +18,17 @@ export interface DialogProps {
 export function Dialog({ title, onClose, children, bare = false, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  // Before it is painted, and before it is taken away, so that the focus can go back.
+  useLayoutEffect(() => {
     const dialog = ref.current;
+    const before = document.activeElement;
     if (dialog && !dialog.open) dialog.showModal();
     // Without this, the focus would be on the button to close.
     dialog?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      if (document.activeElement === document.body && before instanceof HTMLElement) before.focus();
+    };
   }, []);
   return (
     <dialog

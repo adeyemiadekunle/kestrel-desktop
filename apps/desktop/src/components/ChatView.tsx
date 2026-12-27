@@ -1,5 +1,13 @@
 import { formatDuration } from "@kestrel-code/ui/core";
-import { Button, IconButton, ThinkingBlock, ToolCard, Trail } from "@kestrel-code/ui/react";
+import {
+  Button,
+  IconButton,
+  LineCount,
+  StepGroup,
+  ThinkingBlock,
+  ToolCard,
+  Working,
+} from "@kestrel-code/ui/react";
 import {
   ArrowDown,
   Check,
@@ -19,6 +27,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { type ChatItem, describeStep, type SessionView, type StepWords } from "../lib/desk";
 import { renderSafeMarkdown } from "../lib/markdown";
 import { isAboutKeys } from "../lib/names";
+import { countEdit, partsOf, summarize, type Work } from "../lib/steps";
 import type { PromptImage } from "../types";
 
 export type Own = Extract<ChatItem, { kind: "user" }>;
@@ -33,7 +42,7 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
     else if (last && !last.own) last.work.push(item);
     else runs.push({ id: item.id, work: [item] });
   }
-  // The bird needs a line to hover at.
+  // The bird needs a place.
   if (running && (runs.length === 0 || runs.at(-1)?.own)) runs.push({ id: 0, work: [] });
   return runs;
 }
@@ -49,29 +58,34 @@ export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
   const { ref, isAway, toEnd } = useStickyEnd(items, running);
-  // A step that runs says itself what it does.
   const last = items.at(-1);
-  const isStep = last?.kind === "step" && last.status === "running";
-  const doing = stopping ? "Stopping" : isStep ? "Working" : status || "Working";
+  const step = last?.kind === "step" && last.status === "running" ? last : null;
   const working = running && (
-    <span>
-      {doing}
-      <Elapsed since={since} />
-    </span>
+    <Working>
+      <span className="min-w-0 truncate">
+        {stopping ? "Stopping" : step ? <Title item={step} root={workspace} /> : status || "Working"}
+        <Elapsed since={since} />
+      </span>
+    </Working>
   );
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={ref} className="k-scroll h-full overflow-y-auto px-8 pt-6 pb-8">
-        <div className="can-select mx-auto flex max-w-[760px] flex-col gap-6">
+      <div ref={ref} className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-8">
+        <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
           {runs.map((run, index) =>
             run.own ? (
               <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />
             ) : (
-              <Trail key={run.id} working={index === runs.length - 1 && working}>
-                {run.work.map((item) => (
-                  <Entry key={item.id} item={item} root={workspace} onOpenKeys={onOpenKeys} />
-                ))}
-              </Trail>
+              <div key={run.id} className="reply">
+                {partsOf(run.work).map((part) =>
+                  part.kind === "work" ? (
+                    <Steps key={part.id} items={part.items} root={workspace} />
+                  ) : (
+                    <Entry key={part.id} item={part} onOpenKeys={onOpenKeys} />
+                  ),
+                )}
+                {index === runs.length - 1 && working}
+              </div>
             ),
           )}
         </div>
@@ -167,13 +181,13 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
       {onGoBack && !item.steer && (
         <IconButton
           label="Go back to before this message"
-          className="mt-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          className="mt-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
           onClick={() => onGoBack(item)}
         >
           <Undo2 size={14} />
         </IconButton>
       )}
-      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg bg-k-slate-soft px-4 py-3">
+      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg bg-k-slate-soft px-3.5 py-2">
         <Images images={item.images} />
         {item.text && (
           <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">
@@ -190,28 +204,13 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
 
 interface EntryProps {
   item: ChatItem;
-  root: string;
   onOpenKeys: () => void;
 }
 
-const Entry = memo(function Entry({ item, root, onOpenKeys }: EntryProps) {
+const Entry = memo(function Entry({ item, onOpenKeys }: EntryProps) {
   switch (item.kind) {
     case "text":
       return <Reply text={item.text} open={item.open} />;
-    case "thinking":
-      return <ThinkingBlock text={item.text} streaming={item.open} />;
-    case "step":
-      return <Step item={item} root={root} />;
-    case "helper":
-      return (
-        <ToolCard
-          name={item.role}
-          icon={<Users size={14} />}
-          title={`${item.done ? "A helper is done" : "A helper works"}: ${item.role}`}
-          status={item.done ? "ok" : "running"}
-          outputText={item.steps.join("\n")}
-        />
-      );
     case "note":
       return <p className="text-k-ui text-k-muted whitespace-pre-wrap">{item.text}</p>;
     case "error":
@@ -230,6 +229,43 @@ const Entry = memo(function Entry({ item, root, onOpenKeys }: EntryProps) {
   }
 });
 
+/** One line for all that Kestrel did before it said something. */
+function Steps({ items, root }: { items: Work[]; root: string }) {
+  const { text, changed, failed } = summarize(items, root);
+  // What runs is next to the bird.
+  if (!text) return null;
+  const [only] = items;
+  if (items.length === 1 && only.kind === "step") return <Step item={only} root={root} isAlone />;
+  return (
+    <StepGroup
+      title={text}
+      note={
+        <>
+          {changed && <LineCount {...changed} />}
+          {failed > 0 && <span className="k-step-state k-step-state-bad">{failed} failed</span>}
+        </>
+      }
+    >
+      {items.map((item) =>
+        item.kind === "step" ? (
+          <Step key={item.id} item={item} root={root} />
+        ) : item.kind === "thinking" ? (
+          <ThinkingBlock key={item.id} text={item.text} streaming={item.open} />
+        ) : (
+          <ToolCard
+            key={item.id}
+            name={item.role}
+            icon={<Users size={14} />}
+            title={`${item.done ? "A helper is done" : "A helper works"}: ${item.role}`}
+            status={item.done ? "ok" : "running"}
+            outputText={item.steps.join("\n")}
+          />
+        ),
+      )}
+    </StepGroup>
+  );
+}
+
 const ICONS: Record<StepWords["icon"], LucideIcon> = {
   read: FileText,
   edit: Pencil,
@@ -241,21 +277,33 @@ const ICONS: Record<StepWords["icon"], LucideIcon> = {
   other: Wrench,
 };
 
-function Step({ item, root }: { item: Extract<ChatItem, { kind: "step" }>; root: string }) {
+interface StepProps {
+  item: Extract<ChatItem, { kind: "step" }>;
+  root: string;
+  /** Whether it is the only one, so that no line leads to others. */
+  isAlone?: boolean;
+}
+
+function Title({ item: { name, args, status }, root }: StepProps) {
+  const { verb, target, code } = describeStep(name, args, status, root);
+  return (
+    <>
+      {verb} {code ? <code className="font-mono text-[0.92em]">{target}</code> : target}
+    </>
+  );
+}
+
+function Step({ item, root, isAlone }: StepProps) {
   const { name, args, status, output, durationMs } = item;
-  const { verb, target, code, icon } = describeStep(name, args, status, root);
-  const Icon = ICONS[icon];
+  const Icon = ICONS[describeStep(name, args, status, root).icon];
   const [before, after] = [args.old_string, args.new_string];
   const isEdit = typeof before === "string" && typeof after === "string" && status !== "error";
   return (
     <ToolCard
       name={name}
-      icon={<Icon size={14} />}
-      title={
-        <>
-          {verb} {code ? <code>{target}</code> : target}
-        </>
-      }
+      icon={isAlone ? null : <Icon size={14} />}
+      title={<Title item={item} root={root} />}
+      note={isEdit && !args.replace_all && <LineCount {...countEdit(before, after)} />}
       status={status}
       durationMs={durationMs}
       argumentsText={inputOf(item)}

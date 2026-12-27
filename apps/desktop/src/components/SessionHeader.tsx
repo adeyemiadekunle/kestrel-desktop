@@ -14,13 +14,13 @@ export interface SessionHeaderProps {
 }
 
 export function SessionHeader({ view, panelOpen, onTogglePanel, isMenuOpen, onMenu }: SessionHeaderProps) {
-  if (!view) return <header data-tauri-drag-region className="h-12 shrink-0" />;
+  if (!view) return <header data-tauri-drag-region className="h-[44px] shrink-0" />;
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center gap-1 border-b border-k-border pr-3 pl-5"
+      className="flex h-[44px] shrink-0 items-center gap-1 border-b border-k-border pr-2 pl-4"
     >
-      <h1 data-tauri-drag-region className="min-w-0 truncate text-k-read font-semibold">
+      <h1 data-tauri-drag-region className="min-w-0 truncate font-semibold">
         {titleOf(view)}
       </h1>
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />

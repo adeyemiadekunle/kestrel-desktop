@@ -25,6 +25,14 @@ export function complete(text: string, typing: Typing, choice: string): [string,
   return [text.slice(0, typing.start) + word + space + rest, typing.start + word.length + 1];
 }
 
+/** The text with the sign that makes suggestions come up, and where the caret goes. */
+export function startTyping(text: string, caret: number, kind: Typing["kind"]): [string, number] {
+  if (kind === "command") return ["/", 1];
+  const before = text.slice(0, caret);
+  const sign = before === "" || /\s$/.test(before) ? "@" : " @";
+  return [before + sign + text.slice(caret), caret + sign.length];
+}
+
 /** Those that match, and the ones whose name starts with the query first. */
 export function rank<T>(items: T[], query: string, texts: (item: T) => string[]): T[] {
   const wanted = query.trim().toLowerCase();

@@ -3,8 +3,8 @@
  *
  * The colours of a kestrel, and of the sky it hovers in. Each has one job:
  *
- *   sky      the frame of the window, and what the user says
- *   surface  the sheet on it, where the work is
+ *   sky      what is beside the work: the list of sessions, and that of the settings
+ *   surface  where the work is
  *   accent   the rufous back: the one thing to do next
  *   slate    the blue-grey head: what is chosen, and links
  *   signal   the yellow ring around the eye: Kestrel waits for the user. Nothing else is yellow
@@ -14,7 +14,7 @@
  */
 
 :root {
-  --k-sky: #d3e1eb;
+  --k-sky: #e9f0f5;
   --k-bg: #f3f7fa;
   --k-surface: #ffffff;
   --k-surface-subtle: #f3f7fa;
@@ -96,7 +96,7 @@
 /* Dark, once for the system's setting and once for the user's own choice. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --k-sky: #0e1820;
+    --k-sky: #111b23;
     --k-bg: #121d26;
     --k-surface: #16222c;
     --k-surface-subtle: #1c2a36;
@@ -135,7 +135,7 @@
 }
 
 :root[data-theme="dark"] {
-  --k-sky: #0e1820;
+  --k-sky: #111b23;
   --k-bg: #121d26;
   --k-surface: #16222c;
   --k-surface-subtle: #1c2a36;

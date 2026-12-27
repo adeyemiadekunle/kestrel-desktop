@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelCatalogItem } from "../types";
-import { providerName, withOthers } from "./providers";
+import { modelsToChoose, providerName, withOthers } from "./providers";
 
 const model = (spec: string, notes = ""): ModelCatalogItem => ({
   spec,
@@ -20,6 +20,22 @@ describe("providers", () => {
     const all = withOthers(known, others);
     expect(all.map((m) => m.spec)).toEqual(["grok/grok-4.7", "openai/a", "grok/grok-mini"]);
     expect(all[0].notes).toBe("Fast");
+  });
+
+  it("offers only what is connected, by provider", () => {
+    const known = [
+      model("openai/a"),
+      { ...model("grok/grok-4.7"), hasCredentials: false },
+      model("gemini/g"),
+      model("openai/b"),
+    ];
+    const others = { openai: [model("openai/new-b")], ollama: [model("ollama/mine")] };
+    const specs = (query: string) => modelsToChoose(known, others, query).map((m) => m.spec);
+    expect(specs("")).toEqual(["openai/a", "openai/b", "gemini/g", "ollama/mine"]);
+    expect(specs("b")).toEqual(["openai/b", "openai/new-b"]);
+    expect(specs("grok")).toEqual([]);
+    expect(specs("openai/unheard-of")).toEqual(["openai/unheard-of"]);
+    expect(specs("grok/unheard-of")).toEqual([]);
   });
 
   it("has names for people", () => {
