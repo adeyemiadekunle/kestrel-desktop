@@ -1,11 +1,11 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Badge, Button, Select, Switch, ThemeToggle } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { MODES } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
-import { api } from "../../lib/tauri";
-import type { RuleAction, SettingsView } from "../../types";
+import { api, pickFolder } from "../../lib/tauri";
+import type { RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
   asText,
   ChoiceField,
@@ -80,6 +80,10 @@ export function Permissions(props: PanelProps) {
   const [action, setAction] = useState<RuleAction>("allow");
   const [everywhere, setEverywhere] = useState(false);
   const [network, setNetwork] = useState(false);
+  const addFolder = async () => {
+    const folder = await props.work(() => pickFolder("Add a folder"));
+    if (folder) await change({ type: "addFolder", folder });
+  };
   return (
     <>
       <Group title="Commands">
@@ -139,7 +143,21 @@ export function Permissions(props: PanelProps) {
         </form>
       </Group>
       <Group title="Folders">
-        <ListField {...props} name="folders" label="Other folders to work in" example="../api" />
+        <Rows>
+          {view.folders.map(({ path, everywhere, isOwn }) => (
+            <Row
+              key={`${path} ${everywhere}`}
+              title={path}
+              about={everywhere ? "All projects" : projectName}
+              onRemove={
+                isOwn ? () => change({ type: "removeFolder", folder: path, everywhere }) : undefined
+              }
+            />
+          ))}
+        </Rows>
+        <Button className="mt-2 self-start" disabled={isBusy} onClick={() => void addFolder()}>
+          Add folder
+        </Button>
       </Group>
       <Group title="Sandbox">
         <ChoiceField {...props} name="sandbox_mode" label="Run commands in a sandbox" options={SANDBOXES} />
@@ -254,8 +272,19 @@ export function Memory({ view, change, isBusy, projectName }: PanelProps) {
 
 const KINDS = { hook: "Hook", tool: "Tool", helper: "Helper" };
 
-export function Data(props: PanelProps) {
-  const { view, workspace, work } = props;
+export function Data(props: PanelProps & { onSessions: () => void }) {
+  const { view, workspace, work, isBusy, onSessions } = props;
+  const [archived, setArchived] = useState<SessionListItem[]>([]);
+  const read = useCallback(() => {
+    api.archivedSessions(workspace).then(setArchived, () => {});
+  }, [workspace]);
+  useEffect(read, [read]);
+  const change = async (act: () => Promise<void>) => {
+    const isDone = await work(() => act().then(() => true));
+    read();
+    onSessions();
+    return isDone ?? false;
+  };
   const show = (what: "settings" | "sessions") => (
     <Button size="sm" onClick={() => void work(() => api.showInFolder(workspace, what))}>
       Show
@@ -268,6 +297,32 @@ export function Data(props: PanelProps) {
         {show("settings")}
       </Line>
       <SwitchField {...props} name="usage_log" label="Cost history" />
+      {archived.length > 0 && (
+        <div className="mt-8">
+          <Group title="Archived sessions">
+            <Rows>
+              {archived.map(({ id, title, modifiedAt }) => (
+                <Row
+                  key={id}
+                  title={title}
+                  about={new Date(modifiedAt * 1000).toLocaleDateString()}
+                  actions={
+                    <Button
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => void change(() => api.archiveSession(workspace, id, false))}
+                    >
+                      Restore
+                    </Button>
+                  }
+                  removing="Delete"
+                  onRemove={() => change(() => api.deleteSession(workspace, id))}
+                />
+              ))}
+            </Rows>
+          </Group>
+        </div>
+      )}
       {view.others.length > 0 && (
         <div className="mt-8">
           <Group title="From the settings file">

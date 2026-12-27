@@ -159,8 +159,16 @@ impl ManagedSession {
         self.live().signal.is_some()
     }
 
-    /// Whether nothing was said in it, so that it can be used in place of a new one.
+    /// Whether it can be used in place of a new one.
     pub fn is_blank(&self) -> bool {
+        if self.has_own_folders() {
+            return false;
+        }
+        self.is_empty()
+    }
+
+    /// Whether nothing was said in it.
+    pub fn is_empty(&self) -> bool {
         let live = self.live();
         live.signal.is_none() && live.messages.is_empty() && live.snapshot.turns_completed == 0
     }
@@ -171,6 +179,15 @@ impl ManagedSession {
 
     pub fn touch(&self) {
         self.live().used_at = Instant::now();
+    }
+
+    /// Whether the user has given it anything that a new one would not have.
+    fn has_own_folders(&self) -> bool {
+        self.live()
+            .snapshot
+            .folders
+            .iter()
+            .any(|dir| dir.of_session)
     }
 
     /// Whether closing it would end something that the user counts on.
@@ -318,6 +335,11 @@ impl ManagedSession {
             new.set_thinking_level(level);
         }
         new.inner_mut().session.id.clone_from(&self.id);
+        // One that is not saved yet had them only in the old agent.
+        for folder in agent.inner().session_folders().to_vec() {
+            // If it is gone, the session says so when the model looks for it.
+            let _ = new.inner_mut().add_folder(&folder);
+        }
         new.inner_mut().control = self.control.clone();
         let old = std::mem::replace(&mut *agent, new);
         self.live().model_choice = model;
@@ -428,7 +450,11 @@ impl ManagedSession {
         }
         self.with_agent(|agent| {
             agent.set_thinking_level(level);
-            Ok(())
+            // So that the session still has it when it is opened again.
+            match agent.inner().session.turns_completed {
+                0 => Ok(()),
+                _ => agent.inner().session.save().map(|_| ()),
+            }
         })
     }
 
@@ -592,6 +618,7 @@ impl ManagedSession {
         }
         if let Some(level) = changes.thinking {
             agent.set_thinking_level(level);
+            agent.inner().session.save()?;
         }
         self.note(&agent);
         result
@@ -681,7 +708,7 @@ fn plain(text: &str) -> String {
 /// Kestrel names a command of the terminal for this.
 fn for_the_app(note: &str) -> String {
     match note.split_once("type /add-dir ") {
-        Some((note, _)) => format!("{note}name it in Settings, under Permissions."),
+        Some((note, folder)) => format!("{note}add {folder} in the menu of this session."),
         None => note.to_string(),
     }
 }
@@ -715,6 +742,14 @@ fn look_at(agent: &HeadlessHarness) -> Seen {
         running: false,
         stopping: false,
         queue: Vec::new(),
+        folders: agent
+            .folders()
+            .iter()
+            .map(|dir| FolderSummary {
+                path: dir.display().to_string(),
+                of_session: inner.session_folders().contains(dir),
+            })
+            .collect(),
         mcp_problems: agent.mcp_problems().to_vec(),
         notes: inner.notes.iter().map(|note| for_the_app(note)).collect(),
         untrusted_settings: agent.config().ignored_workspace_settings.clone(),

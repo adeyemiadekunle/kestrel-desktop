@@ -32,6 +32,8 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   /** What did not work of the servers, skills and plugins in the open session. */
   problems: string[];
   onClose: () => void;
+  /** Called when the list of sessions has changed. */
+  onSessions: () => void;
   /** Called when something was changed, so that open sessions follow. */
   onChanged: () => void;
 }
@@ -126,7 +128,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               {section === "integrations" && <IntegrationsPanel {...panel} problems={props.problems} onChanged={onChanged} />}
               {section === "skills" && <Skills {...panel} />}
               {section === "memory" && <Memory {...panel} />}
-              {section === "data" && <Data {...panel} />}
+              {section === "data" && <Data {...panel} onSessions={props.onSessions} />}
             </div>
           )}
         </div>

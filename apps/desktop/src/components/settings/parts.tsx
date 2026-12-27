@@ -193,8 +193,11 @@ export function Row(props: {
   badge?: React.ReactNode;
   actions?: React.ReactNode;
   onRemove?: () => Promise<boolean>;
+  /** What the button for that says. */
+  removing?: string;
   children?: React.ReactNode;
 }) {
+  const removing = props.removing ?? "Remove";
   const [asks, setAsks] = useState(false);
   return (
     <li className="flex flex-col gap-1 border-b border-k-border py-2.5">
@@ -211,7 +214,7 @@ export function Row(props: {
         {asks ? (
           <>
             <Button variant="danger" size="sm" autoFocus onClick={() => void props.onRemove?.()}>
-              Remove
+              {removing}
             </Button>
             <Button size="sm" onClick={() => setAsks(false)}>
               Keep
@@ -221,7 +224,7 @@ export function Row(props: {
           <>
             {props.actions}
             {props.onRemove && (
-              <IconButton label="Remove" onClick={() => setAsks(true)}>
+              <IconButton label={removing} onClick={() => setAsks(true)}>
                 <CloseIcon />
               </IconButton>
             )}

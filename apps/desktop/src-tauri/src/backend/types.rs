@@ -19,8 +19,17 @@ pub struct SessionListItem {
     pub model: String,
     pub turns: usize,
     pub is_copy: bool,
+    pub is_pinned: bool,
     /// Seconds since 1970, of the last change.
     pub modified_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSummary {
+    pub path: String,
+    /// Whether the user added it to this session alone, and not in the settings.
+    pub of_session: bool,
 }
 
 /// A message that waits until the running turn is over.
@@ -61,6 +70,8 @@ pub struct SessionSnapshot {
     pub queue: Vec<QueuedMessage>,
     pub mcp_problems: Vec<String>,
     pub notes: Vec<String>,
+    /// The folders it works in besides the project.
+    pub folders: Vec<FolderSummary>,
     /// Settings of the project that are left out until the user trusts it.
     pub untrusted_settings: Vec<String>,
 }

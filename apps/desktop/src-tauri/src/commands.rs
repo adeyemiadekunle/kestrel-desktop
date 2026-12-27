@@ -8,8 +8,8 @@ use crate::backend::github::{GitHubCode, GitHubStatus};
 use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
     BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
-    ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionSnapshot,
-    ShownFile, UndoneTurn, WentBack, WorkspaceSummary,
+    ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionListItem,
+    SessionSnapshot, ShownFile, UndoneTurn, WentBack, WorkspaceSummary,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
@@ -89,6 +89,78 @@ pub async fn rename_session(
         b.rename_session(&workspace, &session_id, &name)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn pin_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+    on: bool,
+) -> Reply<()> {
+    run(state, move |b| b.pin_session(&workspace, &session_id, on)).await
+}
+
+#[tauri::command]
+pub async fn archive_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+    on: bool,
+) -> Reply<()> {
+    run(state, move |b| {
+        b.archive_session(&workspace, &session_id, on)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn archived_sessions(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+) -> Reply<Vec<SessionListItem>> {
+    run(state, move |b| b.archived_sessions(&workspace)).await
+}
+
+#[tauri::command]
+pub async fn delete_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+) -> Reply<()> {
+    run(state, move |b| b.delete_session(&workspace, &session_id)).await
+}
+
+#[tauri::command]
+pub async fn move_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    session_id: String,
+    to: PathBuf,
+) -> Reply<String> {
+    run(state, move |b| b.move_session(&workspace, &session_id, &to)).await
+}
+
+#[tauri::command]
+pub async fn add_folder(
+    state: State<'_, AppState>,
+    session_id: String,
+    folder: PathBuf,
+    for_project: bool,
+) -> Reply<SessionSnapshot> {
+    run(state, move |b| {
+        b.add_folder(&session_id, &folder, for_project)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_folder(
+    state: State<'_, AppState>,
+    session_id: String,
+    folder: PathBuf,
+) -> Reply<SessionSnapshot> {
+    run(state, move |b| b.remove_folder(&session_id, &folder)).await
 }
 
 #[tauri::command]

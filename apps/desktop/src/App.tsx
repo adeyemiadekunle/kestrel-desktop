@@ -12,7 +12,14 @@ import { ChatView, type Own } from "./components/ChatView";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
+import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
+import {
+  type MenuPlace,
+  type MenuSession,
+  type SessionAct,
+  SessionMenu,
+} from "./components/SessionMenu";
 import { SidePanel } from "./components/SidePanel";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar } from "./components/Sidebar";
@@ -38,6 +45,7 @@ type Overlay =
   | { kind: "palette" }
   | { kind: "settings"; section: SettingsSection; wanted?: string }
   | { kind: "goBack"; item: Own; number: number }
+  | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
   | null;
 
 const NO_TASKS: BackgroundTask[] = [];
@@ -57,6 +65,11 @@ export function App() {
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [menu, setMenu] = useState<{
+    from: "sidebar" | "header";
+    session: MenuSession;
+    place: MenuPlace;
+  } | null>(null);
   /** Counts how often the user went back, after which the message box is new and has the focus. */
   const [wentBack, setWentBack] = useState(0);
   /** Counts what the user opened, so that only the last of it comes on the screen. */
@@ -343,20 +356,80 @@ export function App() {
     // The copy is new on the list.
     readProject(snapshot.workspace).catch(() => {});
   };
-  const fork = async () => {
-    if (!activeId) return;
-    const opened = await attempt(api.forkSession(activeId));
-    if (opened) dispatch({ type: "opened", opened, show: true });
+  /** Uses a session that may not be open yet, without showing it. */
+  const opened = async (path: string, id: string) => {
+    if (state.sessions[id]) return true;
+    const opened = await attempt(api.openSession(path, id));
+    if (opened) dispatch({ type: "opened", opened, show: false });
+    return opened !== undefined;
   };
-  const exportSession = async () => {
-    if (!activeId || !snapshot) return;
-    const path = await attempt(pickExportFile(titleOf(snapshot)));
-    if (path) await attempt(api.exportSession(activeId, path));
+  /** Does something after which the session is no longer in this project. */
+  const takeAway = async (path: string, id: string, act: Promise<unknown>) => {
+    setOverlay(null);
+    const isDone = await attempt(act.then(() => true));
+    if (isDone) dispatch({ type: "gone", sessionId: id });
+    readProject(path).catch(() => {});
+    return isDone;
   };
-  const rename = async (name: string) => {
-    if (!activeId || !snapshot) return;
-    await attempt(api.renameSession(snapshot.workspace, activeId, name));
-    readProject(snapshot.workspace).catch(() => {});
+  const act = async (session: MenuSession, what: SessionAct) => {
+    if (!activePath) return;
+    const { id } = session;
+    const path = activePath;
+    switch (what) {
+      case "rename":
+      case "move":
+      case "delete":
+        setOverlay({ kind: what, session });
+        return;
+      case "folders":
+        if (await opened(path, id)) setOverlay({ kind: "folders", session });
+        return;
+      case "pin":
+        await attempt(api.pinSession(path, id, !session.isPinned));
+        break;
+      case "fork": {
+        if (!(await opened(path, id))) return;
+        const copy = await attempt(api.forkSession(id));
+        if (copy) dispatch({ type: "opened", opened: copy, show: true });
+        break;
+      }
+      case "export": {
+        const file = await attempt(pickExportFile(session.title));
+        if (file && (await opened(path, id))) await attempt(api.exportSession(id, file));
+        return;
+      }
+      case "archive":
+        if ((await takeAway(path, id, api.archiveSession(path, id, true))) && id === activeId) {
+          void newSession(path);
+        }
+        return;
+    }
+    readProject(path).catch(() => {});
+  };
+  const rename = async ({ id }: MenuSession, name: string) => {
+    setOverlay(null);
+    if (!activePath) return;
+    await attempt(api.renameSession(activePath, id, name));
+    readProject(activePath).catch(() => {});
+  };
+  const remove = async ({ id }: MenuSession) => {
+    if (!activePath) return;
+    const isDone = await takeAway(activePath, id, api.deleteSession(activePath, id));
+    if (isDone && id === activeId) void newSession(activePath);
+  };
+  const move = async ({ id }: MenuSession, to: string | null | undefined) => {
+    if (!activePath || !to) return;
+    let there = "";
+    const moved = api.moveSession(activePath, id, to).then((id) => (there = id));
+    const isDone = await takeAway(activePath, id, moved);
+    if (!isDone) return;
+    // The one on the screen stays there.
+    if (id === activeId) void show(to, (path) => api.openSession(path, there));
+    else readProject(to).catch(() => {});
+  };
+  const addFolder = async ({ id }: MenuSession, forProject: boolean) => {
+    const folder = await attempt(pickFolder("Add a folder"));
+    if (folder) await change(api.addFolder(id, folder, forProject));
   };
   const trust = async () => {
     if (!activeId) return;
@@ -373,6 +446,15 @@ export function App() {
     void attempt(api.answerQuestion(requestId, answer));
   };
 
+  const menuSession = ({ sessionId: id, title }: NonNullable<typeof snapshot>): MenuSession => {
+    const saved = project?.summary?.sessions.find((session) => session.id === id);
+    return {
+      id,
+      title: title ?? "New session",
+      isPinned: saved?.isPinned ?? false,
+      isSaved: saved !== undefined,
+    };
+  };
   const approval = state.approvals.find((ask) => ask.sessionId === activeId);
   const question = state.questions.find((ask) => ask.sessionId === activeId);
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
@@ -429,6 +511,8 @@ export function App() {
             activePath && void show(activePath, (path) => api.openSession(path, id))
           }
           onSearch={searchSessions}
+          menuFor={menu?.from === "sidebar" ? menu.session.id : null}
+          onMenu={(session, place) => setMenu(place && { from: "sidebar", place, session })}
           onOpenSettings={() =>
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
@@ -450,9 +534,11 @@ export function App() {
               view={view}
               panelOpen={panelOpen}
               onTogglePanel={() => setPanelOpen(!panelOpen)}
-              onRename={(name) => void rename(name)}
-              onFork={() => void fork()}
-              onExport={() => void exportSession()}
+              isMenuOpen={menu?.from === "header"}
+              onMenu={(place) =>
+                snapshot &&
+                setMenu(place && { from: "header", place, session: menuSession(snapshot) })
+              }
             />
             {openError && project && (
               <div className="flex flex-1 flex-col items-start justify-center gap-4 px-[12%]">
@@ -568,7 +654,51 @@ export function App() {
           onChanged={() => {
             isBehind.current = true;
           }}
+          onSessions={() => void (activePath && readProject(activePath).catch(() => {}))}
           onClose={() => void closeSettings()}
+        />
+      )}
+      {menu && (
+        <SessionMenu
+          key={`${menu.session.id} ${menu.place.x} ${menu.place.y}`}
+          session={menu.session}
+          place={menu.place}
+          isBusy={state.sessions[menu.session.id]?.snapshot.running ?? false}
+          onAct={(what) => void act(menu.session, what)}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {overlay?.kind === "rename" && (
+        <RenameDialog
+          title={overlay.session.title}
+          onRename={(name) => void rename(overlay.session, name)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "delete" && (
+        <DeleteDialog
+          title={overlay.session.title}
+          onDelete={() => void remove(overlay.session)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "move" && (
+        <MoveDialog
+          projects={projects.filter((other) => other.path !== activePath)}
+          onMove={(path) => void move(overlay.session, path)}
+          onChooseFolder={() =>
+            void attempt(pickFolder("Move to project")).then((path) => move(overlay.session, path))
+          }
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "folders" && state.sessions[overlay.session.id] && (
+        <FoldersDialog
+          folders={state.sessions[overlay.session.id].snapshot.folders}
+          project={project ? projectName(project) : "this project"}
+          onAdd={(forProject) => void addFolder(overlay.session, forProject)}
+          onRemove={(path) => void change(api.removeFolder(overlay.session.id, path))}
+          onClose={() => setOverlay(null)}
         />
       )}
       {overlay?.kind === "goBack" && (

@@ -10,12 +10,13 @@ The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a codi
 - **All steps are shown**, with their input and output, and what helpers of the agent do.
 - **A side panel with tabs**, as in a browser: the changes with a button to undo the last turn, files of the project, web pages such as what your development server shows, the context, and commands in the background. Drag its edge to make it wider, and its tabs to order them. `⌘T` (`Ctrl+T`) opens a new one.
 - **Go back** to before any of your messages, change it, and send it again. What Kestrel changed in files since then can go too, and the conversation as it was stays as a copy.
-- **Several folders at once**, such as a website and the service behind it: name the others in the settings, under Permissions. Their changes show beside those of the project.
+- **Several folders at once**, such as a website and the service behind it: add one to a session, or to all sessions of a project. Their changes show beside those of the project.
 - **Commands in the background**, such as a development server: what they write, a button to stop them, and one to open the pages that they serve. Click one in the list to see its script and output.
 - **The context**: what fills it, when Kestrel summarizes older messages, and what it all costs.
 - **Settings** (`⌘,`): every provider with its key or sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
 - Type `/` for commands and `@` for files. Paste or drop images. `⌘K` (`Ctrl+K`) finds models, also those that only your providers know, and commands, `⌘N` starts a session and `⌘O` opens a folder.
-- Sessions can be renamed, copied and exported as Markdown. They are the same ones as in the terminal, and so are the settings and API keys. You can find them by what was said in them.
+- **A menu for each session**, with a right click or its `⋯` button: pin, rename, fork, add a folder, move it to another project, export it as Markdown, archive or delete it. Archived sessions are in the settings, under Data, where you can restore them. A session also remembers how much the model should think.
+- Sessions are the same ones as in the terminal, and so are the settings and API keys. You can find them by what was said in them.
 - **Your data stays on your computer.** Projects, sessions, memories and settings are files there, and keys are in the credential store of the system. Only what the model has to read goes to the provider of your model.
 
 Web pages in the side panel cannot use anything of the app, save files, or reach your camera and microphone. They keep their own sign-ins, apart from your browser.

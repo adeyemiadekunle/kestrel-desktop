@@ -32,6 +32,7 @@ const snapshot = (sessionId: string, more: Partial<SessionSnapshot> = {}): Sessi
   queue: [],
   mcpProblems: [],
   notes: [],
+  folders: [],
   untrustedSettings: [],
   ...more,
 });
@@ -58,6 +59,11 @@ const short = (list: ChatItem[]) =>
   list.map((item) => (item.kind === "step" ? `${item.name}:${item.status}` : "text" in item ? `${item.kind}:${item.text}` : item.kind));
 
 describe("sessions", () => {
+  it("leave the list once they are archived, deleted or moved", () => {
+    const state = run(opened("b"), opened("a"), { type: "gone", sessionId: "b" });
+    expect([Object.keys(state.sessions), state.activeId]).toEqual([["a"], "a"]);
+    expect(reduceDesk(state, { type: "gone", sessionId: "a" }).activeId).toBeNull();
+  });
   it("stay in view while another one works, ends or fails", () => {
     const state = run(
       opened("a"),

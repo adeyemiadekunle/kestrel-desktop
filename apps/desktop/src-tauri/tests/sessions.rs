@@ -3,7 +3,7 @@
 use kestrel_desktop_lib::backend::approvals::*;
 use kestrel_desktop_lib::backend::events::*;
 use kestrel_desktop_lib::backend::*;
-use kestrel_sdk::{PermissionMode, ThinkingLevel};
+use kestrel_sdk::{PermissionMode, Session, ThinkingLevel};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -108,6 +108,10 @@ fn answer(
          connection: close\r\n\r\n{body}",
         body.len()
     )
+}
+
+fn canonical(path: &Path) -> std::path::PathBuf {
+    kestrel::paths::PathExt::canonical(path).unwrap()
 }
 
 fn say(text: &str) -> Value {
@@ -948,16 +952,9 @@ fn works_in_other_folders_that_the_user_names() {
     let session = desk.new_session();
     let id = &session.session_id;
     let read = |file: &str| desk.backend.read_file(desk.project.path(), file);
-    let folders = |value: Value| {
-        change(
-            &desk,
-            json!({ "type": "set", "name": "folders", "value": value }),
-        )
-        .unwrap();
-        desk.backend.renew_session(id).unwrap().snapshot
-    };
     assert!(read("a.txt").is_err());
-    folders(json!([other]));
+    let now = desk.backend.add_folder(id, &other, false).unwrap();
+    assert!(now.folders[0].of_session);
 
     desk.send(&session, "write");
     let request = desk.wait("approval")["requestId"].as_u64().unwrap();
@@ -974,10 +971,94 @@ fn works_in_other_folders_that_the_user_names() {
     );
     assert!(read(&path).is_ok());
 
-    // Without the setting, the folder is closed again, and the session says how to go on there.
-    let now = folders(Value::Null);
-    assert!(read(&path).is_err());
+    // The next start has it again, but another session does not.
+    let elsewhere = desk.new_session();
+    assert!(elsewhere.folders.is_empty());
+    desk.backend.renew_session(id).unwrap();
+    change(
+        &desk,
+        json!({ "type": "set", "name": "verify", "value": false }),
+    )
+    .unwrap();
+    let again = desk.backend.renew_session(id).unwrap().snapshot;
+    assert_eq!(again.folders.len(), 1);
+
+    let now = desk.backend.remove_folder(id, &other).unwrap();
+    assert!(now.folders.is_empty() && read(&path).is_err());
+
+    // For the whole project it is a setting.
+    let now = desk.backend.add_folder(id, &other, true).unwrap();
+    assert!(!now.folders[0].of_session);
+    let other_id = &elsewhere.session_id;
+    let there = desk.backend.renew_session(other_id).unwrap().snapshot;
+    assert_eq!(there.folders.len(), 1);
+    let view = change(
+        &desk,
+        json!({ "type": "removeFolder", "folder": other, "everywhere": false }),
+    );
+    assert!(view.unwrap().folders.is_empty());
+    let now = desk.backend.renew_session(id).unwrap().snapshot;
+    assert!(now.folders.is_empty(), "{:?}", now.folders);
     let notes = now.notes.join("\n");
-    assert!(notes.contains("Settings, under Permissions"), "{notes}");
+    assert!(notes.contains("in the menu of this session"), "{notes}");
     assert!(!notes.contains("/add-dir"), "{notes}");
+    let add = |folder: &Path| change(&desk, json!({ "type": "addFolder", "folder": folder }));
+    assert_eq!(add(&other).unwrap().folders.len(), 1);
+    assert!(add(&other.join("missing")).is_err() && add(desk.project.path()).is_err());
+}
+
+#[test]
+fn sessions_are_pinned_archived_deleted_and_moved() {
+    let (gate, model) = gated("long");
+    let desk = desk("", model);
+    let here = desk.project.path().to_path_buf();
+    let b = desk.backend.clone();
+    let titles = || -> Vec<_> {
+        let sessions = b.open_workspace(&here).unwrap().sessions.into_iter();
+        sessions.map(|s| (s.title, s.is_pinned)).collect()
+    };
+    let session = |text: &str| {
+        let session = desk.new_session();
+        desk.talk(&session, text);
+        session.session_id
+    };
+    let (one, two) = (session("one"), session("two"));
+    b.pin_session(&here, &one, true).unwrap();
+    assert_eq!(titles(), [("one".into(), true), ("two".into(), false)]);
+
+    // An open one is closed for this, and comes back with its next message.
+    b.archive_session(&here, &one, true).unwrap();
+    assert_eq!(titles().len(), 1);
+    assert_eq!(b.archived_sessions(&here).unwrap()[0].id, one);
+    let again = b.open_session(&here, &one).unwrap().snapshot;
+    desk.talk(&again, "three");
+    assert_eq!(titles().len(), 2);
+
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(b.move_session(&here, &two, other.path()).unwrap(), two);
+    assert_eq!(titles().len(), 1);
+    let moved = b.open_session(other.path(), &two).unwrap();
+    assert_eq!(moved.messages[0].text, "two");
+
+    // Not while it works.
+    let again = b.open_session(&here, &one).unwrap().snapshot;
+    desk.send(&again, "long");
+    let error = b.delete_session(&here, &one).unwrap_err().to_string();
+    assert!(error.contains("still working"), "{error}");
+    gate.open();
+    desk.wait("idle");
+    b.delete_session(&here, &one).unwrap();
+    assert!(titles().is_empty() && b.open_session(&here, &one).is_err());
+}
+
+#[test]
+fn a_session_remembers_how_much_the_model_thinks() {
+    let desk = desk("", |_| say("ok"));
+    let session = desk.new_session();
+    desk.talk(&session, "one");
+    let id = &session.session_id;
+    let level = Some(ThinkingLevel::High);
+    desk.backend.set_thinking_level(id, level).unwrap();
+    let file = Session::load(&canonical(desk.project.path()), id).unwrap();
+    assert_eq!(file.thinking, level);
 }

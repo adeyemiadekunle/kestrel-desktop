@@ -2135,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code"
 version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e2f52c5#e2f52c5588b16d2a7fec31f43a01105a85a685cc"
+source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2165,7 +2165,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code-core"
 version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e2f52c5#e2f52c5588b16d2a7fec31f43a01105a85a685cc"
+source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -2197,7 +2197,7 @@ dependencies = [
 [[package]]
 name = "kestrel-sdk"
 version = "0.10.0"
-source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e2f52c5#e2f52c5588b16d2a7fec31f43a01105a85a685cc"
+source = "git+https://github.com/adeyemiadekunle/kestrel.git?rev=e0baf0f#e0baf0f8624a05ffedeb94277af5fba939a951fc"
 dependencies = [
  "anyhow",
  "kestrel-code",

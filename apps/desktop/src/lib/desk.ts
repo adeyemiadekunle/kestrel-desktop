@@ -90,6 +90,8 @@ export const EMPTY_DESK: DeskState = {
 export type DeskAction =
   | { type: "opened"; opened: OpenedSession; show: boolean }
   | { type: "leave" }
+  /** The session was archived, deleted or moved. */
+  | { type: "gone"; sessionId: string }
   | { type: "snapshot"; snapshot: SessionSnapshot }
   | { type: "started"; sessionId: string; text: string; images: PromptImage[]; at: number }
   | { type: "delivered"; sessionId: string; text: string; delivery: Delivery }
@@ -118,6 +120,12 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       return open(state, action.opened, action.show);
     case "leave":
       return { ...state, activeId: null };
+    case "gone": {
+      const { [action.sessionId]: _, ...sessions } = state.sessions;
+      const { [action.sessionId]: __, ...drafts } = state.drafts;
+      const activeId = state.activeId === action.sessionId ? null : state.activeId;
+      return { ...state, sessions, drafts, activeId };
+    }
     case "snapshot":
       return takeSnapshot(state, action.snapshot);
     case "started":
