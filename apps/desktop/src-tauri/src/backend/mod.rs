@@ -27,7 +27,7 @@ use kestrel_sdk::{
 };
 use session::ManagedSession;
 use settings::{Place, SettingsChange, SettingsView};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -104,7 +104,12 @@ pub trait EngineBackend: Send + Sync {
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile>;
     fn open_interactions(&self) -> OpenInteractions;
-    fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool;
+    fn resolve_approval(
+        &self,
+        request_id: u64,
+        choice: ApprovalChoice,
+        note: Option<String>,
+    ) -> bool;
     fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool;
     /// The sessions of a project in which all of these words were said.
     fn search_sessions(&self, workspace: &Path, words: &str) -> Result<Vec<FoundInSession>>;
@@ -146,8 +151,13 @@ pub struct BackendOptions {
 
 pub struct EmbeddedKestrelBackend {
     sessions: Mutex<HashMap<String, Arc<ManagedSession>>>,
-    /// Held while sessions open, so that one is not opened twice.
-    opening: Mutex<()>,
+    /// Per-session / per-workspace open locks (`4a`): one slow MCP server never blocks other
+    /// sessions or projects.
+    opening_keys: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Remembered workspace for every opened session so evicted (>6) idle sessions reload on demand (`4f`).
+    session_workspaces: Mutex<HashMap<String, PathBuf>>,
+    /// Session-scoped "Allow in this session" rules kept outside individual agents (`4d`).
+    session_approvals: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// The settings of each project that the user was shown, as a hash.
     shown_settings: Mutex<HashMap<PathBuf, String>>,
     broker: Arc<InteractionBroker>,
@@ -172,7 +182,9 @@ impl EmbeddedKestrelBackend {
     ) -> Arc<Self> {
         Arc::new(Self {
             sessions: Mutex::default(),
-            opening: Mutex::default(),
+            opening_keys: Mutex::default(),
+            session_workspaces: Mutex::default(),
+            session_approvals: Mutex::default(),
             shown_settings: Mutex::default(),
             broker: InteractionBroker::new(),
             interactions,
@@ -198,13 +210,56 @@ impl EmbeddedKestrelBackend {
         }
     }
 
+    fn open_lock(&self, key: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.opening_keys.lock().unwrap_or_else(|e| e.into_inner());
+        locks.entry(key.to_string()).or_default().clone()
+    }
+
+    fn approvals_for(&self, session_id: &str) -> Arc<Mutex<HashSet<String>>> {
+        let mut map = self
+            .session_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.entry(session_id.to_string()).or_default().clone()
+    }
+
     fn sessions(&self) -> MutexGuard<'_, HashMap<String, Arc<ManagedSession>>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn session(&self, id: &str) -> Result<Arc<ManagedSession>> {
-        let session = self.sessions().get(id).cloned();
-        session.ok_or_else(|| anyhow!("this session is not open any more. Choose it again."))
+        self.sessions()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow!("this session is not open any more. Choose it again."))
+    }
+
+    /// Returns the open session, or transparently reloads an idle session evicted past
+    /// `IDLE_SESSIONS` so user actions like fork, export, or folder edits never fail (`4f`).
+    fn session_or_reload(&self, id: &str) -> Result<Arc<ManagedSession>> {
+        if let Some(session) = self.sessions().get(id).cloned() {
+            return Ok(session);
+        }
+        let workspace = self
+            .session_workspaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned();
+        if let Some(workspace) = workspace {
+            let lock = self.open_lock(id);
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(session) = self.sessions().get(id).cloned() {
+                return Ok(session);
+            }
+            if let Ok(earlier) = Session::find(&workspace, id) {
+                let (agent, model) = self.build(&workspace, Some(earlier))?;
+                return Ok(self.add(agent, model));
+            }
+        }
+        Err(anyhow!(
+            "this session is not open any more. Choose it again."
+        ))
     }
 
     fn trust(&self) -> WorkspaceTrust {
@@ -265,8 +320,13 @@ impl EmbeddedKestrelBackend {
             inner.resume(earlier);
         }
         let id = inner.session.id.clone();
-        inner.policy.approval =
-            DesktopApprovalHandler::new(id, self.broker.clone(), self.interactions.clone());
+        let allowed = self.approvals_for(&id);
+        inner.policy.approval = DesktopApprovalHandler::with_allowed(
+            id,
+            self.broker.clone(),
+            self.interactions.clone(),
+            allowed,
+        );
         Ok((agent, model))
     }
 
@@ -292,6 +352,10 @@ impl EmbeddedKestrelBackend {
 
     fn add(&self, agent: HeadlessHarness, model: String) -> Arc<ManagedSession> {
         let session = ManagedSession::new(agent, model, self.events.clone());
+        self.session_workspaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.id.clone(), session.workspace.clone());
         let mut sessions = self.sessions();
         sessions.insert(session.id.clone(), session.clone());
         let mut idle: Vec<_> = sessions
@@ -355,7 +419,8 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn trust_workspace(&self, session_id: &str) -> Result<OpenedSession> {
         let session = self.session(session_id)?;
-        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = self.open_lock(session_id);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
         ensure!(
             !session.is_running(),
             "Kestrel is still working in this session. Trust the project when it is done."
@@ -370,18 +435,23 @@ impl EngineBackend for EmbeddedKestrelBackend {
         let same_project: Vec<_> = self
             .sessions()
             .values()
-            .filter(|other| other.workspace == folder && !other.is_running())
+            .filter(|other| other.workspace == folder)
             .cloned()
             .collect();
         for other in same_project {
-            self.renew(&other)?;
+            // Mark stale and use `renew_if_stale` so active background commands in sibling
+            // sessions are never killed (`4g`).
+            other.mark_stale();
+            self.renew_if_stale(&other)?;
         }
         Ok(opened(&session))
     }
 
     fn create_session(&self, workspace: &Path) -> Result<OpenedSession> {
         let folder = canonical(workspace)?;
-        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let key = format!("new:{}", folder.display());
+        let lock = self.open_lock(&key);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
         let blank = self
             .sessions()
             .values()
@@ -402,8 +472,9 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession> {
         let folder = canonical(workspace)?;
-        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(session) = self.session(session_id) {
+        let lock = self.open_lock(session_id);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(session) = self.sessions().get(session_id).cloned() {
             self.renew_if_stale(&session)?;
             return Ok(opened(&session));
         }
@@ -413,7 +484,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
     }
 
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession> {
-        let session = self.session(session_id)?;
+        let session = self.session_or_reload(session_id)?;
         let copy = session.with_agent(HeadlessHarness::fork)?;
         self.open_session(&session.workspace, &copy)
     }
@@ -467,7 +538,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
         folder: &Path,
         for_project: bool,
     ) -> Result<SessionSnapshot> {
-        let session = self.session(session_id)?;
+        let session = self.session_or_reload(session_id)?;
         session.with_agent(|agent| {
             let agent = agent.inner_mut();
             let real = agent.add_folder(folder)?;
@@ -486,7 +557,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
     }
 
     fn remove_folder(&self, session_id: &str, folder: &Path) -> Result<SessionSnapshot> {
-        let session = self.session(session_id)?;
+        let session = self.session_or_reload(session_id)?;
         session.with_agent(|agent| {
             agent.inner_mut().remove_folder(folder);
             Ok(())
@@ -495,11 +566,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
     }
 
     fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()> {
-        self.session(session_id)?.compact(focus)
+        self.session_or_reload(session_id)?.compact(focus)
     }
 
     fn export_session(&self, session_id: &str, to: &Path) -> Result<()> {
-        let session = self.session(session_id)?;
+        let session = self.session_or_reload(session_id)?;
         let text = session.with_agent(|agent| Ok(agent.export_markdown()))?;
         std::fs::write(to, text).with_context(|| format!("{} cannot be written", to.display()))
     }
@@ -518,7 +589,8 @@ impl EngineBackend for EmbeddedKestrelBackend {
     ) -> Result<Delivery> {
         let session = self.session(session_id)?;
         if session.is_stale() {
-            let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            let lock = self.open_lock(session_id);
+            let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
             self.renew_if_stale(&session)?;
         }
         ensure!(
@@ -650,8 +722,13 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.broker.open()
     }
 
-    fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool {
-        self.broker.resolve_approval(request_id, choice)
+    fn resolve_approval(
+        &self,
+        request_id: u64,
+        choice: ApprovalChoice,
+        note: Option<String>,
+    ) -> bool {
+        self.broker.resolve_approval(request_id, choice, note)
     }
 
     fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool {
@@ -670,7 +747,8 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn renew_session(&self, session_id: &str) -> Result<OpenedSession> {
         let session = self.session(session_id)?;
-        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = self.open_lock(session_id);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
         self.renew_if_stale(&session)?;
         Ok(opened(&session))
     }
@@ -778,7 +856,8 @@ impl EmbeddedKestrelBackend {
 
     /// Closes a session, if it is open and nothing goes on in it, and waits until its file is free.
     fn close(&self, workspace: &Path, id: &str) -> Result<()> {
-        let _opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = self.open_lock(id);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
         let open = self.sessions().get(id).cloned();
         if let Some(session) = &open {
             ensure!(
@@ -791,6 +870,14 @@ impl EmbeddedKestrelBackend {
             );
             self.sessions().remove(id);
         }
+        self.session_workspaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.session_approvals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         drop(open);
         // Its MCP servers may take a moment to end, and something may still read from it.
         let start = Instant::now();

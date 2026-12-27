@@ -392,6 +392,8 @@ button.k-step-head:hover { color: var(--k-text); }
 }
 .k-ask-text { margin: 0; font-size: var(--k-size-read); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .k-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.k-ask-note { display: flex; align-items: center; gap: 8px; }
+.k-ask-note .k-field { flex: 1; min-width: 0; }
 .k-ask-more { margin: -4px 0 -4px -9px; gap: 0; }
 .k-ask-options { display: grid; gap: 4px; }
 .k-ask-options .k-btn { justify-content: flex-start; height: auto; padding: 7px 12px; white-space: normal; text-align: left; }

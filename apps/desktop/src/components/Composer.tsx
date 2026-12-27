@@ -13,7 +13,7 @@ import {
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, SessionView } from "../lib/desk";
 import { readImages } from "../lib/images";
-import { contextLeft, MOD, MODES, modelName } from "../lib/names";
+import { contextLeft, MOD, MODE_DESCRIPTIONS, MODES, modelName } from "../lib/names";
 import { type OwnCommand, ownCommand } from "../lib/ownCommands";
 import { complete, rank, startTyping, typingAt } from "../lib/suggest";
 import { usePopover } from "../lib/usePopover";
@@ -27,7 +27,10 @@ export interface ComposerProps {
   commands: CommandSummary[];
   /** Whether the model is known not to take images. */
   cannotSee: boolean;
-  onDraft: (draft: Draft) => void;
+  onDraft: (draft: Draft | ((prev: Draft) => Draft)) => void;
+  /** Whether an approval request is currently waiting for this session. */
+  hasApproval?: boolean;
+  onDenyApproval?: (note?: string) => void;
   onLookupFiles: (query: string) => Promise<string[]>;
   /** With `steer`, a running turn gets it at its next step. Otherwise it waits for the turn's end. */
   onSend: (steer: boolean) => void;
@@ -59,7 +62,18 @@ interface Suggestion {
 }
 
 export function Composer(props: ComposerProps) {
-  const { view, draft, commands, cannotSee, onDraft, onLookupFiles, onSend, onStop } = props;
+  const {
+    view,
+    draft,
+    commands,
+    cannotSee,
+    onDraft,
+    hasApproval = false,
+    onDenyApproval,
+    onLookupFiles,
+    onSend,
+    onStop,
+  } = props;
   const { snapshot } = view;
   const { running, stopping, needsModel } = snapshot;
   const input = useRef<HTMLTextAreaElement>(null);
@@ -159,12 +173,24 @@ export function Composer(props: ComposerProps) {
   const attach = async (list: Iterable<File>) => {
     const { images, problems } = await readImages([...list]);
     for (const problem of problems) props.onProblem(problem);
-    if (images.length > 0) onDraft({ ...draft, images: [...draft.images, ...images] });
+    if (images.length > 0) {
+      onDraft((prev) => ({ ...prev, images: [...prev.images, ...images] }));
+    }
   };
-  const canSend = !needsModel && (draft.text.trim() !== "" || draft.images.length > 0);
+  const hasContent = draft.text.trim() !== "" || draft.images.length > 0;
+  const canSend = !needsModel && hasContent;
   const own = ownCommand(draft.text);
   const send = (steer: boolean) => {
+    if (hasApproval && onDenyApproval) {
+      const note = draft.text.trim();
+      if (note !== "") {
+        onDraft((prev) => ({ ...prev, text: "" }));
+        onDenyApproval(note);
+      }
+      return;
+    }
     if (own) carryOut(own);
+    else if (needsModel && hasContent) props.onChoosingModel(true);
     else if (canSend) onSend(steer);
   };
 
@@ -196,10 +222,13 @@ export function Composer(props: ComposerProps) {
         return;
       }
     }
-    if (e.key === "Escape" && running) {
+    if (e.key === "Escape" && hasApproval && onDenyApproval) {
+      e.preventDefault();
+      onDenyApproval();
+    } else if (e.key === "Escape" && running) {
       e.preventDefault();
       onStop();
-    } else if (e.key === "Tab" && !e.shiftKey && running && canSend) {
+    } else if (e.key === "Tab" && !e.shiftKey && running && !hasApproval && canSend) {
       e.preventDefault();
       send(false);
     } else if (e.key === "Enter" && !e.shiftKey) {
@@ -360,7 +389,13 @@ export function Composer(props: ComposerProps) {
               aria-controls={listId}
               aria-autocomplete="list"
               aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
-              placeholder={running ? "Add something for the next step" : "Describe a task or ask a question"}
+              placeholder={
+                hasApproval
+                  ? "Say no and what to do instead…"
+                  : running
+                    ? "Add something for the next step"
+                    : "Describe a task or ask a question"
+              }
               className="k-scroll max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
               onChange={(e) => {
                 setCaret(e.target.selectionStart);
@@ -376,7 +411,7 @@ export function Composer(props: ComposerProps) {
               }}
             />
             {/* One place for both, as only one of them makes sense at a time. */}
-            {running ? (
+            {running && !hasApproval ? (
               <IconButton
                 label="Stop (Esc)"
                 variant="secondary"
@@ -387,13 +422,24 @@ export function Composer(props: ComposerProps) {
               >
                 <Square size={12} fill="currentColor" />
               </IconButton>
-            ) : (
+            ) : hasApproval ? (
               <IconButton
-                label="Send (Enter)"
+                label="Deny and send instruction (Enter)"
                 variant="primary"
                 size="md"
                 className="rounded-k-md!"
-                disabled={!canSend && !own}
+                disabled={draft.text.trim() === ""}
+                onClick={() => send(true)}
+              >
+                <ArrowUp size={17} strokeWidth={2.25} />
+              </IconButton>
+            ) : (
+              <IconButton
+                label={needsModel && hasContent ? "Choose a model to send (Enter)" : "Send (Enter)"}
+                variant="primary"
+                size="md"
+                className="rounded-k-md!"
+                disabled={!hasContent && !own}
                 onClick={() => send(true)}
               >
                 <ArrowUp size={17} strokeWidth={2.25} />
@@ -404,7 +450,7 @@ export function Composer(props: ComposerProps) {
         <div className="flex min-h-8 items-center px-1 pt-1">
           <Select
             ref={modeButton}
-            label="What Kestrel may do without asking"
+            label={`Permissions: ${MODE_DESCRIPTIONS[snapshot.permissionMode]}`}
             className="min-w-16"
             value={snapshot.permissionMode}
             options={MODES}
@@ -422,7 +468,13 @@ export function Composer(props: ComposerProps) {
             </Button>
           )}
           <span className="min-w-0 flex-1 truncate px-2 text-right text-k-small text-k-subtle">
-            {running && canSend && !own && "Enter to add, Tab to queue"}
+            {hasApproval
+              ? "Enter to deny and tell Kestrel, Esc to deny"
+              : running && canSend && !own
+                ? "Enter to add, Tab to queue"
+                : needsModel && hasContent && !own
+                  ? "Enter to choose a model"
+                  : false}
           </span>
           <div ref={picker} className="k-select">
             {isChoosingModel && (

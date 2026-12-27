@@ -92,6 +92,10 @@ pub struct SettingsView {
     pub others: Vec<OtherRow>,
     /// What an administrator of this computer has set.
     pub administrator: Vec<String>,
+    /// Whether an OS kernel sandbox is available on this computer (`5e`).
+    pub sandbox_available: bool,
+    /// Warning shown when the user expects a sandbox (`auto`) and none is available (`5e`).
+    pub sandbox_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,6 +300,9 @@ impl Place<'_> {
             models: self.models(&doc),
             others: self.others(),
             administrator: kestrel::managed::rules().lines(),
+            sandbox_available: kestrel::sandbox::os_sandbox_available(),
+            sandbox_note: kestrel::sandbox::missing_note(self.config.sandbox_mode)
+                .map(ToString::to_string),
         })
     }
 

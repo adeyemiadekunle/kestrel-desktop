@@ -2,7 +2,7 @@ import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Badge, Button, Select, Switch, ThemeToggle } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import { MODES } from "../../lib/names";
+import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
 import { api, pickFolder } from "../../lib/tauri";
 import type { RuleAction, SessionListItem, SettingsView } from "../../types";
@@ -40,6 +40,9 @@ export function General(props: PanelProps & { theme: ThemeMode; onTheme: (theme:
       </Group>
       <Group>
         <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />
+        <p className="-mt-1 mb-2 text-k-small text-k-muted">
+          {MODE_DESCRIPTIONS[String(props.view.values.default_mode.now ?? "interactive") as keyof typeof MODE_DESCRIPTIONS] ?? ""}
+        </p>
         <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
         <TextField {...props} name="max_cost_usd" label="Cost limit per session ($)" usual="None" isNumber />
       </Group>
@@ -166,7 +169,19 @@ export function Permissions(props: PanelProps) {
         </Button>
       </Group>
       <Group title="Sandbox">
-        <ChoiceField {...props} name="sandbox_mode" label="Run commands in a sandbox" options={SANDBOXES} />
+        <ChoiceField
+          {...props}
+          name="sandbox_mode"
+          label="Run commands in a sandbox"
+          options={SANDBOXES.map((option) =>
+            option.value === "auto" && !view.sandboxAvailable
+              ? { ...option, label: "On (unavailable here)" }
+              : option,
+          )}
+        />
+        {!view.sandboxAvailable && view.sandboxNote && view.values.sandbox_mode.now !== "none" && (
+          <p className="k-notice k-notice-signal my-3">{view.sandboxNote}</p>
+        )}
         {view.values.sandbox_mode.now === "none" && (
           <p className="k-notice k-notice-bad my-3">
             Commands can read and change everything that you can, including your keys.

@@ -96,9 +96,23 @@ impl InteractionBroker {
     }
 
     /// Returns whether somebody still waited for this.
-    pub fn resolve_approval(&self, request_id: u64, choice: ApprovalChoice) -> bool {
+    pub fn resolve_approval(
+        &self,
+        request_id: u64,
+        choice: ApprovalChoice,
+        note: Option<String>,
+    ) -> bool {
+        let decision = match choice {
+            ApprovalChoice::Deny => {
+                match note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(text) => ApprovalDecision::DenyWithNote(text.to_string()),
+                    None => ApprovalDecision::Deny,
+                }
+            }
+            other => other.into(),
+        };
         let waiting = self.approvals.lock().unwrap().remove(&request_id);
-        waiting.is_some_and(|(_, reply)| reply.send(choice.into()).is_ok())
+        waiting.is_some_and(|(_, reply)| reply.send(decision).is_ok())
     }
 
     pub fn resolve_question(&self, request_id: u64, answer: Option<String>) -> bool {
@@ -133,8 +147,8 @@ pub struct DesktopApprovalHandler {
     session_id: String,
     broker: Arc<InteractionBroker>,
     emitter: Arc<dyn InteractionEmitter>,
-    /// What the user allowed for the rest of the session.
-    always_allowed: Mutex<HashSet<String>>,
+    /// What the user allowed for the rest of the session (shared across agent rebuilds, `4d`).
+    always_allowed: Arc<Mutex<HashSet<String>>>,
 }
 
 impl DesktopApprovalHandler {
@@ -143,11 +157,20 @@ impl DesktopApprovalHandler {
         broker: Arc<InteractionBroker>,
         emitter: Arc<dyn InteractionEmitter>,
     ) -> Arc<Self> {
+        Self::with_allowed(session_id, broker, emitter, Arc::default())
+    }
+
+    pub fn with_allowed(
+        session_id: String,
+        broker: Arc<InteractionBroker>,
+        emitter: Arc<dyn InteractionEmitter>,
+        always_allowed: Arc<Mutex<HashSet<String>>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             session_id,
             broker,
             emitter,
-            always_allowed: Mutex::default(),
+            always_allowed,
         })
     }
 
@@ -175,7 +198,7 @@ fn visible(text: &str) -> String {
 
 impl ApprovalHandler for DesktopApprovalHandler {
     fn confirm(&self, action_summary: &str) -> bool {
-        !matches!(self.decide(action_summary), ApprovalDecision::Deny)
+        self.decide(action_summary).is_allowed()
     }
 
     fn decide(&self, action_summary: &str) -> ApprovalDecision {
@@ -268,7 +291,8 @@ mod tests {
         fn emit_approval(&self, ask: ApprovalRequestPayload) {
             assert_eq!(self.broker.open().approvals.len(), 1);
             self.asked.lock().unwrap().push(ask.action_summary);
-            self.broker.resolve_approval(ask.request_id, self.choice);
+            self.broker
+                .resolve_approval(ask.request_id, self.choice, None);
         }
         fn emit_question(&self, ask: QuestionRequestPayload) {
             let last = ask.options.last().cloned();
@@ -339,6 +363,29 @@ mod tests {
         signal.stop();
         assert!(!agent.join().unwrap());
         assert_eq!(*nobody.1.lock().unwrap(), [id]);
-        assert!(!broker.resolve_approval(id, ApprovalChoice::AllowOnce));
+        assert!(!broker.resolve_approval(id, ApprovalChoice::AllowOnce, None));
+    }
+
+    #[test]
+    fn deny_with_note_delivers_user_instruction() {
+        struct Denier(Arc<InteractionBroker>);
+        impl InteractionEmitter for Denier {
+            fn emit_approval(&self, ask: ApprovalRequestPayload) {
+                self.0.resolve_approval(
+                    ask.request_id,
+                    ApprovalChoice::Deny,
+                    Some("use pnpm instead".into()),
+                );
+            }
+            fn emit_question(&self, _: QuestionRequestPayload) {}
+            fn emit_closed(&self, _: InteractionClosedPayload) {}
+        }
+        let broker = InteractionBroker::new();
+        let handler =
+            DesktopApprovalHandler::new("s".into(), broker.clone(), Arc::new(Denier(broker)));
+        assert_eq!(
+            handler.decide("run command `npm install`"),
+            ApprovalDecision::DenyWithNote("use pnpm instead".into())
+        );
     }
 }

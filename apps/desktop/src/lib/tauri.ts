@@ -86,8 +86,8 @@ export const api = {
   readFile: (workspace: string, file: string) =>
     invoke<ShownFile>("read_file", { workspace, file }),
   openInteractions: () => invoke<OpenInteractions>("open_interactions"),
-  answerApproval: (requestId: number, choice: ApprovalChoice) =>
-    invoke<boolean>("answer_approval", { requestId, choice }),
+  answerApproval: (requestId: number, choice: ApprovalChoice, note?: string) =>
+    invoke<boolean>("answer_approval", { requestId, choice, note: note ?? null }),
   answerQuestion: (requestId: number, answer: string | null) =>
     invoke<boolean>("answer_question", { requestId, answer }),
   searchSessions: (workspace: string, words: string) =>
