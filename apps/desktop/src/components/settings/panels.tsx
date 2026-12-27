@@ -138,6 +138,9 @@ export function Permissions(props: PanelProps) {
           </div>
         </form>
       </Group>
+      <Group title="Folders">
+        <ListField {...props} name="folders" label="Other folders to work in" example="../api" />
+      </Group>
       <Group title="Sandbox">
         <ChoiceField {...props} name="sandbox_mode" label="Run commands in a sandbox" options={SANDBOXES} />
         {view.values.sandbox_mode.now === "none" && (

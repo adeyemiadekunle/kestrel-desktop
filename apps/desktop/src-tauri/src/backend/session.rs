@@ -73,6 +73,7 @@ struct Live {
     checkpoints: Arc<CheckpointManager>,
     tasks: Arc<BackgroundTaskManager>,
     used_at: Instant,
+    folders: Vec<PathBuf>,
 }
 
 pub struct ManagedSession {
@@ -94,6 +95,7 @@ struct Seen {
     config: Arc<HarnessConfig>,
     checkpoints: Arc<CheckpointManager>,
     tasks: Arc<BackgroundTaskManager>,
+    folders: Vec<PathBuf>,
 }
 
 impl ManagedSession {
@@ -123,6 +125,7 @@ impl ManagedSession {
                 config: seen.config,
                 checkpoints: seen.checkpoints,
                 tasks: seen.tasks,
+                folders: seen.folders,
                 used_at: Instant::now(),
             }),
             is_stale: AtomicBool::new(false),
@@ -254,6 +257,11 @@ impl ManagedSession {
         self.live().checkpoints.clone()
     }
 
+    /// The folders it works in besides the project.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.live().folders.clone()
+    }
+
     fn tell(&self) {
         self.events.emit_session_changed(self.snapshot());
     }
@@ -268,6 +276,7 @@ impl ManagedSession {
         live.config = seen.config;
         live.checkpoints = seen.checkpoints;
         live.tasks = seen.tasks;
+        live.folders = seen.folders;
     }
 
     /// Does something short with the agent while no turn runs.
@@ -669,6 +678,14 @@ fn plain(text: &str) -> String {
     shown
 }
 
+/// Kestrel names a command of the terminal for this.
+fn for_the_app(note: &str) -> String {
+    match note.split_once("type /add-dir ") {
+        Some((note, _)) => format!("{note}name it in Settings, under Permissions."),
+        None => note.to_string(),
+    }
+}
+
 fn look_at(agent: &HeadlessHarness) -> Seen {
     let inner = agent.inner();
     let session = &inner.session;
@@ -699,7 +716,7 @@ fn look_at(agent: &HeadlessHarness) -> Seen {
         stopping: false,
         queue: Vec::new(),
         mcp_problems: agent.mcp_problems().to_vec(),
-        notes: inner.notes.clone(),
+        notes: inner.notes.iter().map(|note| for_the_app(note)).collect(),
         untrusted_settings: agent.config().ignored_workspace_settings.clone(),
     };
     let details = SessionDetails {
@@ -723,6 +740,7 @@ fn look_at(agent: &HeadlessHarness) -> Seen {
         config: Arc::new(agent.config().clone()),
         checkpoints: inner.checkpoints.clone(),
         tasks: inner.tasks.clone(),
+        folders: agent.folders().to_vec(),
     }
 }
 

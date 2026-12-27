@@ -78,28 +78,83 @@ pub struct Changes {
     pub note: Option<String>,
 }
 
-/// All that has changed since the last commit, new files too. `None` without Git.
-pub fn changes(dir: &Path) -> Result<Option<Changes>> {
+/// What to show of a project and the other folders that a session works in. Files in those have
+/// their full path. `of_turn` is what the last turn did, for folders without Git.
+pub fn all_changes(dir: &Path, folders: &[PathBuf], of_turn: &[String]) -> Changes {
+    let roots = || std::iter::once(dir).chain(folders.iter().map(PathBuf::as_path));
+    let root_of = |path: &Path| {
+        roots()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+    };
+    let (mut diff, mut notes, mut without_git) = (String::new(), Vec::new(), Vec::new());
+    for root in roots() {
+        let inner: Vec<_> = roots()
+            .filter(|other| *other != root)
+            .filter_map(|other| other.strip_prefix(root).ok())
+            .collect();
+        let place = if root == dir {
+            String::new()
+        } else {
+            format!("{}/", root.display()).replace('\\', "/")
+        };
+        match changes(root, &place, &inner) {
+            Ok(Some(found)) => {
+                diff.push_str(&found.diff);
+                notes.extend(found.note);
+            }
+            Ok(None) => {
+                without_git.push(root);
+                notes.push(if root == dir {
+                    "This folder is not under Git, so only the last turn is shown.".into()
+                } else {
+                    format!("{place} is not under Git, so only the last turn is shown.")
+                });
+            }
+            Err(e) => notes.push(format!("{e:#}")),
+        }
+    }
+    for change in of_turn {
+        let root = root_of(path_of(change).1).unwrap_or(dir);
+        if without_git.contains(&root) {
+            diff.push_str(&as_diff(dir, change));
+        }
+    }
+    Changes {
+        diff,
+        note: Some(notes.join("\n")).filter(|notes| !notes.is_empty()),
+    }
+}
+
+/// All that has changed since the last commit, new files too. `None` without Git. Files are named
+/// from `place` on, and those in the folders `without` are left out.
+fn changes(dir: &Path, place: &str, without: &[&Path]) -> Result<Option<Changes>> {
     if git_text(dir, &["rev-parse", "--is-inside-work-tree"]).is_none() {
         return Ok(None);
     }
     let has_commit = git_text(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
     let empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     let since = if has_commit { "HEAD" } else { empty_tree };
-    let out = git(
-        dir,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--ignore-submodules=dirty",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--relative",
-            since,
-        ],
-    )?;
+    let prefixes = ["src-prefix=a", "dst-prefix=b"].map(|side| format!("--{side}/{place}"));
+    let without = without.iter().map(|inner| {
+        let inner = inner.display().to_string().replace('\\', "/");
+        format!(":(exclude,literal){inner}")
+    });
+    let without: Vec<String> = without.collect();
+    let only = ["--", "."].into_iter();
+    let only: Vec<&str> = only.chain(without.iter().map(String::as_str)).collect();
+    let args = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--ignore-submodules=dirty",
+        &prefixes[0],
+        &prefixes[1],
+        "--relative",
+        since,
+    ];
+    let out = git(dir, &[&args[..], &only].concat())?;
     ensure!(
         out.status.success(),
         "{}",
@@ -107,10 +162,10 @@ pub fn changes(dir: &Path) -> Result<Option<Changes>> {
     );
     let mut diff = String::from_utf8_lossy(&out.stdout).into_owned();
     let list = ["ls-files", "-z", "--others", "--exclude-standard"];
-    let new = git_text(dir, &list).unwrap_or_default();
+    let new = git_text(dir, &[&list[..], &only].concat()).unwrap_or_default();
     let new: Vec<&str> = new.split('\0').filter(|f| !f.is_empty()).collect();
     for file in new.iter().take(NEW_FILES_LIMIT) {
-        diff.push_str(&as_new_file(dir, file));
+        diff.push_str(&as_new_file(dir, place, file));
     }
     let mut note = None;
     if new.len() > NEW_FILES_LIMIT {
@@ -125,9 +180,10 @@ pub fn changes(dir: &Path) -> Result<Option<Changes>> {
     Ok(Some(Changes { diff, note }))
 }
 
-fn as_new_file(dir: &Path, file: &str) -> String {
-    let head = format!("diff --git a/{file} b/{file}\nnew file mode 100644\n");
+fn as_new_file(dir: &Path, place: &str, file: &str) -> String {
     let path = dir.join(file);
+    let file = format!("{place}{file}");
+    let head = format!("diff --git a/{file} b/{file}\nnew file mode 100644\n");
     // A link could lead out of the project, or to something that never ends.
     let is_small = std::fs::symlink_metadata(&path)
         .is_ok_and(|about| about.is_file() && about.len() <= FILE_LIMIT);
@@ -152,17 +208,18 @@ fn as_new_file(dir: &Path, file: &str) -> String {
     }
 }
 
-/// What the last turn did, for a project without Git. Kestrel tells it in a form of its own.
-pub fn changes_of_turn(dir: &Path, changes: &[String]) -> String {
-    changes.iter().map(|change| as_diff(dir, change)).collect()
-}
-
-fn as_diff(dir: &Path, change: &str) -> String {
-    let mut lines = change.lines();
-    let summary = lines.next().unwrap_or_default();
+/// What Kestrel says that a turn did to a file: whether it is new or gone, and which one it is.
+fn path_of(change: &str) -> (&str, &Path) {
+    let summary = change.lines().next().unwrap_or_default();
     let (what, rest) = summary.split_at_checked(2).unwrap_or(("", summary));
     let path = rest.rsplit_once(" (").map_or(rest, |(path, _)| path);
-    let path = Path::new(path);
+    (what, Path::new(path))
+}
+
+/// Kestrel tells the changes of a turn in a form of its own.
+fn as_diff(dir: &Path, change: &str) -> String {
+    let (what, path) = path_of(change);
+    let lines = change.lines().skip(1);
     let path = path.strip_prefix(dir).unwrap_or(path).display().to_string();
     let path = path.replace('\\', "/");
     let mut out = format!("diff --git a/{path} b/{path}\n");
@@ -238,14 +295,14 @@ pub fn find_files(dir: &Path, query: &str, limit: usize) -> Vec<String> {
 /// The largest file that is shown.
 const SHOWN_LIMIT: u64 = 2_000_000;
 
-/// A file of the project, to look at.
-pub fn read_file(dir: &Path, file: &str) -> Result<ShownFile> {
+/// A file of the project, or of another folder that is worked in, to look at.
+pub fn read_file(dir: &Path, folders: &[PathBuf], file: &str) -> Result<ShownFile> {
     let path = dir.join(file);
     let path = kestrel::paths::PathExt::canonical(&*path)
         .with_context(|| format!("{file} is not there any more"))?;
     // Also where a link leads to.
     ensure!(
-        path.starts_with(dir),
+        path.starts_with(dir) || folders.iter().any(|folder| path.starts_with(folder)),
         "{file} is not in the folder of this project"
     );
     let about = path.metadata()?;
@@ -341,7 +398,7 @@ mod tests {
         write("a.txt", "one\n2\n");
         write("é new.txt", "hello\n");
         write("big.bin", "\0");
-        let shown = changes(dir.path()).unwrap().unwrap();
+        let shown = changes(dir.path(), "", &[]).unwrap().unwrap();
         assert!(shown.diff.contains("-two\n+2\n"), "{}", shown.diff);
         assert!(shown
             .diff
@@ -353,14 +410,65 @@ mod tests {
     }
 
     #[test]
+    fn shows_other_folders_with_their_full_path() {
+        let (project, outer) = (repository(), repository());
+        let inner = outer.path().join("inner");
+        let plain = tempfile::tempdir().unwrap();
+        std::fs::create_dir(&inner).unwrap();
+        for dir in [project.path(), outer.path(), &inner, plain.path()] {
+            std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+            std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        }
+        let name = |dir: &Path, file: &str| dir.join(file).display().to_string().replace('\\', "/");
+        let of_turn = [project.path(), plain.path()].map(|dir| {
+            format!(
+                "+ {} (1 line)\n@@ line 1 @@\n+ new",
+                dir.join("new.txt").display()
+            )
+        });
+
+        let folders = [outer.path().into(), plain.path().into()];
+        let shown = all_changes(project.path(), &folders, &of_turn);
+        let files = |shown: &Changes| {
+            let lines = shown.diff.lines();
+            let files = lines.filter_map(|line| line.strip_prefix("diff --git a/"));
+            let mut files: Vec<_> = files
+                .map(|names| names.split_once(" b/").unwrap().1.to_string())
+                .collect();
+            files.sort();
+            files
+        };
+        let mut expected = vec!["a.txt".to_string(), "new.txt".into()];
+        expected.push(name(plain.path(), "new.txt"));
+        for file in ["a.txt", "new.txt", "inner/a.txt", "inner/new.txt"] {
+            expected.push(name(outer.path(), file));
+        }
+        expected.sort();
+        assert_eq!(files(&shown), expected, "{}", shown.diff);
+        let note = shown.note.unwrap();
+        assert!(
+            note.contains("not under Git") && note.lines().count() == 1,
+            "{note}"
+        );
+
+        // Nothing is shown twice if the project is in the other folder.
+        let shown = all_changes(&inner, &folders[..1], &[]);
+        let mut expected = vec!["a.txt".to_string(), "new.txt".into()];
+        expected.extend(["a.txt", "new.txt"].map(|file| name(outer.path(), file)));
+        expected.sort();
+        assert_eq!(files(&shown), expected, "{}", shown.diff);
+        assert_eq!(shown.note, None);
+    }
+
+    #[test]
     fn works_before_the_first_commit_and_without_git() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
-        assert!(changes(dir.path()).unwrap().is_none());
+        assert!(changes(dir.path(), "", &[]).unwrap().is_none());
         assert_eq!(find_files(dir.path(), "MAIN", 9), ["src/main.rs"]);
         run(dir.path(), &["init", "-q", "-b", "main"]);
-        let shown = changes(dir.path()).unwrap().unwrap();
+        let shown = changes(dir.path(), "", &[]).unwrap().unwrap();
         assert!(shown.diff.contains("+fn main() {}"));
         assert_eq!(branch(dir.path()).as_deref(), Some("main"));
     }
@@ -398,7 +506,7 @@ mod tests {
             .output();
         assert!(ran.exists());
         std::fs::remove_file(&ran).unwrap();
-        let shown = changes(dir.path()).unwrap().unwrap();
+        let shown = changes(dir.path(), "", &[]).unwrap().unwrap();
         assert!(shown.diff.contains("+changed"), "{}", shown.diff);
         branch(dir.path());
         find_files(dir.path(), "a", 9);
@@ -411,7 +519,10 @@ mod tests {
             "M /p/src/a (1).rs (10 -> 11 lines, 5 -> 6 bytes)\n@@ line 3 @@\n  same\n- old\n+ new\n+ more\n@@ line 9 @@\n  end".to_string(),
             "+ /p/new.rs (new file, 4 bytes)\n@@ line 1 @@\n+ hi".to_string(),
         ];
-        let diff = changes_of_turn(Path::new("/p"), &changes);
+        let diff: String = changes
+            .iter()
+            .map(|c| as_diff(Path::new("/p"), c))
+            .collect();
         assert_eq!(
             diff,
             "diff --git a/src/a (1).rs b/src/a (1).rs\n@@ -3 +3 @@\n same\n-old\n+new\n+more\n\
@@ -431,7 +542,7 @@ mod tests {
         write("a.PNG", b"\0png");
         write("big.txt", &vec![b'x'; SHOWN_LIMIT as usize + 1]);
         std::fs::write(outer.join("secret.txt"), "secret").unwrap();
-        let read = |name: &str| read_file(&dir, name);
+        let read = |name: &str| read_file(&dir, &[], name);
 
         assert_eq!(
             read("a.txt").unwrap(),
@@ -455,6 +566,8 @@ mod tests {
         assert!(refused(&absolute).contains("not in the folder"));
         assert!(refused(".").contains("not a file"));
         assert!(refused("gone.txt").contains("not there"));
+        let folders = [outer.clone()];
+        assert!(read_file(&dir, &folders, &absolute).is_ok());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(outer.join("secret.txt"), dir.join("link.txt")).unwrap();
