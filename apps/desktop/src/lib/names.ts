@@ -12,6 +12,11 @@ export function modelName(spec: string): string {
   return spec.slice(spec.indexOf("/") + 1) || spec;
 }
 
+/** The last part of a path. */
+export function folderName(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+}
+
 export function contextLeft({ usedTokens, contextWindow }: SessionSnapshot): number {
   const used = usedTokens / Math.max(contextWindow, 1);
   return Math.max(0, Math.min(100, Math.round((1 - used) * 100)));

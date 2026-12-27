@@ -24,7 +24,6 @@ export function Changes({
   onOpenFile,
 }: InspectorProps & { onOpenFile: (path: string) => void }) {
   if (!data) return null;
-  const { running, turnsCompleted } = view.snapshot;
   return (
     <div className="flex flex-col gap-4">
       {data.diffNote && <p className="text-k-muted">{data.diffNote}</p>}
@@ -35,11 +34,11 @@ export function Changes({
           emptyLabel="No changes. What Kestrel edits here shows up as soon as it does."
         />
       </div>
-      {turnsCompleted > 0 && (
+      {data.canUndo && (
         <Button
           size="sm"
           className="self-start"
-          disabled={running}
+          disabled={view.snapshot.running}
           onClick={onUndo}
           title="Puts the files back that the last turn changed"
         >

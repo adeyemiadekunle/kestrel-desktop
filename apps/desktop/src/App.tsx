@@ -446,11 +446,12 @@ export function App() {
     void attempt(api.answerQuestion(requestId, answer));
   };
 
-  const menuSession = ({ sessionId: id, title }: NonNullable<typeof snapshot>): MenuSession => {
+  const menuSession = (open: NonNullable<typeof view>): MenuSession => {
+    const id = open.snapshot.sessionId;
     const saved = project?.summary?.sessions.find((session) => session.id === id);
     return {
       id,
-      title: title ?? "New session",
+      title: titleOf(open),
       isPinned: saved?.isPinned ?? false,
       isSaved: saved !== undefined,
     };
@@ -536,8 +537,7 @@ export function App() {
               onTogglePanel={() => setPanelOpen(!panelOpen)}
               isMenuOpen={menu?.from === "header"}
               onMenu={(place) =>
-                snapshot &&
-                setMenu(place && { from: "header", place, session: menuSession(snapshot) })
+                setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
             />
             {openError && project && (

@@ -318,6 +318,7 @@ fn nothing_waits_for_a_turn_that_asks_the_user() {
         assert_eq!(snapshot.permission_mode, "workspace-write");
     }));
     let id = &session.session_id;
+    assert!(!desk.backend.inspector(id).unwrap().can_undo);
     let error = desk.backend.undo(id).unwrap_err().to_string();
     assert!(error.contains("still working"), "{error}");
 
@@ -339,8 +340,10 @@ fn nothing_waits_for_a_turn_that_asks_the_user() {
         "{}",
         shown.diff
     );
+    assert!(shown.can_undo);
     assert!(shown.diff_note.unwrap().contains("not under Git"));
     assert_eq!(desk.backend.undo(id).unwrap().files, ["a.txt"]);
+    assert!(!desk.backend.inspector(id).unwrap().can_undo);
     assert!(!file.exists());
 }
 

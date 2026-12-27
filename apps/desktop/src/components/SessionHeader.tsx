@@ -21,7 +21,7 @@ export function SessionHeader({ view, panelOpen, onTogglePanel, isMenuOpen, onMe
       className="flex h-12 shrink-0 items-center gap-1 border-b border-k-border pr-3 pl-5"
     >
       <h1 data-tauri-drag-region className="min-w-0 truncate text-k-read font-semibold">
-        {titleOf(view.snapshot)}
+        {titleOf(view)}
       </h1>
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />
       <div data-tauri-drag-region className="flex-1 self-stretch" />

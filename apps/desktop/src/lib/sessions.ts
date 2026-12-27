@@ -1,5 +1,5 @@
-import type { SessionListItem, SessionSnapshot } from "../types";
-import type { DeskState } from "./desk";
+import type { SessionListItem } from "../types";
+import type { DeskState, SessionView } from "./desk";
 
 export interface SessionRow {
   id: string;
@@ -16,8 +16,10 @@ export interface SessionGroup {
   rows: SessionRow[];
 }
 
-export function titleOf(snapshot: SessionSnapshot): string {
-  return snapshot.title?.trim() || "New session";
+/** Its name. Until the first turn is over, this is what was asked first. */
+export function titleOf({ snapshot, items }: Pick<SessionView, "snapshot" | "items">): string {
+  const asked = items.find((item) => item.kind === "user")?.text.split(/\s+/).filter(Boolean).join(" ");
+  return snapshot.title?.trim() || asked?.slice(0, 80) || "New session";
 }
 
 /** The saved sessions of a project, with those that are open but not saved yet: pinned, then by age. */
@@ -33,12 +35,13 @@ export function sessionGroups(
     return { ...item, title: open || item.title || "Untitled session", isSaved: true };
   });
   const known = new Set(rows.map((row) => row.id));
-  for (const { snapshot, items } of Object.values(state.sessions)) {
+  for (const view of Object.values(state.sessions)) {
+    const { snapshot, items } = view;
     const { sessionId: id, model } = snapshot;
     // One without a word in it is only worth a row while it is on the screen.
     const isShown = items.length > 0 || state.activeId === id;
     if (known.has(id) || snapshot.workspace !== workspace || !isShown) continue;
-    const title = titleOf(snapshot);
+    const title = titleOf(view);
     rows.push({ id, model, title, modifiedAt: now.getTime() / 1000, isPinned: false, isSaved: false });
   }
   const wanted = query.trim().toLowerCase();
