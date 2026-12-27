@@ -18,6 +18,7 @@ import { type OwnCommand, ownCommand } from "../lib/ownCommands";
 import { complete, rank, startTyping, typingAt } from "../lib/suggest";
 import { usePopover } from "../lib/usePopover";
 import type { CommandSummary, ModelCatalogItem, PermissionMode } from "../types";
+import { ContextPopover, type ContextPopoverProps } from "./ContextPopover";
 import { ModelPicker } from "./ModelPicker";
 
 export interface ComposerProps {
@@ -43,7 +44,9 @@ export interface ComposerProps {
   onChoosingModel: (isChoosing: boolean) => void;
   onModelChange: (model: string) => void;
   onConnect: () => void;
-  onShowContext: () => void;
+  contextParts: ContextPopoverProps["parts"];
+  onCompact: () => void;
+  onLoadUsage: ContextPopoverProps["onLoadUsage"];
   /** How many commands run in the background. */
   runningTasks: number;
   onShowTasks: () => void;
@@ -124,6 +127,8 @@ export function Composer(props: ComposerProps) {
   const accept = (suggestion: Suggestion) => {
     if (typing) write(complete(draft.text, typing, suggestion.value));
   };
+  const add = usePopover<HTMLDivElement>();
+  const context = usePopover<HTMLDivElement>();
   const modeButton = useRef<HTMLButtonElement>(null);
   const thinkingButton = useRef<HTMLButtonElement>(null);
   const carryOut = (command: OwnCommand) => {
@@ -134,6 +139,7 @@ export function Composer(props: ComposerProps) {
     if (name === "image") files.current?.click();
     else if (name === "model" && wanted) props.onModelChange(command.argument);
     else if (name === "model") props.onChoosingModel(true);
+    else if (name === "tokens" || name === "usage") context.open();
     else if (name === "mode") {
       const mode = MODES.find(({ value }) => value === wanted);
       if (mode) props.onModeChange(mode.value);
@@ -202,7 +208,6 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const add = usePopover<HTMLDivElement>();
   const picker = useRef<HTMLDivElement>(null);
   const { isChoosingModel, onChoosingModel } = props;
   useEffect(() => {
@@ -464,9 +469,26 @@ export function Composer(props: ComposerProps) {
               onChange={(level) => props.onThinkingChange(level || null)}
             />
           )}
-          <IconButton label={`${left}% of the context left`} onClick={props.onShowContext}>
-            <ContextRing usedTokens={snapshot.usedTokens} limitTokens={snapshot.contextWindow} />
-          </IconButton>
+          <div ref={context.ref} className="relative" onKeyDown={context.move}>
+            {context.isOpen && (
+              <ContextPopover
+                snapshot={snapshot}
+                parts={props.contextParts}
+                onCompact={() => {
+                  context.close();
+                  props.onCompact();
+                }}
+                onLoadUsage={props.onLoadUsage}
+              />
+            )}
+            <IconButton
+              label={`${left}% of the context left`}
+              {...context.button}
+              aria-haspopup="dialog"
+            >
+              <ContextRing usedTokens={snapshot.usedTokens} limitTokens={snapshot.contextWindow} />
+            </IconButton>
+          </div>
         </div>
       </div>
     </div>

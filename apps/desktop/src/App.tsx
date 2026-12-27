@@ -11,7 +11,6 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } 
 import { flushSync } from "react-dom";
 import { ChatView, type Own } from "./components/ChatView";
 import { Composer } from "./components/Composer";
-import { ContextDialog } from "./components/ContextDialog";
 import { GoBackDialog } from "./components/GoBackDialog";
 import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
@@ -45,7 +44,7 @@ import type {
 } from "./types";
 
 type Overlay =
-  | { kind: "model" | "context" }
+  | { kind: "model" }
   | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
@@ -480,9 +479,6 @@ export function App() {
         return openInPanel({ kind: "changes" });
       case "tasks":
         return openInPanel({ kind: "tasks" });
-      case "tokens":
-      case "usage":
-        return setOverlay({ kind: "context" });
       case "undo":
         return undo();
       case "redo": {
@@ -713,7 +709,9 @@ export function App() {
                   onChoosingModel={chooseModel}
                   onModelChange={(model) => void change(api.switchModel(snapshot.sessionId, model))}
                   onConnect={openModels}
-                  onShowContext={() => setOverlay({ kind: "context" })}
+                  contextParts={details?.contextParts ?? []}
+                  onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
+                  onLoadUsage={loadUsage}
                   runningTasks={runningTasks}
                   onShowTasks={() => openInPanel({ kind: "tasks" })}
                   onProblem={(text) => dispatch({ type: "failed", text })}
@@ -805,18 +803,6 @@ export function App() {
           project={project ? projectName(project) : "this project"}
           onAdd={(forProject) => void addFolder(overlay.session, forProject)}
           onRemove={(path) => void change(api.removeFolder(overlay.session.id, path))}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-      {overlay?.kind === "context" && snapshot && (
-        <ContextDialog
-          snapshot={snapshot}
-          parts={details?.contextParts ?? []}
-          onCompact={() => {
-            setOverlay(null);
-            void attempt(api.compactSession(snapshot.sessionId));
-          }}
-          onLoadUsage={loadUsage}
           onClose={() => setOverlay(null)}
         />
       )}
