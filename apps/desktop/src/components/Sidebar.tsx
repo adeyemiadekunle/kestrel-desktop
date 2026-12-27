@@ -2,7 +2,7 @@ import { Button, IconButton, KestrelMark } from "@kestrel-code/ui/react";
 import { ChevronsUpDown, FolderOpen, FolderX, Settings, SquarePen } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
-import { isMac, MOD, modelName } from "../lib/names";
+import { folderName, isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
 import { usePopover } from "../lib/usePopover";
 import { MenuButton, type MenuPlace, type MenuSession } from "./SessionMenu";
@@ -15,7 +15,7 @@ export interface Project {
 }
 
 export function projectName({ path, summary }: Project): string {
-  return summary?.name ?? path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+  return summary?.name ?? folderName(path);
 }
 
 export interface SidebarProps {

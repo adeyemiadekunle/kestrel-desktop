@@ -606,11 +606,13 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot> {
         let session = self.session(session_id)?;
-        let of_turn = session.checkpoints().changes_of_last_turn();
+        let checkpoints = session.checkpoints();
+        let of_turn = checkpoints.changes_of_last_turn();
         let changes = project::all_changes(&session.workspace, &session.folders(), &of_turn);
         Ok(InspectorSnapshot {
             diff: changes.diff,
             diff_note: changes.note,
+            can_undo: checkpoints.last_turn_summary().is_some(),
             details: session.details(),
         })
     }

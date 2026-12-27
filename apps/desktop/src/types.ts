@@ -135,6 +135,8 @@ export interface CommandSummary {
 export interface InspectorSnapshot {
   diff: string;
   diffNote: string | null;
+  /** Whether a turn changed files that can be put back. */
+  canUndo: boolean;
   contextParts: Array<{ name: string; tokens: number }>;
   skills: SkillSummary[];
   plugins: PluginSummary[];

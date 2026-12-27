@@ -90,6 +90,8 @@ pub struct InspectorSnapshot {
     pub diff: String,
     /// What the diff leaves out, or why there is none.
     pub diff_note: Option<String>,
+    /// Whether a turn changed files that can be put back.
+    pub can_undo: bool,
     #[serde(flatten)]
     pub details: SessionDetails,
 }

@@ -1,6 +1,7 @@
 import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
 import { Folder, FolderOpen } from "lucide-react";
 import React, { useState } from "react";
+import { folderName } from "../lib/names";
 import type { SessionSnapshot } from "../types";
 import { type Project, projectName } from "./Sidebar";
 
@@ -116,7 +117,10 @@ export function FoldersDialog({ folders, project, onAdd, onRemove, onClose }: {
             {folders.map(({ path, ofSession }) => (
               <li key={path} className="flex min-h-10 items-center gap-2 border-b border-k-border">
                 <Folder size={14} className="shrink-0" />
-                <span className="can-select min-w-0 flex-1 truncate" title={path}>
+                <span className="max-w-[60%] shrink-0 truncate" title={path}>
+                  {folderName(path)}
+                </span>
+                <span className="can-select min-w-0 flex-1 truncate text-k-small text-k-muted" title={path}>
                   {path}
                 </span>
                 {ofSession ? (
@@ -124,7 +128,7 @@ export function FoldersDialog({ folders, project, onAdd, onRemove, onClose }: {
                     <CloseIcon />
                   </IconButton>
                 ) : (
-                  <span className="text-k-small text-k-muted">in Settings</span>
+                  <span className="shrink-0 text-k-small text-k-muted">in Settings</span>
                 )}
               </li>
             ))}
