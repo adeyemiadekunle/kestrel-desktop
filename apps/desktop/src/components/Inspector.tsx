@@ -1,11 +1,10 @@
-import { formatTokenCount, formatUsd } from "@kestrel-code/ui/core";
-import { Button, ContextMeter, DiffView, IconButton } from "@kestrel-code/ui/react";
+import { Button, DiffView, IconButton } from "@kestrel-code/ui/react";
 import { ArrowLeft, Globe, Square, Undo2 } from "lucide-react";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import type { SessionView } from "../lib/desk";
-import { errorText, modelName, taskNote, taskState } from "../lib/names";
+import { taskNote, taskState } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
-import type { BackgroundTask, InspectorSnapshot, UsageReport } from "../types";
+import type { BackgroundTask, InspectorSnapshot } from "../types";
 
 export interface InspectorProps {
   view: SessionView;
@@ -13,8 +12,6 @@ export interface InspectorProps {
   tasks: BackgroundTask[];
   onUndo: () => void;
   onStopTask: (id: string) => void;
-  onCompact: () => void;
-  onLoadUsage: () => Promise<UsageReport>;
 }
 
 export function Changes({
@@ -203,103 +200,5 @@ function Output({ text }: { text: string }) {
     >
       {text}
     </pre>
-  );
-}
-
-export function Context({ view, data, onCompact, onLoadUsage }: InspectorProps) {
-  const { snapshot } = view;
-  const [usage, setUsage] = useState<UsageReport | string | null>(null);
-  useEffect(() => {
-    if (snapshot.running) return;
-    let isLate = false;
-    onLoadUsage().then(
-      (report) => !isLate && setUsage(report),
-      (error) => !isLate && setUsage(errorText(error)),
-    );
-    return () => {
-      isLate = true;
-    };
-  }, [snapshot.running, snapshot.sessionId, onLoadUsage]);
-
-  const parts = (data?.contextParts ?? [])
-    .filter((part) => part.tokens > 0)
-    .sort((a, b) => b.tokens - a.tokens);
-  return (
-    <div className="flex flex-col">
-      <div className="k-pane-head">
-        <span>
-          {formatTokenCount(snapshot.usedTokens)} of {formatTokenCount(snapshot.contextWindow)} tokens
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="k-pane-actions"
-          disabled={snapshot.running || snapshot.turnsCompleted === 0}
-          onClick={onCompact}
-          title="Makes room, best before you start on something else"
-        >
-          Summarize now
-        </Button>
-      </div>
-      <div className="flex flex-col gap-6 p-[16px]">
-        <section aria-label="What fills it">
-          <ContextMeter
-            usedTokens={snapshot.usedTokens}
-            limitTokens={snapshot.contextWindow}
-            compactAt={snapshot.compactAt}
-          />
-          <dl className="pt-2">
-            {parts.map((part) => (
-              <Amount key={part.name} name={part.name[0].toUpperCase() + part.name.slice(1)} amount={formatTokenCount(part.tokens)} />
-            ))}
-          </dl>
-          <p className="pt-2 text-k-small text-k-muted">
-            Older messages are summarized at {formatTokenCount(snapshot.compactAt)}.
-          </p>
-        </section>
-        <section aria-label="Cost">
-          <h2 className="pb-1 text-k-small text-k-muted">Cost</h2>
-          <dl>
-            <Amount name="This session" amount={formatUsd(snapshot.totalCostUsd)} />
-            {usage && typeof usage === "object" && (
-              <>
-                <Amount
-                  name={`All projects, last ${usage.days} days`}
-                  amount={formatUsd(usage.total.cost_usd ?? 0)}
-                />
-                {usage.by_model.slice(0, 6).map((row) => (
-                  <Amount
-                    key={row.name}
-                    isQuiet
-                    name={modelName(row.name)}
-                    title={row.name}
-                    amount={formatUsd(row.cost_usd ?? 0)}
-                  />
-                ))}
-              </>
-            )}
-          </dl>
-          {typeof usage === "string" && <p className="text-k-muted">{usage}</p>}
-        </section>
-      </div>
-    </div>
-  );
-}
-
-interface AmountProps {
-  name: string;
-  amount: string;
-  title?: string;
-  isQuiet?: boolean;
-}
-
-function Amount({ name, amount, title, isQuiet }: AmountProps) {
-  return (
-    <div className={`flex min-h-[28px] items-center gap-3 ${isQuiet ? "pl-4 text-k-small text-k-muted" : ""}`}>
-      <dt className="min-w-0 flex-1 truncate" title={title}>
-        {name}
-      </dt>
-      <dd className="shrink-0 text-k-small text-k-muted tabular-nums">{amount}</dd>
-    </div>
   );
 }

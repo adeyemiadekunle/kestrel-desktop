@@ -1,5 +1,5 @@
 import { FilePath } from "@kestrel-code/ui/react";
-import { Gauge, FileDiff, FileText, Globe, type LucideIcon, SquareTerminal } from "lucide-react";
+import { FileDiff, FileText, Globe, type LucideIcon, SquareTerminal } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
 
@@ -18,7 +18,6 @@ interface Choice {
 
 const VIEWS: Choice[] = [
   { label: "Changes", icon: FileDiff, what: { kind: "changes" } },
-  { label: "Context", icon: Gauge, what: { kind: "context" } },
   { label: "Tasks", icon: SquareTerminal, what: { kind: "tasks" } },
 ];
 

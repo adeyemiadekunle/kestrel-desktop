@@ -1,6 +1,5 @@
 import { CloseIcon, IconButton } from "@kestrel-code/ui/react";
 import {
-  Gauge,
   FileDiff,
   FileText,
   Globe,
@@ -20,7 +19,7 @@ import {
 } from "../lib/panel";
 import { pages } from "../lib/pages";
 import { FileView } from "./FileView";
-import { Changes, Context, type InspectorProps, Tasks } from "./Inspector";
+import { Changes, type InspectorProps, Tasks } from "./Inspector";
 import { NewTab } from "./NewTab";
 import { PageView } from "./PageView";
 
@@ -42,7 +41,7 @@ export function SidePanel(props: SidePanelProps) {
   const [taskId, setTaskId] = useState<string | null>(null);
   const open = (what: Content, instead?: number) => onPanel({ type: "open", place, what, instead });
   // The others scroll parts of what they show.
-  const scrolls = active.kind === "changes" || active.kind === "context";
+  const scrolls = active.kind === "changes";
   return (
     <aside
       aria-label="Side panel"
@@ -60,7 +59,6 @@ export function SidePanel(props: SidePanelProps) {
         {active.kind === "changes" && (
           <Changes {...props} onOpenFile={(path) => open({ kind: "file", path })} />
         )}
-        {active.kind === "context" && <Context {...props} />}
         {active.kind === "tasks" && (
           <Tasks
             tasks={tasks}
@@ -109,7 +107,6 @@ export function SidePanel(props: SidePanelProps) {
 
 const ICONS: Record<Tab["kind"], LucideIcon> = {
   changes: FileDiff,
-  context: Gauge,
   tasks: SquareTerminal,
   new: Plus,
   file: FileText,

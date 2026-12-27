@@ -32,6 +32,6 @@ With Tailwind CSS 4, which gets utilities such as `bg-k-surface`, `text-k-muted`
 ```
 
 - `@kestrel-code/ui/core` needs no framework: `parseUnifiedDiff`, `applyTheme`, `readStoredTheme`, `kestrelBirdSvg`, `KESTREL_PALETTE`, and what formats tokens, costs and times.
-- `@kestrel-code/ui/react` has `Button`, `IconButton`, `Select`, `SuggestField`, `Segmented`, `Switch`, `Badge`, `Tabs`, `Dialog`, `StepGroup`, `Trail`, `ToolCard`, `ThinkingBlock`, `Working`, `LineCount`, `DiffView`, `ContextMeter`, `ContextRing`, `FilePath`, `ApprovalCard`, `QuestionCard`, `ThemeToggle` and `KestrelMark`.
+- `@kestrel-code/ui/react` has `Button`, `IconButton`, `Select`, `SuggestField`, `Segmented`, `Switch`, `Badge`, `Tabs`, `Dialog`, `StepGroup`, `Trail`, `ToolCard`, `ThinkingBlock`, `Working`, `LineCount`, `DiffView`, `ContextMeter`, `ContextRing`, `FilePath`, `ApprovalCard`, `QuestionCard`, `ThemeToggle`, `KestrelMark` and `KestrelLogo`.
 
 The theme follows the system. `data-theme="light"` or `"dark"` on the `html` element overrides it. The tests check that all text can be read in both.

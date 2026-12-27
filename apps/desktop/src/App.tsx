@@ -8,6 +8,7 @@ import {
   QuestionCard,
 } from "@kestrel-code/ui/react";
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ChatView, type Own } from "./components/ChatView";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
@@ -21,9 +22,9 @@ import {
 } from "./components/SessionMenu";
 import { SidePanel } from "./components/SidePanel";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
-import { type Project, projectName, Sidebar } from "./components/Sidebar";
-import { FirstMessage, Welcome } from "./components/Welcome";
-import { type Draft, EMPTY_DRAFT } from "./lib/desk";
+import { type Project, projectName, Sidebar, SidebarButton } from "./components/Sidebar";
+import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
+import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
 import { errorText, isMac } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
@@ -31,6 +32,7 @@ import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
 import { loadProjects, saveProjects } from "./lib/projects";
 import { titleOf } from "./lib/sessions";
+import { loadSidebar, saveSidebar } from "./lib/sidebar";
 import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
 import { useDesk } from "./lib/useDesk";
 import type {
@@ -62,6 +64,11 @@ export function App() {
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
+  const [sidebarOpen, setSidebarOpen] = useState(loadSidebar);
+  const showSidebar = (isOpen: boolean) => {
+    setSidebarOpen(isOpen);
+    saveSidebar(isOpen);
+  };
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [providers, setProviders] = useState<ProviderAuthStatus[]>([]);
   const [overlay, setOverlay] = useState<Overlay>(null);
@@ -196,6 +203,7 @@ export function App() {
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
     t: () => openInPanel({ kind: "new" }),
+    b: () => projects.length > 0 && showSidebar(!sidebarOpen),
     ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
   };
   const follow = useRef((_url: string) => {});
@@ -235,6 +243,8 @@ export function App() {
   // Changes and context, whenever they can be different.
   const steps = view?.steps;
   const running = snapshot?.running;
+  /** Nothing was said in it yet. */
+  const isNew = view?.items.length === 0 && !running;
   const readInspector = useCallback(
     async (id: string) => {
       const data = await attempt(api.getInspector(id));
@@ -469,9 +479,6 @@ export function App() {
         return openInPanel({ kind: "changes" });
       case "tasks":
         return openInPanel({ kind: "tasks" });
-      case "tokens":
-      case "usage":
-        return openInPanel({ kind: "context" });
       case "undo":
         return undo();
       case "redo": {
@@ -501,6 +508,8 @@ export function App() {
       case "clear":
         return void newSession(activePath);
       case "resume":
+        // It has to be there first.
+        flushSync(() => showSidebar(true));
         return document.getElementById("find-session")?.focus();
       case "rename":
         if (session.isSaved && argument) return rename(session, argument);
@@ -579,6 +588,13 @@ export function App() {
   return (
     <div className="relative flex h-full overflow-hidden">
       {projects.length > 0 && (
+        <SidebarButton
+          isOpen={sidebarOpen}
+          isWaiting={[...waitingSessions(state)].some((id) => id !== activeId)}
+          onToggle={() => showSidebar(!sidebarOpen)}
+        />
+      )}
+      {projects.length > 0 && sidebarOpen && (
         <Sidebar
           projects={projects}
           active={project}
@@ -606,12 +622,13 @@ export function App() {
         />
       )}
       {projects.length > 0 && (
-        <main className="relative flex min-w-0 flex-1 overflow-hidden border-l border-k-border bg-k-surface">
+        <main className={`relative flex min-w-0 flex-1 overflow-hidden bg-k-surface ${sidebarOpen ? "border-l border-k-border" : ""}`}>
           <div className="relative flex min-w-0 flex-1 flex-col">
             {failures}
             <SessionHeader
               key={activeId}
               view={view}
+              isAtEdge={!sidebarOpen}
               panelOpen={panelOpen}
               onTogglePanel={() => setPanelOpen(!panelOpen)}
               isMenuOpen={menu?.from === "header"}
@@ -632,11 +649,8 @@ export function App() {
             )}
             {view && snapshot && (
               <>
-                {view.items.length === 0 && !running ? (
-                  <FirstMessage
-                    project={project ? projectName(project) : "this project"}
-                    onChoose={(text) => setDraft({ ...(state.drafts[view.snapshot.sessionId] ?? EMPTY_DRAFT), text })}
-                  />
+                {isNew ? (
+                  <FirstMessage project={project ? projectName(project) : "this project"} />
                 ) : (
                   <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
                 )}
@@ -695,11 +709,20 @@ export function App() {
                   onChoosingModel={chooseModel}
                   onModelChange={(model) => void change(api.switchModel(snapshot.sessionId, model))}
                   onConnect={openModels}
-                  onShowContext={() => openInPanel({ kind: "context" })}
+                  contextParts={details?.contextParts ?? []}
+                  onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
+                  onLoadUsage={loadUsage}
                   runningTasks={runningTasks}
                   onShowTasks={() => openInPanel({ kind: "tasks" })}
                   onProblem={(text) => dispatch({ type: "failed", text })}
                 />
+                {isNew && (
+                  <Ideas
+                    onChoose={(text) => {
+                      setDraft({ ...(state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT), text });
+                    }}
+                  />
+                )}
               </>
             )}
           </div>
@@ -715,8 +738,6 @@ export function App() {
               tasks={tasks}
               onUndo={() => void undo()}
               onStopTask={(id) => void stopTask(id)}
-              onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
-              onLoadUsage={loadUsage}
             />
           )}
         </main>

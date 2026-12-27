@@ -6,7 +6,7 @@ export function moveInMenu(menu: HTMLElement | null, e: React.KeyboardEvent): bo
   const entries = [...(menu?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
   const at = entries.indexOf(document.activeElement as HTMLElement);
   const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: entries.length - 1 }[e.key];
-  if (to === undefined) return false;
+  if (to === undefined || entries.length === 0) return false;
   e.preventDefault();
   entries[(to + entries.length) % entries.length]?.focus();
   return true;
@@ -42,5 +42,5 @@ export function usePopover<T extends HTMLElement>() {
     "aria-expanded": isOpen,
     onClick: () => setIsOpen((open) => !open),
   };
-  return { ref, isOpen, close, move, button };
+  return { ref, isOpen, open: () => setIsOpen(true), close, move, button };
 }

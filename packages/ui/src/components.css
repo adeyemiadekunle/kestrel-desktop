@@ -77,6 +77,10 @@
 .k-btn-danger { border-color: color-mix(in srgb, var(--k-bad) 50%, transparent); color: var(--k-bad); }
 .k-btn-danger:hover:not(:disabled) { background: var(--k-bad-soft); }
 
+/* The bird with its name */
+.k-logo { display: inline-flex; align-items: center; gap: 0.45em; color: var(--k-text); font-weight: 600; line-height: 1; letter-spacing: -0.01em; }
+.k-logo > svg { color: var(--k-accent); }
+
 /* Fields */
 .k-field {
   width: 100%;
@@ -112,6 +116,7 @@
   transform: translateY(-75%) rotate(45deg);
   pointer-events: none;
 }
+.k-select:has(> .k-btn-primary)::after { border-color: var(--k-accent-ink); }
 
 /* A choice between a few things that can all be seen */
 .k-segmented { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: var(--k-radius-md); background: var(--k-surface-hover); }
