@@ -1,6 +1,6 @@
 # Kestrel Desktop
 
-The desktop app of [Kestrel](https://github.com/adeyemiadekunle/kestrel), a coding agent that works in a folder of yours. It runs on macOS, Windows and Linux, with Kestrel built in.
+The desktop app of [Kestrel](https://github.com/kunemi-group/kestrel), a coding agent that works in a folder of yours. It runs on macOS, Windows and Linux, with Kestrel built in.
 
 ## What it does
 
@@ -23,6 +23,12 @@ Web pages in the side panel cannot use anything of the app, save files, or reach
 
 If a project comes with settings that could run programs, the app names them and leaves them out until you trust them.
 
+## Install it
+
+Download the file for your computer from the [latest release](https://github.com/kunemi-group/kestrel-desktop/releases/latest): `.dmg` for macOS, `.exe` for Windows, and `.AppImage`, `.deb` or `.rpm` for Linux.
+
+The files are not signed with a certificate of Apple or Microsoft, so your computer warns you the first time. On macOS, open the app once, then go to System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway. There, commands also need the shell of [Git for Windows](https://git-scm.com/download/win).
+
 ## Build it
 
 You need [Rust](https://rustup.rs), Node 22, pnpm, and on Linux [what Tauri needs](https://tauri.app/start/prerequisites/).
@@ -33,7 +39,7 @@ pnpm --filter @kestrel-code/ui build
 pnpm tauri:dev
 ```
 
-`pnpm tauri:build` makes the installers. They are not signed, so macOS and Windows warn before they open them.
+`pnpm tauri:build` makes the installers.
 
 | Folder | |
 |---|---|
@@ -48,4 +54,4 @@ pnpm build && pnpm test && pnpm typecheck
 cd apps/desktop/src-tauri && cargo test
 ```
 
-To try changes to Kestrel itself, point `kestrel-code` and `kestrel-sdk` to your copy with a `[patch]` in `.cargo/config.toml`.
+To try changes to Kestrel itself, point `kestrel-code`, `kestrel-code-core` and `kestrel-sdk` to your copy with a `[patch.crates-io]` in `.cargo/config.toml`.

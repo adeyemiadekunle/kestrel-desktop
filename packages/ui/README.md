@@ -1,6 +1,6 @@
 # @kestrel-code/ui
 
-The design system of [Kestrel Desktop](https://github.com/adeyemiadekunle/kestrel-desktop). Its colors are those of a kestrel, and of the sky it hovers in.
+The design system of [Kestrel Desktop](https://github.com/kunemi-group/kestrel-desktop). Its colors are those of a kestrel, and of the sky it hovers in.
 
 | Color | Its one job |
 |---|---|
