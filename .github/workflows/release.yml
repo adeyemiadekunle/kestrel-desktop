@@ -31,10 +31,10 @@ jobs:
       matrix:
         include:
           - platform: macos-aarch64
-            os: macos-15
+            os: macos-14
             args: "--target aarch64-apple-darwin -- --locked"
           - platform: macos-x86_64
-            os: macos-15
+            os: macos-14
             args: "--target x86_64-apple-darwin -- --locked"
           - platform: linux-x86_64
             os: ubuntu-22.04
