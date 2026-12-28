@@ -2134,8 +2134,8 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code"
-version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=main#60d9fe5118ab8dfd50ceab840e5d948b386ad3b0"
+version = "0.12.0"
+source = "git+https://github.com/kunemi-group/kestrel?branch=main#32cced9039b6b9c84d9a642094b82a8c2df6e60b"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2164,8 +2164,8 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code-core"
-version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=main#60d9fe5118ab8dfd50ceab840e5d948b386ad3b0"
+version = "0.12.0"
+source = "git+https://github.com/kunemi-group/kestrel?branch=main#32cced9039b6b9c84d9a642094b82a8c2df6e60b"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -2177,7 +2177,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2196,8 +2196,8 @@ dependencies = [
 
 [[package]]
 name = "kestrel-sdk"
-version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=main#60d9fe5118ab8dfd50ceab840e5d948b386ad3b0"
+version = "0.12.0"
+source = "git+https://github.com/kunemi-group/kestrel?branch=main#32cced9039b6b9c84d9a642094b82a8c2df6e60b"
 dependencies = [
  "anyhow",
  "kestrel-code",

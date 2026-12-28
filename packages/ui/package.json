@@ -1,6 +1,6 @@
 {
   "name": "@kestrel-code/ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The design system of Kestrel: colors, type and components, as plain CSS and for React",
   "license": "MIT",
   "type": "module",
