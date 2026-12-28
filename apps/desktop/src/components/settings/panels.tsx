@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
 import { api, pickFolder } from "../../lib/tauri";
+import { type UpdaterController, updaterSummary } from "../../lib/updater";
 import type { RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
   asText,
@@ -28,15 +29,67 @@ const LEVELS = [
   { value: "max", label: "Max" },
 ];
 
-export function General(props: PanelProps & { theme: ThemeMode; onTheme: (theme: ThemeMode) => void }) {
+export function General(
+  props: PanelProps & {
+    theme: ThemeMode;
+    onTheme: (theme: ThemeMode) => void;
+    updater: UpdaterController;
+    isAnySessionRunning: boolean;
+  },
+) {
   const [isOpen, setIsOpen] = useState(false);
   const Chevron = isOpen ? ChevronDown : ChevronRight;
+  const { updater, isAnySessionRunning } = props;
+  const isUpdating =
+    updater.state.status === "checking" ||
+    updater.state.status === "downloading" ||
+    updater.state.status === "installing";
   return (
     <>
       <Group>
         <Line label="Theme">
           <ThemeToggle mode={props.theme} onChange={props.onTheme} />
         </Line>
+      </Group>
+      <Group title="Updates">
+        <Line
+          label="Check for updates automatically"
+          about="Checks signed releases on GitHub without sending telemetry."
+        >
+          <Switch checked={updater.autoCheck} onChange={updater.setAutoCheck} />
+        </Line>
+        <Line label="Kestrel Desktop" about={updaterSummary(updater.state)}>
+          {updater.state.status === "available" ? (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={isAnySessionRunning}
+              title={
+                isAnySessionRunning
+                  ? "Wait for Kestrel to finish before installing the update"
+                  : undefined
+              }
+              onClick={() => void updater.installNow()}
+            >
+              Update &amp; restart
+            </Button>
+          ) : (
+            <Button size="sm" disabled={isUpdating} onClick={() => void updater.checkNow()}>
+              {updater.state.status === "checking"
+                ? "Checking…"
+                : updater.state.status === "downloading"
+                  ? "Downloading…"
+                  : updater.state.status === "installing"
+                    ? "Restarting…"
+                    : "Check now"}
+            </Button>
+          )}
+        </Line>
+        {updater.state.status === "error" && updater.state.error && (
+          <div role="alert" className="k-notice k-notice-bad mt-2">
+            <p className="can-select">{updater.state.error}</p>
+          </div>
+        )}
       </Group>
       <Group>
         <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />

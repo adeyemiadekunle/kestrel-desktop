@@ -1,5 +1,6 @@
 import { Button, IconButton, KestrelLogo, KestrelMark } from "@kestrel-code/ui/react";
 import {
+  ArrowDownToLine,
   ChevronsUpDown,
   FolderOpen,
   FolderX,
@@ -13,6 +14,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
 import { folderName, isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
+import type { UpdaterController } from "../lib/updater";
 import { usePopover } from "../lib/usePopover";
 import { MenuButton, type MenuPlace, type MenuSession } from "./SessionMenu";
 import type { FoundInSession, WorkspaceSummary } from "../types";
@@ -70,10 +72,24 @@ export interface SidebarProps {
   menuFor: string | null;
   onMenu: (session: MenuSession, place: MenuPlace | null) => void;
   onOpenSettings: () => void;
+  updater: UpdaterController;
+  isAnySessionRunning: boolean;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { active, desk, menuFor, onMenu, onNewSession, onNewWorktreeSession, onOpenSession, onSearch, onOpenSettings } = props;
+  const {
+    active,
+    desk,
+    menuFor,
+    onMenu,
+    onNewSession,
+    onNewWorktreeSession,
+    onOpenSession,
+    onSearch,
+    onOpenSettings,
+    updater,
+    isAnySessionRunning,
+  } = props;
   const [query, setQuery] = useState("");
   const saved = active?.summary?.sessions;
   const path = active?.path ?? "";
@@ -232,11 +248,43 @@ export function Sidebar(props: SidebarProps) {
           <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in it.</p>
         )}
       </div>
-      <div className="flex items-center justify-between border-t border-k-border/70 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-t border-k-border/70 px-3 py-2.5">
         <Button variant="ghost" size="sm" className="-ml-[2px]" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
           <Settings size={14} />
           Settings
         </Button>
+        {(updater.state.status === "available" ||
+          updater.state.status === "downloading" ||
+          updater.state.status === "installing") && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={
+              isAnySessionRunning ||
+              updater.state.status === "downloading" ||
+              updater.state.status === "installing"
+            }
+            title={
+              isAnySessionRunning
+                ? "Wait for Kestrel to finish before installing the update"
+                : updater.state.version
+                  ? `Install Kestrel Desktop v${updater.state.version} and restart`
+                  : "Install update and restart"
+            }
+            onClick={() => void updater.installNow()}
+          >
+            <ArrowDownToLine size={13} />
+            {updater.state.status === "downloading"
+              ? updater.state.progress !== null
+                ? `${updater.state.progress}%`
+                : "Updating"
+              : updater.state.status === "installing"
+                ? "Restarting"
+                : updater.state.version
+                  ? `v${updater.state.version}`
+                  : "Update"}
+          </Button>
+        )}
       </div>
     </nav>
   );

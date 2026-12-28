@@ -4,6 +4,7 @@ import { Blocks, BookOpen, Brain, Cpu, HardDrive, type LucideIcon, ShieldCheck, 
 import React, { useCallback, useEffect, useState } from "react";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
+import type { UpdaterController } from "../lib/updater";
 import type { SettingsView } from "../types";
 import { IntegrationsPanel } from "./settings/IntegrationsPanel";
 import { ModelsPanel, type ModelsPanelProps } from "./settings/ModelsPanel";
@@ -30,6 +31,8 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   projectName: string;
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
+  updater: UpdaterController;
+  isAnySessionRunning: boolean;
   /** What did not work of the servers, skills and plugins in the open session. */
   problems: string[];
   onClose: () => void;
@@ -142,7 +145,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
             {section === "models" && <ModelsPanel {...props} panel={panel} />}
             {panel && (
               <div key={`${workspace} ${section}`} className="flex flex-col">
-                {section === "general" && <General {...panel} theme={props.theme} onTheme={props.onTheme} />}
+                {section === "general" && (
+                  <General
+                    {...panel}
+                    theme={props.theme}
+                    onTheme={props.onTheme}
+                    updater={props.updater}
+                    isAnySessionRunning={props.isAnySessionRunning}
+                  />
+                )}
                 {section === "permissions" && <Permissions {...panel} />}
                 {section === "integrations" && <IntegrationsPanel {...panel} problems={props.problems} onChanged={onChanged} />}
                 {section === "skills" && <Skills {...panel} />}
