@@ -30,6 +30,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -44,5 +45,13 @@
     "license": "MIT",
     "homepage": "https://kunemi-group.github.io/kestrel/",
     "macOS": { "signingIdentity": "-" }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBENDY4Mzg5MEU1QTI5NTIKUldSU0tWb09pWU5HRFlvNUwzdU03ellkVDBDV2xDa09HWHd0dkhHL3NOeG9mbkF5bEx5TkpFS1YK",
+      "endpoints": [
+        "https://github.com/kunemi-group/kestrel-desktop/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

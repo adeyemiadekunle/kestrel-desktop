@@ -35,6 +35,7 @@ import { loadProjects, saveProjects } from "./lib/projects";
 import { titleOf } from "./lib/sessions";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
 import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
+import { useUpdater } from "./lib/updater";
 import { useDesk } from "./lib/useDesk";
 import type {
   BackgroundTask,
@@ -86,6 +87,8 @@ export function App() {
 
   const start = useRef(() => {});
   const { state, dispatch, attempt } = useDesk(() => start.current());
+  const updater = useUpdater();
+  const anyRunning = Object.values(state.sessions).some((session) => session.snapshot.running);
   const view = state.activeId ? state.sessions[state.activeId] : null;
   const activeId = state.activeId;
   const project = projects.find((p) => p.path === activePath) ?? null;
@@ -627,6 +630,8 @@ export function App() {
           onOpenSettings={() =>
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
+          updater={updater}
+          isAnySessionRunning={anyRunning}
         />
       )}
       {projects.length === 0 && (
@@ -776,6 +781,8 @@ export function App() {
           projectName={project ? projectName(project) : ""}
           theme={theme}
           onTheme={setTheme}
+          updater={updater}
+          isAnySessionRunning={anyRunning}
           providers={providers}
           models={models}
           onConnected={readModels}
