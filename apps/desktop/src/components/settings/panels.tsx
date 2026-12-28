@@ -280,16 +280,22 @@ export function Memory({ view, change, isBusy, projectName }: PanelProps) {
         </div>
         <Check label="All projects" checked={everywhere} onChange={setEverywhere} />
       </form>
-      <Rows>
-        {view.memories.map((memory) => (
-          <Row
-            key={memory.id}
-            title={memory.text}
-            about={memory.everywhere ? "All projects" : projectName}
-            onRemove={() => change({ type: "removeMemory", id: memory.id })}
-          />
-        ))}
-      </Rows>
+      {view.memories.length > 0 ? (
+        <Rows>
+          {view.memories.map((memory) => (
+            <Row
+              key={memory.id}
+              title={memory.text}
+              about={memory.everywhere ? "All projects" : projectName}
+              onRemove={() => change({ type: "removeMemory", id: memory.id })}
+            />
+          ))}
+        </Rows>
+      ) : (
+        <p className="pt-2 text-k-ui text-k-muted">
+          No saved memories yet. Add project conventions or preferences Kestrel should remember.
+        </p>
+      )}
     </>
   );
 }
@@ -383,7 +389,12 @@ function Check({ label, checked, onChange }: {
 }) {
   return (
     <label className="flex w-fit items-center gap-2">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input
+        type="checkbox"
+        className="accent-k-slate"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
       {label}
     </label>
   );

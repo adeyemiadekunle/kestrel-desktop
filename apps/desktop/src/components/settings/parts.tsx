@@ -18,7 +18,11 @@ export interface PanelProps {
 export function Group({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
     <section className="mb-8 flex flex-col last:mb-0">
-      {title && <h3 className="mb-1 font-semibold">{title}</h3>}
+      {title && (
+        <h3 className="mb-2 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+          {title}
+        </h3>
+      )}
       {children}
     </section>
   );
@@ -271,7 +275,7 @@ export function AddForm(props: {
   };
   return (
     <form
-      className="mt-3 grid grid-cols-2 gap-3"
+      className="mt-3 grid grid-cols-2 gap-3 rounded-k-md border border-k-border bg-k-surface-subtle/60 p-3.5"
       onSubmit={async (e) => {
         e.preventDefault();
         const all = props.fields.map((field) => [field.name, valueOf(field.name)]);

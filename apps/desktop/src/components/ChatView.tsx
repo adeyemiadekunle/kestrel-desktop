@@ -93,7 +93,7 @@ export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
       {isAway && (
         <Button
           size="sm"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-k-md"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full! px-3! shadow-k-md"
           onClick={toEnd}
         >
           <ArrowDown size={13} />
@@ -187,7 +187,7 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
           <Undo2 size={14} />
         </IconButton>
       )}
-      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg bg-k-slate-soft px-3.5 py-2">
+      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-slate/15 bg-k-slate-soft px-4 py-2.5">
         <Images images={item.images} />
         {item.text && (
           <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">

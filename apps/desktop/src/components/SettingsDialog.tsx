@@ -106,21 +106,24 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 onSection(id);
               }}
             >
-              <Icon size={15} className="shrink-0 text-k-muted" />
+              <Icon
+                size={15}
+                className={`shrink-0 ${id === section ? "text-k-accent" : "text-k-muted"}`}
+              />
               {label}
             </button>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-14 shrink-0 items-center pr-3 pl-7">
-            <h2 className="flex-1 text-k-title font-semibold">
+          <div className="flex h-14 shrink-0 items-center border-b border-k-border pr-3 pl-7">
+            <h2 className="flex-1 text-k-title font-semibold tracking-[-0.015em]">
               {SECTIONS.find(({ id }) => id === section)?.label}
             </h2>
             <IconButton label="Close" onClick={onClose}>
               <CloseIcon />
             </IconButton>
           </div>
-          <div key={section} className="k-scroll min-h-0 flex-1 overflow-y-auto px-7 pb-7">
+          <div key={section} className="k-scroll min-h-0 flex-1 overflow-y-auto px-7 pt-5 pb-7">
             {problem && (
               <div role="alert" className="k-notice k-notice-bad mb-5">
                 <p className="can-select whitespace-pre-wrap">{problem}</p>

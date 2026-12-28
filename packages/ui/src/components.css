@@ -172,7 +172,7 @@
   border: 1px solid var(--k-border);
   border-radius: var(--k-radius-md);
   background: var(--k-surface);
-  box-shadow: var(--k-shadow-md);
+  box-shadow: var(--k-shadow-lg);
 }
 
 /* One line of a list that can be chosen. */
@@ -278,14 +278,15 @@
   align-items: center;
   gap: 6px 12px;
   padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--k-slate) 18%, transparent);
   border-radius: var(--k-radius-md);
   background: var(--k-slate-soft);
   font-size: var(--k-size-ui);
   line-height: 1.5;
 }
 .k-notice > :first-child { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.k-notice-bad { background: var(--k-bad-soft); }
-.k-notice-signal { background: var(--k-signal-soft); }
+.k-notice-bad { border-color: color-mix(in srgb, var(--k-bad) 26%, transparent); background: var(--k-bad-soft); }
+.k-notice-signal { border-color: color-mix(in srgb, var(--k-signal) 34%, transparent); background: var(--k-signal-soft); }
 
 /* Dialogs: the browser keeps the focus inside, and closes them with Esc. */
 .k-dialog {
@@ -369,6 +370,7 @@ button.k-step-head:hover { color: var(--k-text); }
   margin: 4px 0 2px;
   padding: 8px 12px;
   overflow: auto;
+  border: 1px solid var(--k-border);
   border-radius: var(--k-radius-md);
   background: var(--k-code-bg);
   font: 12px/1.55 var(--k-font-mono);
@@ -475,7 +477,7 @@ button.k-step-head:hover { color: var(--k-text); }
 .k-prose li > :is(ul, ol, p) { margin: 0.25em 0; }
 .k-prose li.k-task { list-style: none; margin-left: -1.4em; }
 .k-prose code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--k-surface-hover); font: 0.88em var(--k-font-mono); }
-.k-prose pre { position: relative; padding: 11px 14px; border-radius: var(--k-radius-md); background: var(--k-code-bg); overflow-x: auto; }
+.k-prose pre { position: relative; padding: 11px 14px; border: 1px solid var(--k-border); border-radius: var(--k-radius-md); background: var(--k-code-bg); overflow-x: auto; }
 .k-prose pre code { padding: 0; background: none; font-size: 12.5px; line-height: 1.6; overflow-wrap: normal; }
 .k-prose blockquote { padding-left: 12px; border-left: 3px solid var(--k-border); color: var(--k-text-muted); }
 .k-prose hr { height: 0; border: 0; border-top: 1px solid var(--k-border); margin: 1.4em 0; }

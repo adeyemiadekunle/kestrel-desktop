@@ -4,6 +4,7 @@ import {
   FolderOpen,
   FolderX,
   GitBranch,
+  Search,
   Settings,
   SquarePaddingLeft,
   SquarePen,
@@ -114,16 +115,23 @@ export function Sidebar(props: SidebarProps) {
       </div>
       <ProjectMenu {...props} waiting={waiting} />
       {active && (
-        <div className="flex gap-2 px-3 pt-3 pb-2">
-          <input
-            id="find-session"
-            type="search"
-            aria-label="Find a session"
-            placeholder="Find a session"
-            className="k-field k-field-quiet min-w-0 bg-k-surface/60 pl-[7px]"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+        <div className="flex gap-1.5 px-3 pt-3 pb-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={13}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-k-subtle"
+            />
+            <input
+              id="find-session"
+              type="search"
+              aria-label="Find a session"
+              placeholder="Find a session"
+              className="k-field k-field-quiet min-w-0 border-k-border/70! bg-k-surface/75 pl-7! focus-visible:bg-k-surface"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
           <IconButton label={`New session (${MOD}N)`} size="md" onClick={onNewSession}>
             <SquarePen size={16} />
           </IconButton>
@@ -135,9 +143,17 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {active && concurrentHere >= 2 && (
-        <p className="mx-3 mb-2 rounded-md border border-k-border bg-k-surface/70 px-2.5 py-1.5 text-k-small text-k-muted">
-          {concurrentHere} sessions are running in this folder. Use an isolated worktree to avoid conflicting edits.
-        </p>
+        <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-k-md border border-k-border bg-k-surface/80 px-2.5 py-2 text-k-small text-k-muted shadow-k-sm">
+          <p>
+            {concurrentHere} sessions are running in this folder. Use an isolated worktree to avoid conflicting edits.
+          </p>
+          {active.summary?.branch && onNewWorktreeSession && (
+            <Button size="sm" variant="secondary" className="self-start" onClick={onNewWorktreeSession}>
+              <GitBranch size={12} />
+              New worktree
+            </Button>
+          )}
+        </div>
       )}
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (
@@ -190,7 +206,9 @@ export function Sidebar(props: SidebarProps) {
         ))}
         {bySaid.length > 0 && (
           <section aria-label="Said in the session">
-            <h3 className="px-[8px] pt-3 pb-1 text-k-small text-k-muted">Said in the session</h3>
+            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              Said in the session
+            </h3>
             {bySaid.map((session) => (
               <button
                 key={session.id}
@@ -246,8 +264,9 @@ function ProjectMenu({
             {active ? projectName(active) : "Choose a project"}
           </span>
           {active?.summary?.branch && (
-            <span className="block truncate text-k-small text-k-muted">
-              on branch {active.summary.branch}
+            <span className="flex items-center gap-1 truncate text-k-small text-k-muted">
+              <GitBranch size={11} className="shrink-0 text-k-subtle" />
+              <span className="truncate">{active.summary.branch}</span>
             </span>
           )}
         </span>

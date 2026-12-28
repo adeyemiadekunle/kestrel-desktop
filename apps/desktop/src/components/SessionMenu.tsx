@@ -130,7 +130,7 @@ export function SessionMenu({ session, place, isBusy, onAct, onClose }: {
               key={act}
               type="button"
               role="menuitem"
-              className="k-row"
+              className={`k-row ${act === "delete" ? "text-k-bad!" : ""}`}
               disabled={isBusy}
               title={isBusy ? "Once Kestrel is done" : undefined}
               onClick={() => {

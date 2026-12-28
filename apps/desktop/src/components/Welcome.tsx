@@ -41,7 +41,7 @@ export function Welcome({
             </Button>
           )}
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-3 border-t border-k-border pt-5 text-k-small text-k-muted">
+        <div className="mt-2 grid grid-cols-1 gap-3 border-t border-k-border pt-5 text-k-small text-k-muted sm:grid-cols-3">
           <div className="flex items-center gap-2">
             <ShieldCheck size={14} className="shrink-0 text-k-good" />
             <span>OS-enforced sandbox</span>
@@ -71,7 +71,15 @@ export function FirstMessage({ project }: { project: string }) {
         What should change in {project}?
       </h2>
       <p className="max-w-[46ch] text-k-ui text-k-muted">
-        Type <code>/</code> for commands, <code>@</code> to mention files, or drop screenshots directly below.
+        Type{" "}
+        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
+          /
+        </kbd>{" "}
+        for commands,{" "}
+        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
+          @
+        </kbd>{" "}
+        to mention files, or drop screenshots directly below.
       </p>
     </div>
   );

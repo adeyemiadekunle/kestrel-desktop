@@ -116,7 +116,7 @@ function Provider(props: ProviderProps) {
     <li className="setting py-1">
       <button type="button" className="k-row -mx-[8px] min-h-9! w-[calc(100%+16px)]!" aria-expanded={isOpen} onClick={onToggle}>
         <span className="flex-1">{providerOf(provider.provider).name}</span>
-        {provider.hasCredentials && <span className="text-k-small text-k-good">Connected</span>}
+        {provider.hasCredentials && <Badge tone="good">Connected</Badge>}
         <Chevron size={14} className="shrink-0 text-k-muted" />
       </button>
       {isOpen && (
@@ -213,7 +213,7 @@ function Access({ provider, onConnected }: ProviderProps) {
       )}
       {takesKey && knowsPlace && !isSaved && (!source || command) && (
         <form
-          className="flex gap-2"
+          className="flex flex-wrap gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             void saveKey(true);
@@ -223,7 +223,7 @@ function Access({ provider, onConnected }: ProviderProps) {
             type="password"
             autoComplete="off"
             spellCheck={false}
-            className="k-field"
+            className="k-field min-w-[180px] flex-1"
             aria-label={`API key for ${name}`}
             placeholder="API key"
             value={key}

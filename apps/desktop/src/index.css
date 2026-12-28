@@ -78,6 +78,7 @@
   height: 44px;
   padding: 0 8px;
   border-bottom: 1px solid var(--k-border);
+  background: color-mix(in srgb, var(--k-sky) 42%, var(--k-surface));
 }
 .panel-tab {
   display: flex;
@@ -87,16 +88,22 @@
   align-items: center;
   min-width: 30px;
   height: 30px;
+  border: 1px solid transparent;
   border-radius: var(--k-radius-md);
   color: var(--k-text-muted);
+  transition: background var(--k-fast) var(--k-ease), border-color var(--k-fast) var(--k-ease), color var(--k-fast) var(--k-ease);
 }
 .panel-tab:hover {
   color: var(--k-text);
+  background: color-mix(in srgb, var(--k-slate) 8%, transparent);
 }
 .panel-tab[data-active] {
   flex-shrink: 0.5;
-  background: var(--k-surface-hover);
+  border-color: var(--k-border);
+  background: var(--k-surface);
   color: var(--k-text);
+  box-shadow: var(--k-shadow-sm);
+  font-weight: 500;
 }
 .panel-tab > [role="tab"] {
   display: flex;
@@ -194,6 +201,8 @@
   top: 6px;
   right: 6px;
   opacity: 0;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 pre:hover > .code-copy,
 .code-copy:focus-visible {
