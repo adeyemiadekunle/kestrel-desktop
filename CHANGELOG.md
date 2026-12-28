@@ -4,6 +4,22 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28
+
+Built on [Kestrel 0.12](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.1) with the upgraded **Sky & Kestrel** visual system.
+
+| Your computer | File |
+|---|---|
+| Mac with an Apple chip | `Kestrel_0.2.1_aarch64.dmg` |
+| Mac with an Intel chip | `Kestrel_0.2.1_x64.dmg` |
+| Windows | `Kestrel_0.2.1_x64-setup.exe`, or the `.msi` |
+| Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
+
+### Changed
+- **Sky & Kestrel Visual System (`@kestrel-code/ui` & Desktop)**: refreshed the daylight-first light palette and deep dusk dark palette with Inter/SF Pro display typography, crisp translucent surfaces, warm composer focus halo, elevated active sidebar/tab states, and a redesigned Welcome & empty-session canvas with structured starter cards while keeping WCAG AA contrast (`>= 4.5:1` text, `>= 3.0:1` borders) enforced by automated tests.
+- **Page-by-Page & Component-by-Component Polish**: upgraded every Desktop view and overlay—including an animated `<Working>` session startup state, actionable 1-click **New worktree** button inside the concurrent-sessions sidebar nudge, rounded floating `Latest` jump pill, framed queued-message cards and image thumbnails, **Manage providers & custom models** shortcut inside `ModelPicker`, icon-backed empty states for Changes & Tasks, loading/error framing in `FileView` and `PageView`, sticky Settings header border & consistent `Connected` badges, and destructive styling for **Delete** in `SessionMenu`.
+- **Open-Source README & Release Polish**: refreshed `README.md` for MIT open source and fixed checksum upload in `release.yml`.
+
 ## [0.2.0] - 2026-12-28
 
 Built on [Kestrel 0.12.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.0).
