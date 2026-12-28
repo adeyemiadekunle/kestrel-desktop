@@ -18,9 +18,8 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1"
 base64 = "0.23"
 dirs = "7"
-# Switch to version = "0.12" once kestrel v0.12.0 is released.
-kestrel = { package = "kestrel-code", git = "https://github.com/kunemi-group/kestrel", branch = "main" }
-kestrel-sdk = { git = "https://github.com/kunemi-group/kestrel", branch = "main" }
+kestrel = { package = "kestrel-code", version = "0.12.0" }
+kestrel-sdk = "0.12.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # "unstable" is what Tauri calls several web views in one window, for the pages in the side panel.
