@@ -38,7 +38,6 @@ export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPan
         <>
           <Group title="Used for">
             <TextField {...panel} name="default_model" label="New sessions" usual="Not chosen" suggestions={specs} />
-            <TextField {...panel} name="router.planner_model" label="Planning" usual="Off" suggestions={specs} />
             <TextField {...panel} name="router.fast_model" label="Small tasks" usual="Same model" suggestions={specs} />
             <ListField {...panel} name="router.fallback_models" label="Fallbacks" example="gemini/some-model" />
           </Group>
@@ -233,12 +232,16 @@ function Access({ provider, onConnected }: ProviderProps) {
           <Button type="submit" variant="primary" disabled={busy === "key" || !key.trim()}>
             {busy === "key" ? "Checking" : "Save"}
           </Button>
-          {id === "openrouter" && (
+          {(id === "openrouter" || id === "openai") && (
             <Button
               disabled={busy !== null}
               onClick={() => void work("sign-in", () => api.providerSignIn(id))}
             >
-              {busy === "sign-in" ? "Waiting for your browser" : "Sign in"}
+              {busy === "sign-in"
+                ? "Waiting for your browser"
+                : id === "openai"
+                  ? "Sign in with ChatGPT"
+                  : "Sign in"}
             </Button>
           )}
         </form>

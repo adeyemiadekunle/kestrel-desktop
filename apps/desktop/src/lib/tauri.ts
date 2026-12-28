@@ -32,6 +32,8 @@ export const api = {
   openWorkspace: (path: string) => invoke<WorkspaceSummary>("open_workspace", { path }),
   trustWorkspace: (sessionId: string) => invoke<OpenedSession>("trust_workspace", { sessionId }),
   createSession: (workspace: string) => invoke<OpenedSession>("create_session", { workspace }),
+  createWorktreeSession: (workspace: string, label: string | null = null) =>
+    invoke<OpenedSession>("create_worktree_session", { workspace, label }),
   openSession: (workspace: string, sessionId: string) =>
     invoke<OpenedSession>("open_session", { workspace, sessionId }),
   forkSession: (sessionId: string) => invoke<OpenedSession>("fork_session", { sessionId }),

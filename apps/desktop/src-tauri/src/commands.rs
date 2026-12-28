@@ -65,6 +65,15 @@ pub async fn create_session(
 }
 
 #[tauri::command]
+pub async fn create_worktree_session(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    label: Option<String>,
+) -> Reply<OpenedSession> {
+    run(state, move |b| b.create_worktree_session(&workspace, label)).await
+}
+
+#[tauri::command]
 pub async fn open_session(
     state: State<'_, AppState>,
     workspace: PathBuf,

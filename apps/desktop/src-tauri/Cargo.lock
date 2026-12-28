@@ -2135,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code"
 version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=fix%2Fharness-integrity-and-approvals#2378880ae702a1865338bfe5ffb68d36bf552d61"
+source = "git+https://github.com/kunemi-group/kestrel?branch=staging#c097a2e365a534317b4a7458ed8fab297204fdf2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2165,7 +2165,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code-core"
 version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=fix%2Fharness-integrity-and-approvals#2378880ae702a1865338bfe5ffb68d36bf552d61"
+source = "git+https://github.com/kunemi-group/kestrel?branch=staging#c097a2e365a534317b4a7458ed8fab297204fdf2"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -2197,7 +2197,7 @@ dependencies = [
 [[package]]
 name = "kestrel-sdk"
 version = "0.11.0"
-source = "git+https://github.com/kunemi-group/kestrel?branch=fix%2Fharness-integrity-and-approvals#2378880ae702a1865338bfe5ffb68d36bf552d61"
+source = "git+https://github.com/kunemi-group/kestrel?branch=staging#c097a2e365a534317b4a7458ed8fab297204fdf2"
 dependencies = [
  "anyhow",
  "kestrel-code",

@@ -133,6 +133,10 @@ export function App() {
     [dispatch, readProject],
   );
   const newSession = useCallback((path: string) => show(path, api.createSession), [show]);
+  const newWorktreeSession = useCallback(
+    (path: string) => show(path, (workspace) => api.createWorktreeSession(workspace)),
+    [show],
+  );
 
   const [otherModels, setOtherModels] = useState<Record<string, ModelCatalogItem[]>>({});
   const readModels = useCallback(async () => {
@@ -612,6 +616,7 @@ export function App() {
           onSelectProject={(path) => void newSession(path)}
           onForgetProject={forget}
           onNewSession={() => activePath && void newSession(activePath)}
+          onNewWorktreeSession={() => activePath && void newWorktreeSession(activePath)}
           onOpenSession={(id) =>
             activePath && void show(activePath, (path) => api.openSession(path, id))
           }
