@@ -269,3 +269,46 @@ describe("going back", () => {
     expect(state.sessions.a.snapshot.turnsCompleted).toBe(1);
   });
 });
+
+describe("concurrent draft updates and event replay", () => {
+  it("merges async image attachments without overwriting text typed in the meantime", () => {
+    const img1 = { mediaType: "image/png", dataBase64: "AAA" };
+    const img2 = { mediaType: "image/jpeg", dataBase64: "BBB" };
+    let state = run(
+      opened("a"),
+      { type: "draft", sessionId: "a", draft: { text: "hello", images: [img1] } },
+      // User keeps typing before async image decoding resolves
+      { type: "draft", sessionId: "a", draft: { text: "hello world", images: [img1] } },
+      // Async attach dispatches functional draftUpdate instead of stale draft object
+      {
+        type: "draftUpdate",
+        sessionId: "a",
+        update: (prev) => ({ ...prev, images: [...prev.images, img2] }),
+      },
+    );
+    expect(state.drafts.a).toEqual({ text: "hello world", images: [img1, img2] });
+  });
+
+  it("handles interleaved streaming, approvals, and answers across sibling sessions", () => {
+    const state = run(
+      opened("a"),
+      opened("b"),
+      { type: "started", sessionId: "a", text: "build", images: [], at: 10 },
+      { type: "started", sessionId: "b", text: "test", images: [], at: 11 },
+      event("tool_call_requested", { id: "c1", name: "bash", arguments: { command: "npm test" } }, "a"),
+      { type: "asked", approvals: [approval(42, "a")], questions: [] },
+      event("text_delta", { text: "checking..." }, "b"),
+      { type: "answered", requestId: 42 },
+      event("tool_call_completed", { id: "c1", is_error: true, preview: "Denied: use pnpm" }, "a"),
+      event("text_delta", { text: "Switching to pnpm." }, "a"),
+      event("turn_finished", { outcome: "finished" }, "a"),
+    );
+    expect(state.approvals).toEqual([]);
+    expect(short(items(state, "a"))).toEqual([
+      "user:build",
+      "bash:error",
+      "text:Switching to pnpm.",
+    ]);
+    expect(short(items(state, "b"))).toEqual(["user:test", "text:checking..."]);
+  });
+});

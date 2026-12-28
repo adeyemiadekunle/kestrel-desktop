@@ -2,10 +2,16 @@ import { formatDuration } from "@kestrel-code/ui/core";
 import type { BackgroundTask, PermissionMode, SessionSnapshot } from "../types";
 
 export const MODES: Array<{ value: PermissionMode; label: string }> = [
-  { value: "interactive", label: "Ask before changes" },
-  { value: "workspace-write", label: "Edit files freely" },
-  { value: "read-only", label: "Only read" },
+  { value: "interactive", label: "Ask first" },
+  { value: "workspace-write", label: "Work in project" },
+  { value: "read-only", label: "Read only" },
 ];
+
+export const MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
+  interactive: "Ask before editing files or running commands.",
+  "workspace-write": "Edit files and run commands in this project without asking.",
+  "read-only": "Read files and search only; no edits or commands.",
+};
 
 /** The part of a model's name that tells it from others: `openai/gpt-6.2` is `gpt-6.2`. */
 export function modelName(spec: string): string {

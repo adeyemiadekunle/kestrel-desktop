@@ -60,6 +60,7 @@ export function App() {
   const [activePath, setActivePath] = useState<string | null>(null);
   /** Why the project could not be opened. */
   const [openError, setOpenError] = useState<string | null>(null);
+  const [isOpening, setIsOpening] = useState(false);
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
@@ -113,6 +114,7 @@ export function App() {
     async (path: string, open: (path: string) => Promise<OpenedSession>) => {
       const turn = ++opening.current;
       setOpenError(null);
+      setIsOpening(true);
       try {
         const summary = await readProject(path);
         if (turn !== opening.current) return;
@@ -124,6 +126,8 @@ export function App() {
         setActivePath(path);
         dispatch({ type: "leave" });
         setOpenError(errorText(error));
+      } finally {
+        if (turn === opening.current) setIsOpening(false);
       }
     },
     [dispatch, readProject],
@@ -309,8 +313,13 @@ export function App() {
   );
   const loadUsage = useCallback(() => api.getUsageReport(30), []);
 
-  const setDraft = (draft: Draft) => {
-    if (activeId) dispatch({ type: "draft", sessionId: activeId, draft });
+  const setDraft = (draft: Draft | ((prev: Draft) => Draft)) => {
+    if (!activeId) return;
+    if (typeof draft === "function") {
+      dispatch({ type: "draftUpdate", sessionId: activeId, update: draft });
+    } else {
+      dispatch({ type: "draft", sessionId: activeId, draft });
+    }
   };
   const send = async (steer: boolean) => {
     if (!activeId) return;
@@ -448,9 +457,9 @@ export function App() {
     if (opened) dispatch({ type: "opened", opened, show: false });
     void readInspector(activeId);
   };
-  const answerApproval = (requestId: number, choice: ApprovalChoice) => {
+  const answerApproval = (requestId: number, choice: ApprovalChoice, note?: string) => {
     dispatch({ type: "answered", requestId });
-    void attempt(api.answerApproval(requestId, choice));
+    void attempt(api.answerApproval(requestId, choice, note));
   };
   const answerQuestion = (requestId: number, answer: string | null) => {
     dispatch({ type: "answered", requestId });
@@ -636,6 +645,11 @@ export function App() {
                 setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
             />
+            {!view && !openError && isOpening && (
+              <div className="flex flex-1 items-center justify-center text-k-ui text-k-muted">
+                Starting session…
+              </div>
+            )}
             {openError && project && (
               <div className="flex flex-1 flex-col items-start justify-center gap-4 px-[12%]">
                 <h2 className="text-k-hero leading-tight font-semibold">
@@ -672,7 +686,7 @@ export function App() {
                       actionSummary={approval.actionSummary}
                       alwaysLabel={approval.alwaysLabel}
                       saveLabel={approval.saveLabel}
-                      onDecide={(choice) => answerApproval(approval.requestId, choice)}
+                      onDecide={(choice, note) => answerApproval(approval.requestId, choice, note)}
                     />
                   )}
                   {question && (
@@ -695,6 +709,8 @@ export function App() {
                   onCommand={(command) => void carryOut(command)}
                   cannotSee={model?.supportsVision === false}
                   onDraft={setDraft}
+                  hasApproval={Boolean(approval)}
+                  onDenyApproval={(note) => approval && answerApproval(approval.requestId, "deny", note)}
                   onLookupFiles={lookupFiles}
                   onSend={(steer) => void send(steer)}
                   onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}

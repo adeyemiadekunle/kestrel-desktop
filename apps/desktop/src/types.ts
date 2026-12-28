@@ -226,6 +226,8 @@ export interface SettingsView {
   models: Array<{ alias: string; spec: string; address: string | null; isOwn: boolean }>;
   others: Array<{ kind: "hook" | "tool" | "helper"; name: string; about: string }>;
   administrator: string[];
+  sandboxAvailable: boolean;
+  sandboxNote: string | null;
 }
 
 export type RuleAction = "allow" | "ask" | "deny";

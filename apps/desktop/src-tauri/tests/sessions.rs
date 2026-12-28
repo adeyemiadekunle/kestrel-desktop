@@ -325,7 +325,7 @@ fn nothing_waits_for_a_turn_that_asks_the_user() {
     let request = asked["requestId"].as_u64().unwrap();
     assert!(desk
         .backend
-        .resolve_approval(request, ApprovalChoice::AllowOnce));
+        .resolve_approval(request, ApprovalChoice::AllowOnce, None));
     desk.wait("turn_finished");
     let after = desk.wait("idle");
     assert_eq!(after["model"], "openai/second-model");
@@ -901,7 +901,7 @@ fn background_tasks_show_while_a_turn_runs_and_can_be_stopped() {
         desk.send(&session, &format!("run {command}"));
         let request = desk.wait("approval")["requestId"].as_u64().unwrap();
         let once = ApprovalChoice::AllowOnce;
-        assert!(desk.backend.resolve_approval(request, once));
+        assert!(desk.backend.resolve_approval(request, once, None));
         desk.wait("turn_finished");
         desk.wait("idle");
     };
@@ -966,7 +966,7 @@ fn works_in_other_folders_that_the_user_names() {
     let request = desk.wait("approval")["requestId"].as_u64().unwrap();
     assert!(desk
         .backend
-        .resolve_approval(request, ApprovalChoice::AllowOnce));
+        .resolve_approval(request, ApprovalChoice::AllowOnce, None));
     desk.wait("idle");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
     let shown = desk.backend.inspector(id).unwrap();
@@ -1067,4 +1067,121 @@ fn a_session_remembers_how_much_the_model_thinks() {
     desk.backend.set_thinking_level(id, level).unwrap();
     let file = Session::load(&canonical(desk.project.path()), id).unwrap();
     assert_eq!(file.thinking, level);
+}
+
+#[test]
+fn session_approvals_survive_renew_after_settings_change() {
+    let desk = desk("", |request| {
+        if last_message(request)["role"] == "tool" || !last_words(request).starts_with("run ") {
+            return say("ok");
+        }
+        call("bash", json!({ "command": "echo hi" }))
+    });
+    let session = desk.new_session();
+    let id = &session.session_id;
+
+    // First run prompts; user allows in this session.
+    desk.send(&session, "run once");
+    let request = desk.wait("approval")["requestId"].as_u64().unwrap();
+    assert!(desk
+        .backend
+        .resolve_approval(request, ApprovalChoice::AlwaysSession, None));
+    desk.wait("turn_finished");
+    desk.wait("idle");
+
+    // Change a setting and renew the session — session approval must survive.
+    change(
+        &desk,
+        json!({ "type": "set", "name": "verify", "value": false }),
+    )
+    .unwrap();
+    desk.backend.renew_session(id).unwrap();
+
+    // Second identical command runs without prompting again.
+    desk.talk(&session, "run again");
+    assert!(desk.backend.open_interactions().approvals.is_empty());
+}
+
+#[test]
+fn evicted_idle_session_reloads_transparently_for_fork_and_export() {
+    let desk = desk("", |_| say("ok"));
+    let first = desk.new_session();
+    desk.talk(&first, "remember me");
+    let first_id = first.session_id.clone();
+
+    // Create 8 more sessions so the first idle session is evicted from the 6-session cache.
+    for i in 0..8 {
+        let s = desk.new_session();
+        desk.talk(&s, &format!("other {i}"));
+    }
+
+    // Forking and exporting the evicted session should reload it automatically instead of erroring.
+    let forked = desk.backend.fork_session(&first_id).unwrap();
+    assert_eq!(forked.messages[0].text, "remember me");
+
+    let export_path = desk.project.path().join("exported.md");
+    desk.backend
+        .export_session(&first_id, &export_path)
+        .unwrap();
+    let exported = std::fs::read_to_string(&export_path).unwrap();
+    assert!(exported.contains("remember me"), "{exported}");
+}
+
+#[test]
+fn deny_with_note_delivers_user_instruction_to_model() {
+    let desk = desk("", |request| {
+        if last_message(request)["role"] == "tool" {
+            return say("understood");
+        }
+        call("bash", json!({ "command": "npm test" }))
+    });
+    let session = desk.new_session();
+    desk.send(&session, "run tests");
+    let request = desk.wait("approval")["requestId"].as_u64().unwrap();
+    assert!(desk.backend.resolve_approval(
+        request,
+        ApprovalChoice::Deny,
+        Some("use pnpm test instead".into()),
+    ));
+    desk.wait("turn_finished");
+    desk.wait("idle");
+
+    let asked = desk.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(asked.contains("use pnpm test instead"), "{asked}");
+}
+
+#[test]
+fn trust_workspace_preserves_sibling_session_background_tasks() {
+    let desk = desk("", |request| {
+        if last_message(request)["role"] == "tool" || !last_words(request).starts_with("bg ") {
+            return say("ok");
+        }
+        call(
+            "task_start",
+            json!({ "command": "echo alive; sleep 60", "label": "watcher" }),
+        )
+    });
+    // Put an untrusted workspace config in place so trust_workspace has work to do.
+    let kestrel_dir = desk.project.path().join(".kestrel");
+    std::fs::create_dir_all(&kestrel_dir).unwrap();
+    std::fs::write(kestrel_dir.join("config.toml"), "verify = false\n").unwrap();
+
+    let first = desk.new_session();
+    let second = desk.new_session();
+    desk.send(&first, "bg start");
+    let request = desk.wait("approval")["requestId"].as_u64().unwrap();
+    assert!(desk
+        .backend
+        .resolve_approval(request, ApprovalChoice::AllowOnce, None));
+    desk.wait("turn_finished");
+    desk.wait("idle");
+
+    // Trusting via the second session must not kill the first session's running background task.
+    desk.backend.trust_workspace(&second.session_id).unwrap();
+    let tasks = desk.backend.background_tasks(&first.session_id).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].state, "running");
+    desk.backend
+        .stop_task(&first.session_id, &tasks[0].id)
+        .unwrap();
 }

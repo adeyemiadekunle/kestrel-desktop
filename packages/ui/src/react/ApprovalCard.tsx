@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Button } from "./Button.js";
 
 export type ApprovalChoice = "allow_once" | "always_session" | "always_save" | "deny";
@@ -6,7 +6,7 @@ export type ApprovalChoice = "allow_once" | "always_session" | "always_save" | "
 export interface ApprovalCardProps {
   /** What Kestrel wants to do, such as "run command `npm test`". */
   actionSummary: string;
-  onDecide: (choice: ApprovalChoice) => void;
+  onDecide: (choice: ApprovalChoice, note?: string) => void;
   /** What stays allowed for the rest of the session, such as "this exact command". */
   alwaysLabel?: string;
   /** What can stay allowed for good. Without this, it is not offered. */
@@ -21,6 +21,13 @@ export function ApprovalCard({
   saveLabel,
   disabled,
 }: ApprovalCardProps) {
+  const [note, setNote] = useState("");
+  const submitNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = note.trim();
+    if (!trimmed) return;
+    onDecide("deny", trimmed);
+  };
   return (
     <section className="k-ask" aria-label="Kestrel asks for your approval">
       <h3 className="k-ask-title">
@@ -38,6 +45,20 @@ export function ApprovalCard({
           Deny
         </Button>
       </div>
+      <form className="k-ask-note" onSubmit={submitNote}>
+        <input
+          className="k-field"
+          type="text"
+          disabled={disabled}
+          aria-label="Say no and tell Kestrel what to do instead"
+          placeholder="Or say no and what to do instead…"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <Button type="submit" size="sm" disabled={disabled || note.trim() === ""}>
+          Deny &amp; tell
+        </Button>
+      </form>
       <div className="k-ask-actions k-ask-more">
         <Button
           variant="ghost"
@@ -46,7 +67,7 @@ export function ApprovalCard({
           onClick={() => onDecide("always_session")}
           title="Until this session is closed"
         >
-          Allow {alwaysLabel} for this session
+          Allow {alwaysLabel} in this session
         </Button>
         {saveLabel && (
           <Button
