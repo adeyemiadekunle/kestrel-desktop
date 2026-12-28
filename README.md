@@ -1,19 +1,25 @@
 # Kestrel Desktop
 
-The desktop app of [Kestrel](https://github.com/kunemi-group/kestrel), a coding agent that works in a folder of yours. It runs on macOS, Windows and Linux, with Kestrel built in.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/kunemi-group/kestrel-desktop/blob/main/LICENSE)
+[![CI](https://github.com/kunemi-group/kestrel-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/kunemi-group/kestrel-desktop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kunemi-group/kestrel-desktop)](https://github.com/kunemi-group/kestrel-desktop/releases/latest)
+[![Kestrel Core](https://img.shields.io/crates/v/kestrel-code?label=kestrel-code)](https://crates.io/crates/kestrel-code)
+
+The **MIT open-source** native desktop app for [Kestrel](https://github.com/kunemi-group/kestrel)—a local-first coding agent that runs on macOS, Windows, and Linux with zero telemetry and Kestrel built in.
+
+**[Download Latest Release](https://github.com/kunemi-group/kestrel-desktop/releases/latest)** · **[Website & Browser Demo](https://kunemi-group.github.io/kestrel/)** · **[Kestrel CLI & SDKs](https://github.com/kunemi-group/kestrel)**
 
 ## What it does
 
-- **Several sessions at once.** Kestrel can work in one while you read another. The sidebar shows which of them work, and which wait for your answer.
-- **Messages while it works.** `Enter` passes a message on for Kestrel's next step, `Tab` keeps it for after this turn, and `Esc` stops. If you stop, messages that the model has not seen yet come back into the box.
-- **It asks first.** New sessions ask before they change files or run commands. You allow something once, for the session, or for good.
-- **All steps are shown**, with their input and output, and what helpers of the agent do.
-- **A side panel with tabs**, as in a browser: the changes with a button to undo the last turn, files of the project, web pages such as what your development server shows, and commands in the background. Drag its edge to make it wider, and its tabs to order them. `⌘T` (`Ctrl+T`) opens a new one.
-- **Go back** to before any of your messages, change it, and send it again. What Kestrel changed in files since then can go too, and the conversation as it was stays as a copy.
-- **Several folders at once**, such as a website and the service behind it: add one to a session, or to all sessions of a project. Their changes show beside those of the project.
-- **Commands in the background**, such as a development server: what they write, a button to stop them, and one to open the pages that they serve. Click one in the list to see its script and output.
+- **Several sessions at once—with 1-click Git worktrees.** Kestrel can work in one session while you read another, or spin up an isolated Git worktree session so parallel tasks never step on each other. The sidebar shows which sessions are working and which wait for your answer.
+- **Messages while it works.** `Enter` passes a message on for Kestrel's next step, `Tab` keeps it for after this turn, and `Esc` stops. If you stop or hit a spending/step limit, unseen steered messages are preserved cleanly.
+- **Safe approvals with `DenyWithNote`.** New sessions ask before they change files or run commands, with risk and network badges. Allow once, scope to a command family, or decline and tell Kestrel what to do instead in one step.
+- **All steps are shown**, with their input and output, reactive background-task completion notices, and what helpers of the agent do.
+- **A side panel with tabs**, as in a browser: cumulative whole-session diffs (`changes_of_session`) with undo, project files (honoring `keep_out_of_files`), web pages such as your development server, and background commands. Drag its edge to resize and tabs to reorder (`⌘T` / `Ctrl+T` opens a new tab).
+- **Go back** to before any of your messages, change it, and send it again. File changes can roll back too while preserving the original conversation as a copy.
+- **Several folders at once**, such as a website and the service behind it: add one to a session, or to all sessions of a project.
 - **The context**, with a click on the ring under the message box: what fills it, when Kestrel summarizes older messages, and what it all costs.
-- **Settings** (`⌘,`): every provider with its key or sign-in, GitHub, MCP servers and plugins, skills, permissions, memory, and limits. Open sessions follow a change.
+- **Settings** (`⌘,`): every provider with its API key or **ChatGPT OAuth sign-in**, GitHub, MCP servers and plugins, skills, permissions, memory, daily/monthly spending caps, and `pre_compact`—all applied in place to open sessions.
 - Type `/` for commands and `@` for files. The commands are those of the terminal, such as `/review`, `/compact`, `/undo` and `/redo`, together with your skills and those of your project. Paste or drop images. `⌘K` (`Ctrl+K`) finds a model of the providers that you have connected, `⌘N` starts a session, `⌘B` hides the sidebar or shows it, and `⌘O` opens a folder.
 - **A menu for each session**, with a right click or its `⋯` button: pin, rename, fork, add a folder, move it to another project, export it as Markdown, archive or delete it. Archived sessions are in the settings, under Data, where you can restore them. A session also remembers how much the model should think.
 - Sessions are the same ones as in the terminal, and so are the settings and API keys. You can find them by what was said in them.
@@ -55,3 +61,10 @@ cd apps/desktop/src-tauri && cargo test
 ```
 
 To try changes to Kestrel itself, point `kestrel-code`, `kestrel-code-core` and `kestrel-sdk` to your copy with a `[patch.crates-io]` in `.cargo/config.toml`.
+
+## Open Source & Contributing
+
+Kestrel Desktop and `@kestrel-code/ui` are **100% open source under the [MIT License](LICENSE)**, developed in public by [Kunemi Technology Limited](https://kunemi.com) and community contributors.
+
+- **Verify any installer**: Every release ships `SHA256SUMS.txt` and signed GitHub build provenance attestations (`gh attestation verify <installer> --repo kunemi-group/kestrel-desktop`).
+- **Pull requests & issues**: `main` is protected—open a PR with passing frontend & Rust tests. See [CHANGELOG.md](CHANGELOG.md) for release history and [kunemi-group/kestrel](https://github.com/kunemi-group/kestrel) for the core Rust agent engine.
