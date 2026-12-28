@@ -4,6 +4,17 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+Built on [Kestrel 0.12.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.0).
+
+| Your computer | File |
+|---|---|
+| Mac with an Apple chip | `Kestrel_0.2.0_aarch64.dmg` |
+| Mac with an Intel chip | `Kestrel_0.2.0_x64.dmg` |
+| Windows | `Kestrel_0.2.0_x64-setup.exe`, or the `.msi` |
+| Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
+
 ### Security
 - **Honored `keep_out_of_files` in project file reads and hardened release supply chain**: `read_project_file` enforces project and managed `keep_out_of_files` rules, Dependabot and `pnpm` overrides keep frontend/Rust dependencies patched, and `.github/workflows/release.yml` includes macOS Apple notarization and Windows SignPath signing hooks when certificates are configured.
 
