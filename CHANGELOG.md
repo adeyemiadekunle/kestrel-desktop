@@ -2,6 +2,19 @@
 
 All notable changes to Kestrel Desktop are in this file. It follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- **Honored `keep_out_of_files` in project file reads and hardened release supply chain**: `read_project_file` enforces project and managed `keep_out_of_files` rules, Dependabot and `pnpm` overrides keep frontend/Rust dependencies patched, and `.github/workflows/release.yml` includes macOS Apple notarization and Windows SignPath signing hooks when certificates are configured.
+
+### Added
+- **Isolated worktree sessions and whole-session diffs**: one-click worktree session creation from the sidebar (with a nudge when opening a second concurrent session on the same folder) and cumulative session-wide diffs in the Inspector via `changes_of_session`.
+- **OpenAI / ChatGPT OAuth 2.1 sign-in**: direct *"Sign in with ChatGPT"* flow in Settings → Models alongside API-key management.
+- **Deny-with-note approvals, risk badges, and background task notices**: decline an approval while typing alternative instructions in one step (`DenyWithNote`), inspect command risk/network/path metadata directly on `ApprovalCard`, receive reactive chat notices when background commands finish, and configure daily/monthly spend caps (`max_cost_usd_per_day`, `max_cost_usd_per_month`) and `pre_compact` in Settings.
+
+### Fixed
+- **Event sequencing, in-place settings, and spending-limit steering**: `SessionEventBuffer` assigns sequence numbers atomically under lock; settings updates apply in place via `HeadlessHarness::apply_settings` without dropping live state; steered messages survive `SpendingLimit`/`StepLimit` pauses; session persistence serializes snapshots outside mutex locks with poison recovery; `active_turn` lifecycle is scoped per session; and folders with identical basenames display disambiguating parent paths.
+
 ## [0.1.0] - 2026-12-27
 
 The first release, with [Kestrel 0.11.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.11.0) built in. You need nothing else on macOS and Linux. On Windows, commands need the shell of [Git for Windows](https://git-scm.com/download/win).
