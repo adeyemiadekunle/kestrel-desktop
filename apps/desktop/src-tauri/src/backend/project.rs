@@ -106,9 +106,9 @@ pub fn all_changes(dir: &Path, folders: &[PathBuf], of_turn: &[String]) -> Chang
             Ok(None) => {
                 without_git.push(root);
                 notes.push(if root == dir {
-                    "This folder is not under Git, so only the last turn is shown.".into()
+                    "This folder is not under Git, so only this session's edits are shown.".into()
                 } else {
-                    format!("{place} is not under Git, so only the last turn is shown.")
+                    format!("{place} is not under Git, so only this session's edits are shown.")
                 });
             }
             Err(e) => notes.push(format!("{e:#}")),

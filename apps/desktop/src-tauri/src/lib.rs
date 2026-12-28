@@ -77,6 +77,7 @@ pub fn run() {
             commands::open_workspace,
             commands::trust_workspace,
             commands::create_session,
+            commands::create_worktree_session,
             commands::open_session,
             commands::fork_session,
             commands::rename_session,

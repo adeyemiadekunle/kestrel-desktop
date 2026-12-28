@@ -109,6 +109,7 @@ export type DeskAction =
   | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
   | { type: "answered"; requestId: number }
   | { type: "draft"; sessionId: string; draft: Draft }
+  | { type: "draftUpdate"; sessionId: string; update: (prev: Draft) => Draft }
   | { type: "failed"; text: string }
   | { type: "dismissed"; id: number }
   | { type: "many"; actions: DeskAction[] };
@@ -184,6 +185,10 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       };
     case "draft":
       return { ...state, drafts: { ...state.drafts, [action.sessionId]: action.draft } };
+    case "draftUpdate": {
+      const prev = state.drafts[action.sessionId] ?? EMPTY_DRAFT;
+      return { ...state, drafts: { ...state.drafts, [action.sessionId]: action.update(prev) } };
+    }
     case "failed": {
       // The same problem twice is one problem.
       const others = state.failures.filter((failure) => failure.text !== action.text);

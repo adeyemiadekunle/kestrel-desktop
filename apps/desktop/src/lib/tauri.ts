@@ -32,6 +32,8 @@ export const api = {
   openWorkspace: (path: string) => invoke<WorkspaceSummary>("open_workspace", { path }),
   trustWorkspace: (sessionId: string) => invoke<OpenedSession>("trust_workspace", { sessionId }),
   createSession: (workspace: string) => invoke<OpenedSession>("create_session", { workspace }),
+  createWorktreeSession: (workspace: string, label: string | null = null) =>
+    invoke<OpenedSession>("create_worktree_session", { workspace, label }),
   openSession: (workspace: string, sessionId: string) =>
     invoke<OpenedSession>("open_session", { workspace, sessionId }),
   forkSession: (sessionId: string) => invoke<OpenedSession>("fork_session", { sessionId }),
@@ -86,8 +88,8 @@ export const api = {
   readFile: (workspace: string, file: string) =>
     invoke<ShownFile>("read_file", { workspace, file }),
   openInteractions: () => invoke<OpenInteractions>("open_interactions"),
-  answerApproval: (requestId: number, choice: ApprovalChoice) =>
-    invoke<boolean>("answer_approval", { requestId, choice }),
+  answerApproval: (requestId: number, choice: ApprovalChoice, note?: string) =>
+    invoke<boolean>("answer_approval", { requestId, choice, note: note ?? null }),
   answerQuestion: (requestId: number, answer: string | null) =>
     invoke<boolean>("answer_question", { requestId, answer }),
   searchSessions: (workspace: string, words: string) =>

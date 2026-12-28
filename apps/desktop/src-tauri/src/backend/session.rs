@@ -106,8 +106,20 @@ impl ManagedSession {
     ) -> Arc<Self> {
         let seen = look_at(&agent);
         let inner = agent.inner();
+        let session_id = inner.session.id.clone();
+        let events_for_task = events.clone();
+        let id_for_task = session_id.clone();
+        agent.on_task_end(move |task| {
+            events_for_task.emit_harness_event(SessionHarnessEvent {
+                session_id: id_for_task.clone(),
+                event: json!({
+                    "type": "notice",
+                    "text": task.news(),
+                }),
+            });
+        });
         Arc::new(Self {
-            id: inner.session.id.clone(),
+            id: session_id,
             workspace: inner.policy.canonical_root.clone(),
             control: inner.control.clone(),
             agent: Mutex::new(agent),
@@ -314,6 +326,41 @@ impl ManagedSession {
         self.is_stale.load(Ordering::Relaxed)
     }
 
+    /// Updates live harness settings in place (`4e`) without tearing down session approvals,
+    /// background tasks, or `undone` history.
+    pub fn apply_settings(&self, config: HarnessConfig) -> Result<()> {
+        let mut agent = self.idle_agent()?;
+        let (is_own_model, mode_choice, thinking_choice) = {
+            let live = self.live();
+            (
+                live.model_choice != live.config.default_model,
+                live.mode_choice,
+                live.thinking_choice,
+            )
+        };
+        let new_default_mode = config.default_mode;
+        let new_default_model = config.default_model.clone();
+        let new_thinking = config.thinking_level;
+        agent.apply_settings(config);
+        if mode_choice.is_none() {
+            agent.set_permission_mode(new_default_mode);
+        }
+        if thinking_choice.is_none() {
+            agent.set_thinking_level(new_thinking);
+        }
+        if !is_own_model
+            && new_default_model != self.live().model_choice
+            && agent.switch_model(&new_default_model).is_ok()
+        {
+            self.live().model_choice = new_default_model;
+        }
+        self.is_stale.store(false, Ordering::Relaxed);
+        self.note(&agent);
+        drop(agent);
+        self.tell();
+        Ok(())
+    }
+
     /// Puts another agent in place of this one, for the same session. The settings have changed, but
     /// what the user chose for this session stays.
     pub fn replace_agent(&self, mut new: HeadlessHarness, mut model: String) -> Result<()> {
@@ -499,15 +546,21 @@ impl ManagedSession {
             let mut agent = self.agent.lock().unwrap_or_else(|e| e.into_inner());
             let act = AssertUnwindSafe(|| match work {
                 Work::Message(message) => self.run_turn(&mut agent, message, &signal),
-                Work::Compact(focus) => self.run_compact(&mut agent, focus.as_deref()),
+                Work::Compact(focus) => self
+                    .run_compact(&mut agent, focus.as_deref())
+                    .map(|()| kestrel_sdk::TurnOutcome::Finished),
             });
             let done = std::panic::catch_unwind(act)
                 .unwrap_or_else(|_| Err(anyhow!("Kestrel ran into a mistake of its own")));
             self.note(&agent);
             done
         };
+        let ended_at_limit = matches!(
+            done,
+            Ok(kestrel_sdk::TurnOutcome::SpendingLimit | kestrel_sdk::TurnOutcome::StepLimit)
+        );
         let mut problem = done.err().filter(|_| !signal.is_stopped());
-        let is_over = problem.is_some() || signal.is_stopped();
+        let is_over = problem.is_some() || signal.is_stopped() || ended_at_limit;
         loop {
             let mut live = self.live();
             if !live.changes.is_empty() {
@@ -561,7 +614,7 @@ impl ManagedSession {
         agent: &mut HeadlessHarness,
         message: Queued,
         signal: &StopSignal,
-    ) -> Result<()> {
+    ) -> Result<kestrel_sdk::TurnOutcome> {
         let mut prompt = message.text;
         let mut images: Vec<ContentPart> = message
             .images
@@ -580,14 +633,15 @@ impl ManagedSession {
             }
         }
         if signal.is_stopped() {
-            return Ok(());
+            return Ok(kestrel_sdk::TurnOutcome::Stopped);
         }
         let sink = SessionEventSink::new(self.id.clone(), self.events.clone());
         let result = agent.inner_mut().run_prompt(&prompt, images, &sink);
+        let outcome = agent.inner().outcome;
         let saved = agent.inner().session.save();
         result?;
         saved.map_err(|e| e.context("this session could not be saved"))?;
-        Ok(())
+        Ok(outcome)
     }
 
     fn run_compact(&self, agent: &mut HeadlessHarness, focus: Option<&str>) -> Result<()> {

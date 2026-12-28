@@ -39,12 +39,14 @@ const SETTINGS: &[(&str, Kind)] = &[
         "thinking_level",
         Kind::OneOf(&["low", "medium", "high", "xhigh", "max"]),
     ),
-    ("router.planner_model", Kind::Text),
     ("router.fast_model", Kind::Text),
     ("router.fallback_models", Kind::List),
     ("max_cost_usd", Kind::Money),
+    ("max_cost_usd_per_day", Kind::Money),
+    ("max_cost_usd_per_month", Kind::Money),
     ("max_steps", Kind::Count),
     ("compact_at_tokens", Kind::Count),
+    ("pre_compact", Kind::Switch),
     ("cached_summaries", Kind::Switch),
     ("long_cache", Kind::Switch),
     ("verify", Kind::Switch),
@@ -92,6 +94,10 @@ pub struct SettingsView {
     pub others: Vec<OtherRow>,
     /// What an administrator of this computer has set.
     pub administrator: Vec<String>,
+    /// Whether an OS kernel sandbox is available on this computer (`5e`).
+    pub sandbox_available: bool,
+    /// Warning shown when the user expects a sandbox (`auto`) and none is available (`5e`).
+    pub sandbox_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,6 +302,9 @@ impl Place<'_> {
             models: self.models(&doc),
             others: self.others(),
             administrator: kestrel::managed::rules().lines(),
+            sandbox_available: kestrel::sandbox::os_sandbox_available(),
+            sandbox_note: kestrel::sandbox::missing_note(self.config.sandbox_mode)
+                .map(ToString::to_string),
         })
     }
 
