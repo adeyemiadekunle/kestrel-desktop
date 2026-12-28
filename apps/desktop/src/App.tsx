@@ -6,6 +6,7 @@ import {
   CloseIcon,
   IconButton,
   QuestionCard,
+  Working,
 } from "@kestrel-code/ui/react";
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -651,16 +652,18 @@ export function App() {
               }
             />
             {!view && !openError && isOpening && (
-              <div className="flex flex-1 items-center justify-center text-k-ui text-k-muted">
-                Starting session…
+              <div className="flex flex-1 items-center justify-center">
+                <Working>Starting session…</Working>
               </div>
             )}
             {openError && project && (
               <div className="flex flex-1 flex-col items-start justify-center gap-4 px-[12%]">
-                <h2 className="text-k-hero leading-tight font-semibold">
+                <h2 className="text-k-hero leading-tight font-semibold tracking-[-0.02em]">
                   {projectName(project)} could not be opened
                 </h2>
-                <p className="can-select max-w-[70ch] whitespace-pre-wrap text-k-muted">{openError}</p>
+                <div role="alert" className="k-notice k-notice-bad max-w-[70ch]">
+                  <p className="can-select whitespace-pre-wrap">{openError}</p>
+                </div>
                 <Button variant="primary" onClick={() => void newSession(project.path)}>
                   Try again
                 </Button>

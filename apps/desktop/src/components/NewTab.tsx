@@ -1,5 +1,5 @@
 import { FilePath } from "@kestrel-code/ui/react";
-import { FileDiff, FileText, Globe, type LucideIcon, SquareTerminal } from "lucide-react";
+import { FileDiff, FileText, Globe, type LucideIcon, Search, SquareTerminal } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
 
@@ -65,29 +65,36 @@ export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
   return (
     <div className="flex h-full flex-col">
       <div className="k-pane-head px-2!">
-        <input
-          autoFocus
-          role="combobox"
-          aria-label="Find a file or enter an address"
-          aria-expanded={choices.length > 0}
-          aria-controls="new-tab-choices"
-          aria-activedescendant={choices.length > 0 ? `new-tab-${at}` : undefined}
-          placeholder="Find a file or enter an address"
-          className="k-field k-field-quiet min-h-[28px]! py-[3px]!"
-          spellCheck={false}
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => {
-            const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-            if (by && choices.length > 0) {
-              e.preventDefault();
-              setChosen((at + by + choices.length) % choices.length);
-            } else if (e.key === "Enter" && !e.nativeEvent.isComposing && choices[at]) {
-              e.preventDefault();
-              onOpen(choices[at].what);
-            }
-          }}
-        />
+        <div className="relative min-w-0 flex-1">
+          <Search
+            size={13}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-k-subtle"
+          />
+          <input
+            autoFocus
+            role="combobox"
+            aria-label="Find a file or enter an address"
+            aria-expanded={choices.length > 0}
+            aria-controls="new-tab-choices"
+            aria-activedescendant={choices.length > 0 ? `new-tab-${at}` : undefined}
+            placeholder="Find a file or enter an address"
+            className="k-field k-field-quiet min-h-[28px]! py-[3px]! pl-7!"
+            spellCheck={false}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+              if (by && choices.length > 0) {
+                e.preventDefault();
+                setChosen((at + by + choices.length) % choices.length);
+              } else if (e.key === "Enter" && !e.nativeEvent.isComposing && choices[at]) {
+                e.preventDefault();
+                onOpen(choices[at].what);
+              }
+            }}
+          />
+        </div>
       </div>
       {choices.length > 0 ? (
         <div
@@ -97,21 +104,38 @@ export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
           className="k-scroll min-h-0 flex-1 overflow-y-auto p-2"
         >
           {choices.map(({ label, icon: Icon, what }, index) => (
-            <div
-              key={`${what.kind} ${label}`}
-              id={`new-tab-${index}`}
-              role="option"
-              aria-selected={index === at}
-              className="k-row"
-              onClick={() => onOpen(what)}
-            >
-              <Icon size={14} className="shrink-0 text-k-muted" />
-              {what.kind === "file" ? (
-                <FilePath path={what.path} />
-              ) : (
-                <span className="truncate">{label}</span>
+            <React.Fragment key={`${what.kind} ${label}`}>
+              {!query && served.length > 0 && index === 0 && (
+                <p
+                  role="presentation"
+                  className="px-[9px] pt-1 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
+                >
+                  Running servers
+                </p>
               )}
-            </div>
+              {!query && served.length > 0 && index === served.length && (
+                <p
+                  role="presentation"
+                  className="px-[9px] pt-3 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
+                >
+                  Views
+                </p>
+              )}
+              <div
+                id={`new-tab-${index}`}
+                role="option"
+                aria-selected={index === at}
+                className="k-row"
+                onClick={() => onOpen(what)}
+              >
+                <Icon size={14} className="shrink-0 text-k-muted" />
+                {what.kind === "file" ? (
+                  <FilePath path={what.path} />
+                ) : (
+                  <span className="truncate">{label}</span>
+                )}
+              </div>
+            </React.Fragment>
           ))}
         </div>
       ) : (

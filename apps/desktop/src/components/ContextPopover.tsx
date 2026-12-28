@@ -39,8 +39,8 @@ export function ContextPopover({ snapshot, parts, onCompact, onLoadUsage }: Cont
       className="k-popover k-scroll right-0 bottom-full mb-2 flex max-h-[min(420px,50vh)] w-[300px] flex-col gap-3 overflow-y-auto px-[12px]! py-[8px]! outline-none"
     >
       <section aria-label="What fills it">
-        <div className="flex items-center justify-between pb-1">
-          <span>
+        <div className="flex items-center justify-between pb-1.5">
+          <span className="font-medium tabular-nums">
             {formatTokenCount(snapshot.usedTokens)} of {formatTokenCount(snapshot.contextWindow)} tokens
           </span>
           <Button
@@ -72,8 +72,8 @@ export function ContextPopover({ snapshot, parts, onCompact, onLoadUsage }: Cont
           Older messages are summarized at {formatTokenCount(snapshot.compactAt)}.
         </p>
       </section>
-      <section aria-label="Cost">
-        <h3 className="text-k-small text-k-muted">Cost</h3>
+      <section aria-label="Cost" className="border-t border-k-border pt-2.5">
+        <h3 className="pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">Cost</h3>
         <dl>
           <Amount name="This session" amount={formatUsd(snapshot.totalCostUsd)} />
           {usage && typeof usage === "object" && (

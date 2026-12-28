@@ -253,10 +253,13 @@ export function Composer(props: ComposerProps) {
     <div className="shrink-0 px-6 pb-2">
       <div className="relative mx-auto max-w-[740px]">
         {snapshot.queue.length > 0 && (
-          <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1">
+          <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1.5">
             {snapshot.queue.map((message) => (
-              <li key={message.id} className="flex items-center gap-2 pl-4 text-k-ui text-k-muted">
-                <ListPlus size={14} className="shrink-0" />
+              <li
+                key={message.id}
+                className="flex items-center gap-2 rounded-k-md border border-k-border bg-k-surface-subtle/80 py-1 pr-1.5 pl-3 text-k-ui text-k-muted"
+              >
+                <ListPlus size={14} className="shrink-0 text-k-subtle" />
                 <span className="min-w-0 flex-1 truncate">
                   Next: {message.text || (message.imageCount === 1 ? "an image" : "images")}
                 </span>
@@ -314,7 +317,7 @@ export function Composer(props: ComposerProps) {
                   <img
                     src={`data:${image.mediaType};base64,${image.dataBase64}`}
                     alt={`Attached image ${index + 1}`}
-                    className="h-14 rounded-k-sm"
+                    className="h-14 rounded-k-sm border border-k-border object-cover shadow-k-sm"
                   />
                   <IconButton
                     label={`Remove image ${index + 1}`}
@@ -447,7 +450,7 @@ export function Composer(props: ComposerProps) {
             )}
           </div>
         </div>
-        <div className="flex min-h-8 items-center px-1 pt-1">
+        <div className="flex min-h-8 items-center gap-1 px-1 pt-1.5">
           <Select
             ref={modeButton}
             label={`Permissions: ${MODE_DESCRIPTIONS[snapshot.permissionMode]}`}
@@ -463,6 +466,7 @@ export function Composer(props: ComposerProps) {
               title="Commands in the background"
               onClick={props.onShowTasks}
             >
+              <span className="h-1.5 w-1.5 rounded-full bg-k-accent" aria-hidden="true" />
               <SquareTerminal size={13} />
               {props.runningTasks} running
             </Button>

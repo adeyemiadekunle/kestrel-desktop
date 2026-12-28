@@ -28,20 +28,36 @@ export function FileView({ workspace, path, version }: FileViewProps) {
       <p className="k-pane-head can-select" title={path}>
         <FilePath path={path} />
       </p>
-      {file && <Content file={file} path={path} />}
+      {file ? (
+        <Content file={file} path={path} />
+      ) : (
+        <p className="p-[16px] text-k-ui text-k-muted">Loading…</p>
+      )}
     </div>
   );
 }
 
 function Content({ file, path }: { file: ShownFile | string; path: string }) {
-  if (typeof file === "string") return <p className="p-[16px]">{file}</p>;
+  if (typeof file === "string") {
+    return (
+      <div className="p-[16px]">
+        <div role="alert" className="k-notice k-notice-bad">
+          <p className="can-select">{file}</p>
+        </div>
+      </div>
+    );
+  }
   switch (file.kind) {
     case "text":
       return <Text text={file.text} />;
     case "image":
       return (
         <div className="k-scroll min-h-0 flex-1 overflow-auto p-[16px]">
-          <img src={`data:${file.mediaType};base64,${file.dataBase64}`} alt={path} />
+          <img
+            src={`data:${file.mediaType};base64,${file.dataBase64}`}
+            alt={path}
+            className="rounded-k-md border border-k-border shadow-k-sm"
+          />
         </div>
       );
     case "tooLarge":

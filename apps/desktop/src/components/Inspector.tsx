@@ -1,5 +1,5 @@
 import { Button, DiffView, IconButton } from "@kestrel-code/ui/react";
-import { ArrowLeft, Globe, Square, Undo2 } from "lucide-react";
+import { ArrowLeft, FileDiff, Globe, Square, SquareTerminal, Undo2 } from "lucide-react";
 import React, { useLayoutEffect, useRef } from "react";
 import type { SessionView } from "../lib/desk";
 import { taskNote, taskState } from "../lib/names";
@@ -35,8 +35,11 @@ export function Changes({
   );
   if (!data.diff.trim()) {
     return (
-      <div className="flex flex-col items-start gap-3 p-[16px]">
-        <p className="text-k-muted">{data.diffNote || "No changes yet."}</p>
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-k-border bg-k-surface-subtle text-k-subtle">
+          <FileDiff size={18} />
+        </div>
+        <p className="max-w-[28ch] text-k-ui text-k-muted">{data.diffNote || "No changes yet."}</p>
         {undo}
       </div>
     );
@@ -76,17 +79,26 @@ export function Tasks({ tasks, taskId, onTask, onStopTask, onOpenPage }: TasksPr
     );
   }
   if (tasks.length === 0) {
-    return <p className="p-[16px] text-k-muted">Nothing runs in the background.</p>;
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-k-border bg-k-surface-subtle text-k-subtle">
+          <SquareTerminal size={18} />
+        </div>
+        <p className="max-w-[28ch] text-k-ui text-k-muted">Nothing runs in the background.</p>
+      </div>
+    );
   }
   const groups = [
     { name: "Running", tasks: tasks.filter((task) => task.state === "running") },
     { name: "Finished", tasks: tasks.filter((task) => task.state !== "running") },
   ].filter((group) => group.tasks.length > 0);
   return (
-    <div className="k-scroll flex h-full flex-col gap-5 overflow-y-auto px-[8px] py-[16px]">
+    <div className="k-scroll flex h-full flex-col gap-5 overflow-y-auto px-[8px] py-[14px]">
       {groups.map((group) => (
         <section key={group.name} aria-label={group.name}>
-          <h2 className="px-[8px] pb-1 text-k-small text-k-muted">{group.name}</h2>
+          <h2 className="px-[9px] pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            {group.name}
+          </h2>
           <ul>
             {group.tasks.map((task) => {
               const isRunning = task.state === "running";
@@ -157,12 +169,12 @@ function Task({ task, onBack, onStop, onOpenPage }: TaskProps) {
       <pre
         aria-label="Script"
         tabIndex={0}
-        className="can-select k-scroll max-h-[40%] shrink-0 overflow-y-auto bg-k-code px-[16px] py-3 text-k-small whitespace-pre-wrap wrap-anywhere"
+        className="can-select k-scroll max-h-[40%] shrink-0 overflow-y-auto border-b border-k-border bg-k-code px-[16px] py-3 text-k-small whitespace-pre-wrap wrap-anywhere"
       >
         {task.command}
       </pre>
       {served.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-[16px] pt-3">
+        <div className="flex flex-wrap gap-2 border-b border-k-border px-[16px] py-2.5">
           {served.map((url) => (
             <Button key={url} size="sm" onClick={() => onOpenPage(url)}>
               <Globe size={13} />

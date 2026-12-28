@@ -112,6 +112,11 @@ export function FoldersDialog({ folders, project, onAdd, onRemove, onClose }: {
   return (
     <Dialog title="Folders" onClose={onClose} className="w-[440px]">
       <div className="k-dialog-body flex flex-col gap-4">
+        {folders.length === 0 && (
+          <p className="text-k-muted">
+            Add extra folders that Kestrel can read alongside {project}.
+          </p>
+        )}
         {folders.length > 0 && (
           <ul className="flex flex-col">
             {folders.map(({ path, ofSession }) => (

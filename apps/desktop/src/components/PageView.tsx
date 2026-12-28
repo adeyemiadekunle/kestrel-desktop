@@ -113,7 +113,7 @@ function Frame({ id, isCovered }: { id: number; isCovered: boolean }) {
     };
   }, [id, isCovered]);
   // The corners of the window are round, and those of a page are not.
-  return <div ref={ref} className="mx-2 mb-2 min-h-0 flex-1 bg-k-surface-subtle" />;
+  return <div ref={ref} className="mx-2 mb-2 min-h-0 flex-1 rounded-k-md border border-k-border bg-k-surface-subtle" />;
 }
 
 function Opening({ url, onAgain }: { url: string; onAgain: () => void }) {
@@ -123,7 +123,14 @@ function Opening({ url, onAgain }: { url: string; onAgain: () => void }) {
     const timer = window.setTimeout(() => setIsLate(true), 5000);
     return () => window.clearTimeout(timer);
   }, [isLate]);
-  if (!isLate) return <p className="p-[16px] text-k-muted">Opening {hostOf(url)}</p>;
+  if (!isLate) {
+    return (
+      <p className="flex items-center gap-2 p-[16px] text-k-muted">
+        <RotateCw size={13} className="animate-spin motion-reduce:animate-none" />
+        Opening {hostOf(url)}
+      </p>
+    );
+  }
   return (
     <div className="flex flex-col items-start gap-3 p-[16px]">
       <p>{hostOf(url)} has not answered.</p>
