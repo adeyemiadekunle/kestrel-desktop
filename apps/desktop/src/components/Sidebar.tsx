@@ -3,6 +3,7 @@ import {
   ChevronsUpDown,
   FolderOpen,
   FolderX,
+  GitBranch,
   Settings,
   SquarePaddingLeft,
   SquarePen,
@@ -60,6 +61,7 @@ export interface SidebarProps {
   onSelectProject: (path: string) => void;
   onForgetProject: (path: string) => void;
   onNewSession: () => void;
+  onNewWorktreeSession?: () => void;
   onOpenSession: (sessionId: string) => void;
   /** Finds sessions by what was said in them. */
   onSearch: (words: string) => Promise<FoundInSession[]>;
@@ -70,12 +72,15 @@ export interface SidebarProps {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { active, desk, menuFor, onMenu, onNewSession, onOpenSession, onSearch, onOpenSettings } = props;
+  const { active, desk, menuFor, onMenu, onNewSession, onNewWorktreeSession, onOpenSession, onSearch, onOpenSettings } = props;
   const [query, setQuery] = useState("");
   const saved = active?.summary?.sessions;
   const path = active?.path ?? "";
   const groups = useMemo(() => sessionGroups(saved ?? [], desk, path, query), [saved, desk, path, query]);
   const waiting = waitingSessions(desk);
+  const concurrentHere = Object.values(desk.sessions).filter(
+    (s) => s.snapshot.workspace === path && s.snapshot.running,
+  ).length;
 
   const [found, setFound] = useState<FoundInSession[]>([]);
   useEffect(() => {
@@ -122,7 +127,17 @@ export function Sidebar(props: SidebarProps) {
           <IconButton label={`New session (${MOD}N)`} size="md" onClick={onNewSession}>
             <SquarePen size={16} />
           </IconButton>
+          {active.summary?.branch && onNewWorktreeSession && (
+            <IconButton label="New session in isolated worktree" size="md" onClick={onNewWorktreeSession}>
+              <GitBranch size={16} />
+            </IconButton>
+          )}
         </div>
+      )}
+      {active && concurrentHere >= 2 && (
+        <p className="mx-3 mb-2 rounded-md border border-k-border bg-k-surface/70 px-2.5 py-1.5 text-k-small text-k-muted">
+          {concurrentHere} sessions are running in this folder. Use an isolated worktree to avoid conflicting edits.
+        </p>
       )}
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (

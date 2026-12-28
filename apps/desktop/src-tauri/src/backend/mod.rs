@@ -41,6 +41,12 @@ pub trait EngineBackend: Send + Sync {
     /// Accepts the settings of the project that the user was shown.
     fn trust_workspace(&self, session_id: &str) -> Result<OpenedSession>;
     fn create_session(&self, workspace: &Path) -> Result<OpenedSession>;
+    /// Starts a new session in an isolated Git worktree while storing history in the main project (`2B`).
+    fn create_worktree_session(
+        &self,
+        workspace: &Path,
+        label: Option<String>,
+    ) -> Result<OpenedSession>;
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession>;
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession>;
     fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()>;
@@ -470,6 +476,29 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(opened(&session))
     }
 
+    fn create_worktree_session(
+        &self,
+        workspace: &Path,
+        label: Option<String>,
+    ) -> Result<OpenedSession> {
+        let main_folder = canonical(workspace)?;
+        ensure!(
+            kestrel::worktree::WorktreeManager::is_git_repo(&main_folder),
+            "Isolated worktree sessions require a Git repository."
+        );
+        let key = format!("wt:{}", main_folder.display());
+        let lock = self.open_lock(&key);
+        let _opening = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let label_ref = label.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let (wt, _) =
+            kestrel::worktree::WorktreeManager::create_with_current_work(&main_folder, label_ref)?;
+        let (mut agent, model) = self.build(&wt.path, None)?;
+        // Store session history in the main project root so it survives worktree removal (`2B`).
+        agent.inner_mut().session.workspace_root = main_folder;
+        let session = self.add(agent, model);
+        Ok(opened(&session))
+    }
+
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession> {
         let folder = canonical(workspace)?;
         let lock = self.open_lock(session_id);
@@ -687,8 +716,8 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot> {
         let session = self.session(session_id)?;
         let checkpoints = session.checkpoints();
-        let of_turn = checkpoints.changes_of_last_turn();
-        let changes = project::all_changes(&session.workspace, &session.folders(), &of_turn);
+        let of_session = checkpoints.changes_of_session();
+        let changes = project::all_changes(&session.workspace, &session.folders(), &of_session);
         Ok(InspectorSnapshot {
             diff: changes.diff,
             diff_note: changes.note,
@@ -903,6 +932,33 @@ impl EmbeddedKestrelBackend {
     }
 
     fn renew(&self, session: &ManagedSession) -> Result<()> {
+        let current = session.config();
+        let trust = self.trust();
+        if let Ok(fresh) = HarnessConfig::load_with_trust(
+            self.options.config_path.as_deref(),
+            &session.workspace,
+            &trust,
+        ) {
+            let same_mcp = fresh.mcp_servers.len() == current.mcp_servers.len()
+                && fresh
+                    .mcp_servers
+                    .iter()
+                    .zip(&current.mcp_servers)
+                    .all(|(a, b)| a.name == b.name && a.command == b.command && a.url == b.url);
+            let same_folders = fresh.folders == current.folders
+                && fresh.project_folders.len() == current.project_folders.len()
+                && fresh
+                    .project_folders
+                    .iter()
+                    .zip(&current.project_folders)
+                    .all(|(a, b)| a.project == b.project && a.folder == b.folder);
+            if same_mcp
+                && same_folders
+                && fresh.ignored_workspace_settings == current.ignored_workspace_settings
+            {
+                return session.apply_settings(fresh);
+            }
+        }
         let earlier = (!session.is_empty())
             .then(|| Session::find(&session.workspace, &session.id))
             .transpose()?;

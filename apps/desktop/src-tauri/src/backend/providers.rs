@@ -64,11 +64,15 @@ fn status(provider: ProviderKind) -> ProviderAuthStatus {
         variable,
     });
     let source = key_source(provider, &address).map(|source| source.replace('`', ""));
+    let has_oauth = matches!(
+        provider,
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses
+    ) && kestrel::openai_oauth::find(&address).is_some();
     ProviderAuthStatus {
         provider: provider.as_str().into(),
         has_credentials: source.is_some() || is_ready(provider),
         source,
-        is_saved: credentials::find(provider, &address).is_some(),
+        is_saved: credentials::find(provider, &address).is_some() || has_oauth,
         place,
     }
 }
@@ -170,7 +174,14 @@ pub fn save_key(provider: &str, key: &str, address: Option<&str>, check: bool) -
 
 pub fn remove_key(provider: &str) -> Result<()> {
     let provider = parse(provider)?;
-    credentials::remove(provider, Some(&effective_base_url(provider, None)))?;
+    let address = effective_base_url(provider, None);
+    credentials::remove(provider, Some(&address))?;
+    if matches!(
+        provider,
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses
+    ) {
+        let _ = kestrel::openai_oauth::logout(Some(&address));
+    }
     Ok(())
 }
 
@@ -224,20 +235,30 @@ fn set_variable(file: &Path, name: &str, value: &str) -> Result<()> {
     super::settings::write_file(file, &(lines.join("\n") + "\n"), true)
 }
 
-/// Lets the user sign in with their browser instead of a key, which OpenRouter then makes for them.
+/// Lets the user sign in with their browser instead of a key (OpenAI ChatGPT OAuth or OpenRouter).
 pub fn sign_in(provider: &str) -> Result<()> {
     let provider = parse(provider)?;
-    ensure!(
-        provider == ProviderKind::OpenRouter,
-        "{provider} has no sign-in for other programs. Use a key."
-    );
-    let key = openrouter_key(
-        OPENROUTER_KEYS,
-        &DefaultHttpTransport,
-        oauth::open_browser,
-        SIGN_IN_TIME,
-    )?;
-    save_key(provider.as_str(), &key, None, false)
+    match provider {
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses => {
+            let address = effective_base_url(ProviderKind::OpenAi, None);
+            let cfg = kestrel::openai_oauth::OpenAiOAuthConfig {
+                callback_timeout: SIGN_IN_TIME,
+                ..Default::default()
+            };
+            kestrel::openai_oauth::login_pkce(&address, &cfg)?;
+            Ok(())
+        }
+        ProviderKind::OpenRouter => {
+            let key = openrouter_key(
+                OPENROUTER_KEYS,
+                &DefaultHttpTransport,
+                oauth::open_browser,
+                SIGN_IN_TIME,
+            )?;
+            save_key(provider.as_str(), &key, None, false)
+        }
+        other => bail!("{other} has no browser sign-in. Use an API key."),
+    }
 }
 
 fn openrouter_key(
