@@ -135,7 +135,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" release-assets/SHA256SUMS.txt --clobber
+          gh release upload "$GITHUB_REF_NAME" release-assets/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
 
   publish-ui:
     name: Publish @kestrel-code/ui to npm (Optional Secret-Gated)
