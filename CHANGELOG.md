@@ -4,6 +4,20 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-28
+
+Built on [Kestrel 0.12](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.1) with signed automatic in-app updates.
+
+| Your computer | File |
+|---|---|
+| Mac with an Apple chip | `Kestrel_0.2.2_aarch64.dmg` |
+| Mac with an Intel chip | `Kestrel_0.2.2_x64.dmg` |
+| Windows | `Kestrel_0.2.2_x64-setup.exe`, or the `.msi` |
+| Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
+
+### Added
+- **Signed Automatic Updates**: Kestrel Desktop now checks cryptographically verified GitHub Releases (`latest.json` + `minisign` signatures) with zero telemetry, surfaces a quiet one-click update button in the sidebar when idle, and provides **Check for updates automatically** and manual **Check now** / **Update & restart** controls under **Settings → General → Updates**.
+
 ## [0.2.1] - 2026-12-28
 
 Built on [Kestrel 0.12](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.1) with the upgraded **Sky & Kestrel** visual system.
