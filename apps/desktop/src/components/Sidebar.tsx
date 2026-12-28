@@ -142,7 +142,9 @@ export function Sidebar(props: SidebarProps) {
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="px-[8px] pt-3 pb-1 text-k-small text-k-muted">{group.label}</h3>
+            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              {group.label}
+            </h3>
             {group.rows.map((row) => {
               const isRunning = desk.sessions[row.id]?.snapshot.running;
               const hasMenu = menuFor === row.id;
@@ -212,7 +214,7 @@ export function Sidebar(props: SidebarProps) {
           <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in it.</p>
         )}
       </div>
-      <div className="flex items-center justify-between px-3 py-2">
+      <div className="flex items-center justify-between border-t border-k-border/70 px-3 py-2.5">
         <Button variant="ghost" size="sm" className="-ml-[2px]" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
           <Settings size={14} />
           Settings

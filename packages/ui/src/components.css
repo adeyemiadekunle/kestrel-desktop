@@ -55,10 +55,10 @@
   cursor: pointer;
   transition: background var(--k-fast) var(--k-ease), border-color var(--k-fast) var(--k-ease);
 }
-.k-btn-sm { min-height: 26px; padding: 0 9px; font-size: var(--k-size-small); }
-.k-btn-md { min-height: 32px; padding: 0 14px; }
-.k-btn-icon.k-btn-sm { width: 26px; padding: 0; }
-.k-btn-icon.k-btn-md { width: 32px; padding: 0; }
+.k-btn-sm { min-height: 27px; padding: 0 10px; font-size: var(--k-size-small); border-radius: var(--k-radius-sm); }
+.k-btn-md { min-height: 33px; padding: 0 14px; border-radius: var(--k-radius-md); }
+.k-btn-icon.k-btn-sm { width: 27px; padding: 0; }
+.k-btn-icon.k-btn-md { width: 33px; padding: 0; }
 .k-btn:disabled { opacity: 0.45; cursor: default; }
 
 .k-btn-primary { background: var(--k-accent); color: var(--k-accent-ink); }
@@ -181,22 +181,27 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 30px;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: var(--k-radius-sm);
+  min-height: 31px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--k-radius-md);
   background: transparent;
   color: var(--k-text);
   font: 400 var(--k-size-ui) / var(--k-line-ui) var(--k-font-sans);
   text-align: left;
   cursor: pointer;
+  transition: background var(--k-fast) var(--k-ease), border-color var(--k-fast) var(--k-ease), box-shadow var(--k-fast) var(--k-ease);
 }
 .k-row:disabled { opacity: 0.45; cursor: default; }
-.k-row:hover:not(:disabled) { background: color-mix(in srgb, var(--k-slate) 12%, transparent); }
-.k-row[aria-current="true"],
+.k-row:hover:not(:disabled) { background: color-mix(in srgb, var(--k-slate) 10%, transparent); }
 .k-row[aria-selected="true"],
-.k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 20%, transparent); }
-.k-row[aria-current="true"] { font-weight: 600; }
+.k-row[data-active="true"] { background: color-mix(in srgb, var(--k-slate) 16%, transparent); }
+.k-row[aria-current="true"] {
+  border-color: var(--k-border);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow-sm);
+  font-weight: 600;
+}
 .k-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The list of a field or a button that opens it */
@@ -296,10 +301,14 @@
   box-shadow: var(--k-shadow-lg);
 }
 .k-dialog[open] { display: flex; flex-direction: column; }
-.k-dialog::backdrop { background: rgba(11, 19, 25, 0.45); }
-.k-dialog-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 8px 20px; }
-.k-dialog-head h2 { flex: 1; margin: 0; font-size: var(--k-size-title); font-weight: 600; line-height: 1.3; }
-.k-dialog-body { min-height: 0; overflow-y: auto; padding: 4px 20px 20px; }
+.k-dialog::backdrop {
+  background: rgba(10, 16, 23, 0.48);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.k-dialog-head { display: flex; align-items: center; gap: 12px; padding: 18px 18px 10px 22px; }
+.k-dialog-head h2 { flex: 1; margin: 0; font-size: var(--k-size-title); font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
+.k-dialog-body { min-height: 0; overflow-y: auto; padding: 4px 22px 22px; }
 
 /* The flight line: what Kestrel did, in order. It shows when a group of steps is open. */
 .k-trail { display: grid; gap: 6px; margin: 6px 0 2px; padding-left: 28px; }
@@ -373,17 +382,20 @@ button.k-step-head:hover { color: var(--k-text); }
 .k-ask {
   display: grid;
   gap: 12px;
-  padding: 14px 16px;
-  border: 1.5px solid var(--k-signal);
+  padding: 15px 18px;
+  border: 1px solid var(--k-border);
+  border-left: 4px solid var(--k-signal);
   border-radius: var(--k-radius-lg);
   background: var(--k-surface);
+  box-shadow: var(--k-shadow-md);
 }
-.k-ask-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--k-size-ui); font-weight: 600; }
+.k-ask-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--k-size-ui); font-weight: 650; letter-spacing: -0.01em; }
 .k-ask-what {
   max-height: 240px;
   margin: 0;
-  padding: 8px 12px;
+  padding: 10px 13px;
   overflow: auto;
+  border: 1px solid var(--k-border);
   border-radius: var(--k-radius-md);
   background: var(--k-code-bg);
   font: 12.5px/1.55 var(--k-font-mono);

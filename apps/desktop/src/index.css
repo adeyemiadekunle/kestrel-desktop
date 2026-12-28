@@ -130,9 +130,48 @@
   }
 }
 
-/* The box for the message has the focus nearly always, so it does not shout. */
+/* The box for the message floats gently and gets a calm warm halo when focused. */
+.message-box {
+  box-shadow: var(--k-shadow-md);
+  transition: border-color var(--k-fast) var(--k-ease), box-shadow var(--k-med) var(--k-ease);
+}
 .message-box:focus-within {
-  border-color: color-mix(in srgb, var(--k-border-strong) 60%, var(--k-border));
+  border-color: color-mix(in srgb, var(--k-accent) 42%, var(--k-border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-accent) 12%, transparent), var(--k-shadow-md);
+}
+
+/* Soft daylight sky-horizon backdrop for Welcome & empty-session canvases. */
+.k-welcome-canvas {
+  background:
+    radial-gradient(960px 480px at 50% -110px, color-mix(in srgb, var(--k-sky) 88%, var(--k-surface)), transparent 74%),
+    var(--k-bg);
+}
+.k-empty-canvas {
+  background: radial-gradient(760px 320px at 50% 0%, color-mix(in srgb, var(--k-sky) 46%, transparent), transparent 72%);
+}
+.k-idea-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--k-border);
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  color: var(--k-text);
+  text-align: left;
+  box-shadow: var(--k-shadow-sm);
+  cursor: pointer;
+  transition: border-color var(--k-fast) var(--k-ease), transform var(--k-fast) var(--k-ease), box-shadow var(--k-fast) var(--k-ease);
+}
+.k-idea-card:hover {
+  border-color: color-mix(in srgb, var(--k-accent) 48%, var(--k-border));
+  transform: translateY(-1px);
+  box-shadow: var(--k-shadow-md);
+}
+.k-idea-card:focus-visible {
+  outline: 2px solid var(--k-slate);
+  outline-offset: 2px;
 }
 
 /* What Kestrel did and said, from one message of the user to the next */
