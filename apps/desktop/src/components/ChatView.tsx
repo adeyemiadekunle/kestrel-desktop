@@ -50,7 +50,6 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
 export interface ChatViewProps {
   view: SessionView;
   onOpenKeys: () => void;
-  onSwitchModel: () => void;
   onContinue: () => void;
   onGoBack: (item: Own) => void;
 }
@@ -58,7 +57,6 @@ export interface ChatViewProps {
 export function ChatView({
   view,
   onOpenKeys,
-  onSwitchModel,
   onContinue,
   onGoBack,
 }: ChatViewProps) {
@@ -94,7 +92,6 @@ export function ChatView({
                       item={part}
                       running={part.kind === "error" ? running : false}
                       onOpenKeys={onOpenKeys}
-                      onSwitchModel={onSwitchModel}
                       onContinue={onContinue}
                     />
                   ),
@@ -221,7 +218,6 @@ interface EntryProps {
   item: ChatItem;
   running: boolean;
   onOpenKeys: () => void;
-  onSwitchModel: () => void;
   onContinue: () => void;
 }
 
@@ -229,7 +225,6 @@ const Entry = memo(function Entry({
   item,
   running,
   onOpenKeys,
-  onSwitchModel,
   onContinue,
 }: EntryProps) {
   switch (item.kind) {
@@ -249,14 +244,9 @@ const Entry = memo(function Entry({
             </Button>
           )}
           {usageLimit && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button size="sm" onClick={onSwitchModel}>
-                Switch model
-              </Button>
-              <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
-                Continue
-              </Button>
-            </div>
+            <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
+              Continue
+            </Button>
           )}
         </div>
       );

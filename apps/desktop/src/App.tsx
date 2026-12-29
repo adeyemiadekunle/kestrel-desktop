@@ -603,7 +603,6 @@ export function App() {
   };
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
   const openModels = useCallback(() => setOverlay({ kind: "settings", section: "models" }), []);
-  const openModelPicker = useCallback(() => setOverlay({ kind: "model" }), []);
   const continueAfterLimit = useCallback(() => {
     if (!activeId || running) return;
     const sessionId = activeId;
@@ -738,7 +737,6 @@ export function App() {
                     key={activeId}
                     view={view}
                     onOpenKeys={openModels}
-                    onSwitchModel={openModelPicker}
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
                   />
