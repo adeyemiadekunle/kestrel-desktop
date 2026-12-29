@@ -23,8 +23,9 @@ export function folderName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
 }
 
-export function contextLeft({ usedTokens, contextWindow }: SessionSnapshot): number {
-  const used = usedTokens / Math.max(contextWindow, 1);
+export function contextLeft({ usedTokens, contextWindow, compactAt }: SessionSnapshot): number {
+  const limit = compactAt > 0 ? compactAt : contextWindow;
+  const used = usedTokens / Math.max(limit, 1);
   return Math.max(0, Math.min(100, Math.round((1 - used) * 100)));
 }
 
