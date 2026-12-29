@@ -1,6 +1,6 @@
 [package]
 name = "kestrel-desktop"
-version = "0.2.2"
+version = "0.3.0"
 description = "Kestrel Desktop — native cross-platform coding agent powered by Kestrel"
 authors = ["Kestrel Contributors"]
 license = "MIT"
@@ -18,8 +18,8 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1"
 base64 = "0.23"
 dirs = "7"
-kestrel = { package = "kestrel-code", version = "0.12.1" }
-kestrel-sdk = "0.12.1"
+kestrel = { package = "kestrel-code", version = "0.13.0" }
+kestrel-sdk = "0.13.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # "unstable" is what Tauri calls several web views in one window, for the pages in the side panel.
