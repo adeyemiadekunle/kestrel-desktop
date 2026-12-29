@@ -27,7 +27,7 @@ import { type Project, projectName, Sidebar, SidebarButton } from "./components/
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
-import { errorText, isMac } from "./lib/names";
+import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
@@ -603,6 +603,18 @@ export function App() {
   };
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
   const openModels = useCallback(() => setOverlay({ kind: "settings", section: "models" }), []);
+  const continueAfterLimit = useCallback(() => {
+    if (!activeId || running) return;
+    const sessionId = activeId;
+    void (async () => {
+      const delivery = await attempt(
+        api.sendMessage(sessionId, CONTINUE_AFTER_LIMIT_MESSAGE, [], false),
+      );
+      if (delivery) {
+        dispatch({ type: "delivered", sessionId, text: CONTINUE_AFTER_LIMIT_MESSAGE, delivery });
+      }
+    })();
+  }, [activeId, running, attempt, dispatch]);
   const chooseModel = useCallback(
     (isChoosing: boolean) =>
       setOverlay((now) => (isChoosing ? { kind: "model" } : now?.kind === "model" ? null : now)),
@@ -721,7 +733,13 @@ export function App() {
                 {isNew ? (
                   <FirstMessage project={project ? projectName(project) : "this project"} />
                 ) : (
-                  <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
+                  <ChatView
+                    key={activeId}
+                    view={view}
+                    onOpenKeys={openModels}
+                    onContinue={continueAfterLimit}
+                    onGoBack={askToGoBack}
+                  />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
                   {snapshot.untrustedSettings.length > 0 && (
