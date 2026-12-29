@@ -66,7 +66,14 @@ export function App() {
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
-  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
+  const [isNarrow, setIsNarrow] = useState(() => window.matchMedia("(max-width: 1119px)").matches);
+  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia("(max-width: 1119px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1119px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebar);
   const showSidebar = (isOpen: boolean) => {
     setSidebarOpen(isOpen);
@@ -91,6 +98,8 @@ export function App() {
   const anyRunning = Object.values(state.sessions).some((session) => session.snapshot.running);
   const view = state.activeId ? state.sessions[state.activeId] : null;
   const activeId = state.activeId;
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
   const project = projects.find((p) => p.path === activePath) ?? null;
   const snapshot = view?.snapshot ?? null;
 
@@ -225,6 +234,11 @@ export function App() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !overlay && isNarrow && panelOpen) {
+        e.preventDefault();
+        setPanelOpen(false);
+        return;
+      }
       if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
       const act = shortcuts.current[e.key.toLowerCase()];
       if (!act) return;
@@ -250,7 +264,7 @@ export function App() {
       window.removeEventListener("dragover", onDrop);
       window.removeEventListener("drop", onDrop);
     };
-  }, [attempt]);
+  }, [attempt, overlay, isNarrow, panelOpen]);
 
   // Changes and context, whenever they can be different.
   const steps = view?.steps;
@@ -260,9 +274,9 @@ export function App() {
   const readInspector = useCallback(
     async (id: string) => {
       const data = await attempt(api.getInspector(id));
-      if (data) setInspector((now) => (now && now.id !== id && id !== activeId ? now : { id, data }));
+      if (data && activeIdRef.current === id) setInspector({ id, data });
     },
-    [activeId, attempt],
+    [attempt],
   );
   useEffect(() => {
     if (!activeId) return;
@@ -657,7 +671,7 @@ export function App() {
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
           updater={updater}
-          isAnySessionRunning={anyRunning}
+          isAnySessionRunning={anyRunning || runningTasks > 0}
         />
       )}
       {projects.length === 0 && (
@@ -787,18 +801,28 @@ export function App() {
             )}
           </div>
           {panelOpen && view && snapshot && (
-            <SidePanel
-              strip={strip}
-              onPanel={onPanel}
-              isCovered={overlay !== null || (state.failures.length > 0 && window.innerWidth < 1120)}
-              onLookupFiles={lookupFiles}
-              onOpenOutside={(url) => void attempt(openPage(url))}
-              view={view}
-              data={details}
-              tasks={tasks}
-              onUndo={() => void undo()}
-              onStopTask={(id) => void stopTask(id)}
-            />
+            <>
+              {isNarrow && (
+                <div
+                  className="fixed inset-0 z-10 bg-black/35"
+                  aria-hidden="true"
+                  onClick={() => setPanelOpen(false)}
+                />
+              )}
+              <SidePanel
+                strip={strip}
+                onPanel={onPanel}
+                isCovered={overlay !== null || (state.failures.length > 0 && isNarrow)}
+                onClose={isNarrow ? () => setPanelOpen(false) : undefined}
+                onLookupFiles={lookupFiles}
+                onOpenOutside={(url) => void attempt(openPage(url))}
+                view={view}
+                data={details}
+                tasks={tasks}
+                onUndo={() => void undo()}
+                onStopTask={(id) => void stopTask(id)}
+              />
+            </>
           )}
         </main>
       )}
@@ -813,7 +837,7 @@ export function App() {
           theme={theme}
           onTheme={setTheme}
           updater={updater}
-          isAnySessionRunning={anyRunning}
+          isAnySessionRunning={anyRunning || runningTasks > 0}
           providers={providers}
           models={models}
           onConnected={readModels}

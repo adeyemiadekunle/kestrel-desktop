@@ -28,6 +28,8 @@ export interface SidePanelProps extends InspectorProps {
   onPanel: (action: PanelAction) => void;
   /** Whether something of the app lies above the panel. */
   isCovered: boolean;
+  /** Present on narrow viewports where the panel overlays the chat and needs an explicit close action. */
+  onClose?: () => void;
   onLookupFiles: (query: string) => Promise<string[]>;
   onOpenOutside: (url: string) => void;
 }
@@ -49,7 +51,14 @@ export function SidePanel(props: SidePanelProps) {
       style={{ width }}
     >
       <Grip width={width} onWidth={setWidth} />
-      <TabStrip base={base} place={place} strip={strip} active={active} onPanel={onPanel} />
+      <TabStrip
+        base={base}
+        place={place}
+        strip={strip}
+        active={active}
+        onPanel={onPanel}
+        onClosePanel={props.onClose}
+      />
       <div
         role="tabpanel"
         id={`${base}-panel`}
@@ -124,9 +133,10 @@ interface TabStripProps {
   strip: Strip;
   active: Tab;
   onPanel: (action: PanelAction) => void;
+  onClosePanel?: () => void;
 }
 
-function TabStrip({ base, place, strip, active, onPanel }: TabStripProps) {
+function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStripProps) {
   const list = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<number | null>(null);
   const show = (id: number) => onPanel({ type: "show", place, id });
@@ -209,7 +219,7 @@ function TabStrip({ base, place, strip, active, onPanel }: TabStripProps) {
               </button>
               <IconButton
                 label={`Close ${name}`}
-                tabIndex={-1}
+                tabIndex={tab === active ? 0 : -1}
                 className="panel-tab-close"
                 onClick={() => close(tab.id)}
               >
@@ -225,6 +235,11 @@ function TabStrip({ base, place, strip, active, onPanel }: TabStripProps) {
       >
         <Plus size={15} />
       </IconButton>
+      {onClosePanel && (
+        <IconButton label="Close side panel" onClick={onClosePanel}>
+          <CloseIcon />
+        </IconButton>
+      )}
     </div>
   );
 }

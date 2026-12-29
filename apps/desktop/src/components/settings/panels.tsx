@@ -38,6 +38,7 @@ export function General(
   },
 ) {
   const [isOpen, setIsOpen] = useState(false);
+  const [confirmInstall, setConfirmInstall] = useState(false);
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   const { updater, isAnySessionRunning } = props;
   const isUpdating =
@@ -60,19 +61,38 @@ export function General(
         </Line>
         <Line label="Kestrel Desktop" about={updaterSummary(updater.state)}>
           {updater.state.status === "available" ? (
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={isAnySessionRunning}
-              title={
-                isAnySessionRunning
-                  ? "Wait for Kestrel to finish before installing the update"
-                  : undefined
-              }
-              onClick={() => void updater.installNow()}
-            >
-              Update &amp; restart
-            </Button>
+            confirmInstall ? (
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => setConfirmInstall(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={isAnySessionRunning}
+                  onClick={() => {
+                    setConfirmInstall(false);
+                    void updater.installNow();
+                  }}
+                >
+                  Confirm restart
+                </Button>
+              </div>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={isAnySessionRunning}
+                title={
+                  isAnySessionRunning
+                    ? "Wait for Kestrel and background tasks to finish before updating"
+                    : "Download, install, and restart Kestrel Desktop"
+                }
+                onClick={() => setConfirmInstall(true)}
+              >
+                Update &amp; restart
+              </Button>
+            )
           ) : (
             <Button size="sm" disabled={isUpdating} onClick={() => void updater.checkNow()}>
               {updater.state.status === "checking"
@@ -85,6 +105,16 @@ export function General(
             </Button>
           )}
         </Line>
+        {updater.state.status === "available" && updater.state.notes && (
+          <div className="mt-2 max-h-36 overflow-y-auto rounded-md border border-k-border bg-k-surface px-3 py-2 text-k-small text-k-muted whitespace-pre-wrap can-select">
+            {updater.state.notes}
+          </div>
+        )}
+        {confirmInstall && (
+          <p className="mt-1.5 text-k-small text-k-muted">
+            Installing v{updater.state.version} will restart Kestrel Desktop. Unsent drafts will be cleared.
+          </p>
+        )}
         {updater.state.status === "error" && updater.state.error && (
           <div role="alert" className="k-notice k-notice-bad mt-2">
             <p className="can-select">{updater.state.error}</p>
