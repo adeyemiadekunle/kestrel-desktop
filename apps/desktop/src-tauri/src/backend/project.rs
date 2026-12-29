@@ -6,8 +6,11 @@
 use super::types::{HydratedImage, ShownFile};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 const FILTERS: &str = r"^filter\..*\.(clean|smudge|process)$";
 /// Files that are larger are named, not shown.
@@ -36,14 +39,30 @@ fn base(dir: &Path) -> Command {
     git
 }
 
-/// Only looks at the repository: starts none of the programs it names, and changes nothing.
-fn git(dir: &Path, args: &[&str]) -> Result<Output> {
+/// Cached filter-disable `-c` args per repository directory, keyed by `.git/config` `(mtime, len)`.
+fn cached_filter_disables(dir: &Path) -> Result<Vec<String>> {
+    type FilterCache = HashMap<PathBuf, (Option<SystemTime>, u64, Vec<String>)>;
+    static CACHE: OnceLock<Mutex<FilterCache>> = OnceLock::new();
+    let cfg_path = dir.join(".git").join("config");
+    let cfg_meta = std::fs::metadata(&cfg_path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| (m.modified().ok(), m.len()));
+    if let Some((mtime, len)) = cfg_meta {
+        let cache = CACHE.get_or_init(Default::default);
+        if let Some((cm, cl, args)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(dir) {
+            if *cm == mtime && *cl == len {
+                return Ok(args.clone());
+            }
+        }
+    }
+
     let found = base(dir)
         .args(["config", "-z", "--name-only", "--get-regexp", FILTERS])
         .output()
         .context("Git could not be started")?;
-    let mut git = base(dir);
     let names = String::from_utf8_lossy(&found.stdout).to_string();
+    let mut disable_args = Vec::new();
     for name in names.split('\0').filter(|name| !name.is_empty()) {
         let rest = name.strip_prefix("filter.");
         let Some((driver, _)) = rest.and_then(|rest| rest.rsplit_once('.')) else {
@@ -55,8 +74,29 @@ fn git(dir: &Path, args: &[&str]) -> Result<Output> {
             "this repository has a Git filter with an unusual name"
         );
         for off in ["clean=", "smudge=", "process=", "required=false"] {
-            git.arg("-c").arg(format!("filter.{driver}.{off}"));
+            disable_args.push("-c".to_string());
+            disable_args.push(format!("filter.{driver}.{off}"));
         }
+    }
+    if let Some((mtime, len)) = cfg_meta {
+        let mut guard = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= 128 {
+            guard.clear();
+        }
+        guard.insert(dir.to_path_buf(), (mtime, len, disable_args.clone()));
+    }
+    Ok(disable_args)
+}
+
+/// Only looks at the repository: starts none of the programs it names, and changes nothing.
+fn git(dir: &Path, args: &[&str]) -> Result<Output> {
+    let disable_args = cached_filter_disables(dir)?;
+    let mut git = base(dir);
+    for arg in &disable_args {
+        git.arg(arg);
     }
     let out = git.args(args).output()?;
     Ok(out)
