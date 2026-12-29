@@ -76,7 +76,7 @@ jobs:
           grep -q "\"version\": \"${version}\"" apps/desktop/package.json || { echo "apps/desktop/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "\"version\": \"${version}\"" packages/ui/package.json || { echo "packages/ui/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           { echo 'notes<<END_OF_NOTES'; echo "$notes"; echo END_OF_NOTES; } >> "$GITHUB_OUTPUT"
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
