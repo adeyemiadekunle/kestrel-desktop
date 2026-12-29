@@ -21,6 +21,12 @@ pub struct ApprovalRequestPayload {
     pub always_label: String,
     /// What can be saved for good. `None` if this cannot.
     pub save_label: Option<String>,
+    /// Estimated risk level ("high", "medium", "low") derived from the action summary.
+    pub risk: Option<String>,
+    /// Whether this action requests network access or opens an external website.
+    pub uses_network: bool,
+    /// Target file path when approving a file write or deletion.
+    pub target_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +202,43 @@ fn visible(text: &str) -> String {
     out
 }
 
+/// Derives structured risk, network, and path metadata for `ApprovalCard` badges.
+fn classify_approval(summary: &str) -> (Option<String>, bool, Option<String>) {
+    let lower = summary.to_ascii_lowercase();
+    let uses_network = lower.contains("with network access")
+        || lower.starts_with("open website")
+        || lower.contains("https://")
+        || lower.contains("http://");
+    let target_path = summary
+        .strip_prefix("write to trusted config ")
+        .or_else(|| summary.strip_prefix("write to "))
+        .and_then(|rest| rest.lines().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let is_high = lower.contains("[destructive]")
+        || lower.contains("deletes the file")
+        || lower.contains("trusted config")
+        || lower.contains("rm -rf")
+        || lower.contains("git push")
+        || lower.contains("git reset --hard")
+        || lower.contains("sudo ")
+        || lower.contains("curl ")
+        || lower.contains("wget ");
+    let is_medium = uses_network
+        || lower.starts_with("run ")
+        || lower.starts_with("use external tool")
+        || target_path.is_some();
+    let risk = if is_high {
+        Some("high".to_string())
+    } else if is_medium {
+        Some("medium".to_string())
+    } else {
+        Some("low".to_string())
+    };
+    (risk, uses_network, target_path)
+}
+
 impl ApprovalHandler for DesktopApprovalHandler {
     fn confirm(&self, action_summary: &str) -> bool {
         self.decide(action_summary).is_allowed()
@@ -208,12 +251,17 @@ impl ApprovalHandler for DesktopApprovalHandler {
         }
         let request_id = self.broker.new_id();
         let (reply, answer) = mpsc::channel();
+        let cleaned = visible(action_summary);
+        let (risk, uses_network, target_path) = classify_approval(&cleaned);
         let ask = ApprovalRequestPayload {
             request_id,
             session_id: self.session_id.clone(),
-            action_summary: visible(action_summary),
+            action_summary: cleaned,
             always_label: ChannelApprovalHandler::always_label(action_summary).into(),
             save_label: ChannelApprovalHandler::save_label(action_summary).map(Into::into),
+            risk,
+            uses_network,
+            target_path,
         };
         let waiting = (ask.clone(), reply);
         let mut approvals = self.broker.approvals.lock().unwrap();

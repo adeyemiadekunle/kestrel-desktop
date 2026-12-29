@@ -181,14 +181,9 @@ export function Composer(props: ComposerProps) {
   const canSend = !needsModel && hasContent;
   const own = ownCommand(draft.text);
   const send = (steer: boolean) => {
-    if (hasApproval && onDenyApproval) {
-      const note = draft.text.trim();
-      if (note !== "") {
-        onDraft((prev) => ({ ...prev, text: "" }));
-        onDenyApproval(note);
-      }
-      return;
-    }
+    // Keep Composer drafts separate from ApprovalCard's dedicated Deny & tell input so an
+    // existing follow-up draft is never accidentally converted into an approval denial.
+    if (hasApproval) return;
     if (own) carryOut(own);
     else if (needsModel && hasContent) props.onChoosingModel(true);
     else if (canSend) onSend(steer);
@@ -393,11 +388,9 @@ export function Composer(props: ComposerProps) {
               aria-autocomplete="list"
               aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
               placeholder={
-                hasApproval
-                  ? "Say no and what to do instead…"
-                  : running
-                    ? "Add something for the next step"
-                    : "Describe a task or ask a question"
+                running
+                  ? "Add something for the next step"
+                  : "Describe a task or ask a question"
               }
               className="k-scroll max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
               onChange={(e) => {
@@ -413,8 +406,8 @@ export function Composer(props: ComposerProps) {
                 void attach(e.clipboardData.files);
               }}
             />
-            {/* One place for both, as only one of them makes sense at a time. */}
-            {running && !hasApproval ? (
+            {/* Keep Stop accessible whenever a turn is running, including while an approval card is open. */}
+            {running ? (
               <IconButton
                 label="Stop (Esc)"
                 variant="secondary"
@@ -425,24 +418,13 @@ export function Composer(props: ComposerProps) {
               >
                 <Square size={12} fill="currentColor" />
               </IconButton>
-            ) : hasApproval ? (
-              <IconButton
-                label="Deny and send instruction (Enter)"
-                variant="primary"
-                size="md"
-                className="rounded-k-md!"
-                disabled={draft.text.trim() === ""}
-                onClick={() => send(true)}
-              >
-                <ArrowUp size={17} strokeWidth={2.25} />
-              </IconButton>
             ) : (
               <IconButton
                 label={needsModel && hasContent ? "Choose a model to send (Enter)" : "Send (Enter)"}
                 variant="primary"
                 size="md"
                 className="rounded-k-md!"
-                disabled={!hasContent && !own}
+                disabled={hasApproval || (!hasContent && !own)}
                 onClick={() => send(true)}
               >
                 <ArrowUp size={17} strokeWidth={2.25} />

@@ -9,7 +9,7 @@ use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
     BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
     ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionListItem,
-    SessionSnapshot, ShownFile, UndoneTurn, WentBack, WorkspaceSummary,
+    SessionSnapshot, ShownFile, UndoneTurn, WentBack, WorkspaceSummary, WorktreeMergeResult,
 };
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
@@ -71,6 +71,20 @@ pub async fn create_worktree_session(
     label: Option<String>,
 ) -> Reply<OpenedSession> {
     run(state, move |b| b.create_worktree_session(&workspace, label)).await
+}
+
+#[tauri::command]
+pub async fn merge_worktree(
+    state: State<'_, AppState>,
+    session_id: String,
+    commit: bool,
+) -> Reply<WorktreeMergeResult> {
+    run(state, move |b| b.merge_worktree(&session_id, commit)).await
+}
+
+#[tauri::command]
+pub async fn remove_worktree(state: State<'_, AppState>, session_id: String) -> Reply<()> {
+    run(state, move |b| b.remove_worktree(&session_id)).await
 }
 
 #[tauri::command]

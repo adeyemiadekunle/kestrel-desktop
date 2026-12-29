@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Badge } from "./Badge.js";
 import { Button } from "./Button.js";
 
 export type ApprovalChoice = "allow_once" | "always_session" | "always_save" | "deny";
@@ -11,6 +12,12 @@ export interface ApprovalCardProps {
   alwaysLabel?: string;
   /** What can stay allowed for good. Without this, it is not offered. */
   saveLabel?: string | null;
+  /** Optional risk level badge ("high" | "medium" | "low"). */
+  risk?: string | null;
+  /** Whether the requested action uses network access. */
+  usesNetwork?: boolean;
+  /** Target file path when approving a file modification. */
+  targetPath?: string | null;
   disabled?: boolean;
 }
 
@@ -19,6 +26,9 @@ export function ApprovalCard({
   onDecide,
   alwaysLabel = "this",
   saveLabel,
+  risk,
+  usesNetwork,
+  targetPath,
   disabled,
 }: ApprovalCardProps) {
   const [note, setNote] = useState("");
@@ -28,12 +38,27 @@ export function ApprovalCard({
     if (!trimmed) return;
     onDecide("deny", trimmed);
   };
+  const riskTone = risk === "high" ? "bad" : risk === "medium" ? "warn" : "neutral";
+  const hasMeta = Boolean(risk || usesNetwork || targetPath);
   return (
     <section className="k-ask" aria-label="Kestrel asks for your approval">
-      <h3 className="k-ask-title">
-        <span className="k-dot" />
-        May Kestrel do this?
-      </h3>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <h3 className="k-ask-title">
+          <span className="k-dot" />
+          May Kestrel do this?
+        </h3>
+        {hasMeta && (
+          <div className="flex flex-wrap items-center gap-1">
+            {risk && (
+              <Badge tone={riskTone}>
+                {risk === "high" ? "High risk" : risk === "medium" ? "Medium risk" : "Low risk"}
+              </Badge>
+            )}
+            {usesNetwork && <Badge tone="signal">Network</Badge>}
+            {targetPath && <Badge tone="slate">{targetPath}</Badge>}
+          </div>
+        )}
+      </div>
       <pre className="k-ask-what k-scroll" tabIndex={0}>
         {actionSummary}
       </pre>

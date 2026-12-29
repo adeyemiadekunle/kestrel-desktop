@@ -30,6 +30,9 @@ export interface SessionSnapshot {
   sessionId: string;
   revision: number;
   workspace: string;
+  historyRoot?: string;
+  worktreeId?: string | null;
+  worktreeBranch?: string | null;
   title: string | null;
   model: string;
   needsModel: boolean;
@@ -274,12 +277,22 @@ export interface PromptImage {
   dataBase64: string;
 }
 
+export interface WorktreeMergeResult {
+  merged: boolean;
+  cleanedUp: boolean;
+  summary: string;
+  conflicts: string[];
+}
+
 export interface ApprovalRequest {
   requestId: number;
   sessionId: string;
   actionSummary: string;
   alwaysLabel: string;
   saveLabel: string | null;
+  risk?: string | null;
+  usesNetwork?: boolean;
+  targetPath?: string | null;
 }
 
 export interface QuestionRequest {

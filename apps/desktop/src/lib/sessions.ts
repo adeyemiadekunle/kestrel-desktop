@@ -40,7 +40,9 @@ export function sessionGroups(
     const { sessionId: id, model } = snapshot;
     // One without a word in it is only worth a row while it is on the screen.
     const isShown = items.length > 0 || state.activeId === id;
-    if (known.has(id) || snapshot.workspace !== workspace || !isShown) continue;
+    const belongsHere =
+      snapshot.workspace === workspace || snapshot.historyRoot === workspace;
+    if (known.has(id) || !belongsHere || !isShown) continue;
     const title = titleOf(view);
     rows.push({ id, model, title, modifiedAt: now.getTime() / 1000, isPinned: false, isSaved: false });
   }
