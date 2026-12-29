@@ -67,4 +67,13 @@ To try changes to Kestrel itself, point `kestrel-code`, `kestrel-code-core` and 
 Kestrel Desktop and `@kestrel-code/ui` are **100% open source under the [MIT License](LICENSE)**, developed in public by [Kunemi Technology Limited](https://kunemi.com) and community contributors.
 
 - **Verify any installer**: Every release ships `SHA256SUMS.txt` and signed GitHub build provenance attestations (`gh attestation verify <installer> --repo kunemi-group/kestrel-desktop`).
-- **Pull requests & issues**: `main` is protected—open a PR with passing frontend & Rust tests. See [CHANGELOG.md](CHANGELOG.md) for release history and [kunemi-group/kestrel](https://github.com/kunemi-group/kestrel) for the core Rust agent engine.
+- **Pull requests & issues**: `main` is protected—open a PR with passing frontend & Rust tests. See [CHANGELOG.md](CHANGELOG.md) for release history, [SECURITY.md](SECURITY.md) for vulnerability reporting and our code signing policy, and [kunemi-group/kestrel](https://github.com/kunemi-group/kestrel) for the core Rust agent engine.
+
+## Code Signing Policy
+
+Free Windows code signing is provided by [SignPath.io](https://signpath.io/), with certificates issued by the [SignPath Foundation](https://signpath.org/) (enrolled for upcoming Windows releases; macOS notarization is tracked separately).
+
+- **Scope:** Official Windows release installers (`.exe` / `.msi`) built transparently from tagged commits via public GitHub Actions workflows in `.github/workflows/release.yml`.
+- **Roles:** Committers, reviewers, and release approvers are the maintainers of [`kunemi-group/kestrel-desktop`](https://github.com/kunemi-group/kestrel-desktop) (`@adeyemiadekunle`), all with GitHub MFA enabled.
+- **Privacy:** Kestrel Desktop collects **zero telemetry** and sends no analytics or tracking data. Only the project context you explicitly work on is sent to the AI model provider you configure.
+- **Verification:** Right-click a signed Windows installer → **Properties** → **Digital Signatures** and verify the signer is **SignPath Foundation**, or verify GitHub build provenance via `gh attestation verify`.
