@@ -1188,7 +1188,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1556,7 +1556,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2225,9 +2225,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code"
-version = "0.12.1"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "319ef9c41dc88758a6a95c19f8e7c648e80fbc02e806ac30336480ea4ef2246c"
+checksum = "d096da96698947fbfb07494c40372707c1dfd04f4770ce140616aa0d3b9331b1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2256,9 +2256,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-code-core"
-version = "0.12.1"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc641c287d773ba6cf86d7310d9c99673e1dfee786c589fc63b64196fb9a3c3d"
+checksum = "a19f8073b9802fa9a7ccfa52bb0074dff65cd185385cb3abfaa0feb27e59b7a6"
 dependencies = [
  "anyhow",
  "lopdf",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2291,9 +2291,9 @@ dependencies = [
 
 [[package]]
 name = "kestrel-sdk"
-version = "0.12.1"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11823aaa67ad163076cc128f64ccc20a1644e7a51ec22936ffe5b7a34936b6bb"
+checksum = "4af817432fe75a1a0943df96bd4de7b0f896711769c10f0a9d0ef5b1fa6ddf46"
 dependencies = [
  "anyhow",
  "kestrel-code",
@@ -3468,7 +3468,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3524,7 +3524,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4519,10 +4519,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5248,7 +5248,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -4,6 +4,30 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+Built on [Kestrel 0.13.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.13.0).
+
+| Your computer | File |
+|---|---|
+| Mac with an Apple chip | `Kestrel_0.3.0_aarch64.dmg` |
+| Mac with an Intel chip | `Kestrel_0.3.0_x64.dmg` |
+| Windows | `Kestrel_0.3.0_x64-setup.exe`, or the `.msi` |
+| Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
+
+### Added
+- **Worktree lifecycle & `history_root` tracking**: separated `history_root` from active `workspace` so worktree sessions remain listed under their project and survive reload/fork, with a branch badge and one-click **Merge** / **Discard** controls in `SessionHeader`.
+- **Approval risk badges & composer draft safety**: classified approval prompts with risk, network, and target-path badges on `ApprovalCard`, and stopped `Composer` from turning unsent drafts into approval denials.
+- **Provider usage-limit Continue recovery**: added a **Continue** button on provider rate/usage/quota/credit/overload error notices in `ChatView` so you can switch models in the composer and resume seamlessly without overwriting any unsent draft.
+- **Two-step auto-updater confirmation with release notes**: clicking update now displays release notes and asks for explicit confirmation before installing and restarting.
+- **Built-in Kestrel `0.13.0` harness**: includes interactive Plan Mode, automatic post-edit LSP diagnostics, workspace config & sandbox hardening, `/btw`, `/commit`, `session.undo_file`, and no default spending limit unless explicitly set.
+
+### Changed
+- **Inspector, responsive layout, and streaming performance**: guarded `readInspector` against stale session races, aligned `contextLeft` with `compactAt`, added dynamic `<1120px` side-panel scrim/close/`Esc` and keyboard-focusable tab close, cached Git filter configuration per `.git/config` mtime, and memoized `ChatView` streaming components (`Steps`, `Step`, `Reply`).
+
+### Security
+- **CI dependency audits and patched dependencies**: added `pnpm audit` and `cargo audit` CI checks, pinned `vite ^6.4.6`, upgraded `zbus` to `5.19.1` (`RUSTSEC-2026-0724`), and updated `release.yml` to verify all four version manifests.
+
 ## [0.2.2] - 2026-12-28
 
 Built on [Kestrel 0.12](https://github.com/kunemi-group/kestrel/releases/tag/v0.12.1) with signed automatic in-app updates.
