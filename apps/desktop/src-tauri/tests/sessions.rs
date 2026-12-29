@@ -1194,6 +1194,7 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         &["init", "-q"][..],
         &["config", "user.email", "test@example.com"],
         &["config", "user.name", "Test User"],
+        &["config", "core.autocrlf", "false"],
     ] {
         assert!(std::process::Command::new("git")
             .current_dir(project)
@@ -1250,8 +1251,10 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         .unwrap();
     assert!(merged.merged, "expected clean merge: {}", merged.summary);
     assert_eq!(
-        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
-        "v2\n"
+        std::fs::read_to_string(project.join("hello.txt"))
+            .unwrap()
+            .trim(),
+        "v2"
     );
 
     // Create a second worktree and discard it via remove_worktree.
