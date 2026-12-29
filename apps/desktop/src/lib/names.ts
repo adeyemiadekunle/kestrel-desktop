@@ -34,6 +34,17 @@ export function isAboutKeys(error: string): boolean {
   return /\bAPI[ _]?key|credential|\b401\b|unauthorized|not signed in/i.test(error);
 }
 
+/** Whether the turn stopped due to a provider usage, rate, or quota limit. */
+export function isUsageLimit(error: string): boolean {
+  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
+    error,
+  );
+}
+
+/** Message sent when continuing after a provider usage or rate limit interruption. */
+export const CONTINUE_AFTER_LIMIT_MESSAGE =
+  "The previous turn stopped due to a provider usage or rate limit. Continue from where you left off without repeating completed work.";
+
 export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
 /** The key that shortcuts start with. */
 export const MOD = isMac ? "⌘" : "Ctrl+";

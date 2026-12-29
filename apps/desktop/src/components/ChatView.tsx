@@ -26,7 +26,7 @@ import {
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatItem, describeStep, type SessionView, type StepWords } from "../lib/desk";
 import { renderSafeMarkdown } from "../lib/markdown";
-import { isAboutKeys } from "../lib/names";
+import { isAboutKeys, isUsageLimit } from "../lib/names";
 import { countEdit, partsOf, summarize, type Work } from "../lib/steps";
 import type { PromptImage } from "../types";
 
@@ -50,10 +50,18 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
 export interface ChatViewProps {
   view: SessionView;
   onOpenKeys: () => void;
+  onSwitchModel: () => void;
+  onContinue: () => void;
   onGoBack: (item: Own) => void;
 }
 
-export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
+export function ChatView({
+  view,
+  onOpenKeys,
+  onSwitchModel,
+  onContinue,
+  onGoBack,
+}: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
@@ -81,7 +89,14 @@ export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
                   part.kind === "work" ? (
                     <Steps key={part.id} items={part.items} root={workspace} />
                   ) : (
-                    <Entry key={part.id} item={part} onOpenKeys={onOpenKeys} />
+                    <Entry
+                      key={part.id}
+                      item={part}
+                      running={part.kind === "error" ? running : false}
+                      onOpenKeys={onOpenKeys}
+                      onSwitchModel={onSwitchModel}
+                      onContinue={onContinue}
+                    />
                   ),
                 )}
                 {index === runs.length - 1 && working}
@@ -204,26 +219,48 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
 
 interface EntryProps {
   item: ChatItem;
+  running: boolean;
   onOpenKeys: () => void;
+  onSwitchModel: () => void;
+  onContinue: () => void;
 }
 
-const Entry = memo(function Entry({ item, onOpenKeys }: EntryProps) {
+const Entry = memo(function Entry({
+  item,
+  running,
+  onOpenKeys,
+  onSwitchModel,
+  onContinue,
+}: EntryProps) {
   switch (item.kind) {
     case "text":
       return <Reply text={item.text} open={item.open} />;
     case "note":
       return <p className="text-k-ui text-k-muted whitespace-pre-wrap">{item.text}</p>;
-    case "error":
+    case "error": {
+      const aboutKeys = isAboutKeys(item.text);
+      const usageLimit = !aboutKeys && isUsageLimit(item.text);
       return (
         <div role="alert" className="k-notice k-notice-bad">
           <p className="whitespace-pre-wrap">{item.text}</p>
-          {isAboutKeys(item.text) && (
+          {aboutKeys && (
             <Button size="sm" onClick={onOpenKeys}>
               Open models
             </Button>
           )}
+          {usageLimit && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button size="sm" onClick={onSwitchModel}>
+                Switch model
+              </Button>
+              <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
+                Continue
+              </Button>
+            </div>
+          )}
         </div>
       );
+    }
     default:
       return null;
   }
