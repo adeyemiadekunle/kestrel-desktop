@@ -65,7 +65,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # macos-latest omitted here because GitHub-hosted macOS runners are unavailable on this org plan.
+        os: [ubuntu-24.04, windows-latest]
     defaults:
       run:
         working-directory: apps/desktop/src-tauri

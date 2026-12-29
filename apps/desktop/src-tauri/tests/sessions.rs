@@ -1221,8 +1221,12 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         .create_worktree_session(project, Some("feat".into()))
         .unwrap();
     let snap = &opened.snapshot;
-    let canon_project = project.canonicalize().unwrap();
-    assert_eq!(snap.history_root, canon_project.display().to_string());
+    assert_eq!(
+        std::path::Path::new(&snap.history_root)
+            .canonicalize()
+            .unwrap(),
+        project.canonicalize().unwrap()
+    );
     assert_ne!(snap.workspace, snap.history_root);
     assert!(snap.worktree_id.is_some());
     assert!(snap.worktree_branch.is_some());
