@@ -1185,3 +1185,80 @@ fn trust_workspace_preserves_sibling_session_background_tasks() {
         .stop_task(&first.session_id, &tasks[0].id)
         .unwrap();
 }
+
+#[test]
+fn worktree_session_tracks_history_root_forks_merges_and_removes() {
+    let desk = desk("", |_| say("done"));
+    let project = desk.project.path();
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "Test User"],
+    ] {
+        assert!(std::process::Command::new("git")
+            .current_dir(project)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    std::fs::write(project.join("hello.txt"), "v1\n").unwrap();
+    assert!(std::process::Command::new("git")
+        .current_dir(project)
+        .args(["add", "."])
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new("git")
+        .current_dir(project)
+        .args(["commit", "-q", "-m", "init"])
+        .status()
+        .unwrap()
+        .success());
+
+    let opened = desk
+        .backend
+        .create_worktree_session(project, Some("feat".into()))
+        .unwrap();
+    let snap = &opened.snapshot;
+    let canon_project = project.canonicalize().unwrap();
+    assert_eq!(snap.history_root, canon_project.display().to_string());
+    assert_ne!(snap.workspace, snap.history_root);
+    assert!(snap.worktree_id.is_some());
+    assert!(snap.worktree_branch.is_some());
+
+    // Run one turn so session history is persisted, then fork it — fork must succeed via history_root.
+    desk.send(snap, "hello");
+    desk.wait("turn_finished");
+    desk.wait("idle");
+    let forked = desk.backend.fork_session(&snap.session_id).unwrap();
+    assert_ne!(forked.snapshot.session_id, snap.session_id);
+
+    // Edit a file inside the worktree and merge it back into main project.
+    std::fs::write(
+        std::path::Path::new(&snap.workspace).join("hello.txt"),
+        "v2\n",
+    )
+    .unwrap();
+    let merged = desk
+        .backend
+        .merge_worktree(&snap.session_id, false)
+        .unwrap();
+    assert!(merged.merged, "expected clean merge: {}", merged.summary);
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "v2\n"
+    );
+
+    // Create a second worktree and discard it via remove_worktree.
+    let second = desk
+        .backend
+        .create_worktree_session(project, Some("discard".into()))
+        .unwrap();
+    let wt_path = std::path::PathBuf::from(&second.snapshot.workspace);
+    assert!(wt_path.is_dir());
+    desk.backend
+        .remove_worktree(&second.snapshot.session_id)
+        .unwrap();
+    assert!(!wt_path.exists());
+}

@@ -310,7 +310,8 @@ export function App() {
   const isPartial = view?.partial && !running;
   useEffect(() => {
     if (!isPartial || !activeId || !snapshot) return;
-    void attempt(api.openSession(snapshot.workspace, activeId)).then((opened) => {
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    void attempt(api.openSession(root, activeId)).then((opened) => {
       if (opened) dispatch({ type: "opened", opened, show: false });
     });
   }, [isPartial, activeId, snapshot, attempt, dispatch]);
@@ -382,7 +383,32 @@ export function App() {
     setWentBack((times) => times + 1);
     void readInspector(activeId);
     // The copy is new on the list.
-    readProject(snapshot.workspace).catch(() => {});
+    readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
+  };
+  const mergeWorktree = async () => {
+    if (!activeId || !snapshot) return;
+    const res = await attempt(api.mergeWorktree(activeId, false));
+    if (!res) return;
+    dispatch({
+      type: "note",
+      sessionId: activeId,
+      text: res.summary,
+    });
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    if (res.merged && res.cleanedUp) {
+      void newSession(root);
+    } else {
+      void readInspector(activeId);
+    }
+    readProject(root).catch(() => {});
+  };
+  const discardWorktree = async () => {
+    if (!activeId || !snapshot) return;
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    const ok = await attempt(api.removeWorktree(activeId));
+    if (ok === undefined) return;
+    void newSession(root);
+    readProject(root).catch(() => {});
   };
   /** Uses a session that may not be open yet, without showing it. */
   const opened = async (path: string, id: string) => {
@@ -655,6 +681,8 @@ export function App() {
               onMenu={(place) =>
                 setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
+              onMergeWorktree={() => void mergeWorktree()}
+              onDiscardWorktree={() => void discardWorktree()}
             />
             {!view && !openError && isOpening && (
               <div className="flex flex-1 items-center justify-center">
@@ -699,6 +727,9 @@ export function App() {
                       actionSummary={approval.actionSummary}
                       alwaysLabel={approval.alwaysLabel}
                       saveLabel={approval.saveLabel}
+                      risk={approval.risk}
+                      usesNetwork={approval.usesNetwork}
+                      targetPath={approval.targetPath}
                       onDecide={(choice, note) => answerApproval(approval.requestId, choice, note)}
                     />
                   )}
