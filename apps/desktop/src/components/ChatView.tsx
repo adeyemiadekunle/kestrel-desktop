@@ -230,8 +230,8 @@ const Entry = memo(function Entry({ item, onOpenKeys }: EntryProps) {
 });
 
 /** One line for all that Kestrel did before it said something. */
-function Steps({ items, root }: { items: Work[]; root: string }) {
-  const { text, changed, failed } = summarize(items, root);
+const Steps = memo(function Steps({ items, root }: { items: Work[]; root: string }) {
+  const { text, changed, failed } = useMemo(() => summarize(items, root), [items, root]);
   // What runs is next to the bird.
   if (!text) return null;
   const [only] = items;
@@ -264,7 +264,7 @@ function Steps({ items, root }: { items: Work[]; root: string }) {
       )}
     </StepGroup>
   );
-}
+});
 
 const ICONS: Record<StepWords["icon"], LucideIcon> = {
   read: FileText,
@@ -293,7 +293,7 @@ function Title({ item: { name, args, status }, root }: StepProps) {
   );
 }
 
-function Step({ item, root, isAlone }: StepProps) {
+const Step = memo(function Step({ item, root, isAlone }: StepProps) {
   const { name, args, status, output, durationMs } = item;
   const Icon = ICONS[describeStep(name, args, status, root).icon];
   const [before, after] = [args.old_string, args.new_string];
@@ -312,7 +312,7 @@ function Step({ item, root, isAlone }: StepProps) {
       {isEdit ? <Edit before={before} after={after} /> : undefined}
     </ToolCard>
   );
-}
+});
 
 /** What went into a step, unless its title says all of it. */
 function inputOf({ args }: Extract<ChatItem, { kind: "step" }>): string {
@@ -355,7 +355,7 @@ function useCopied(): [boolean, (text: string) => void] {
   return [copied, (text) => void navigator.clipboard.writeText(text).then(() => setCopied(true))];
 }
 
-function Reply({ text, open }: { text: string; open: boolean }) {
+const Reply = memo(function Reply({ text, open }: { text: string; open: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => ({ __html: renderSafeMarkdown(text) }), [text]);
   const [copied, copy] = useCopied();
@@ -396,4 +396,4 @@ function Reply({ text, open }: { text: string; open: boolean }) {
       )}
     </div>
   );
-}
+});

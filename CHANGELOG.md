@@ -46,7 +46,7 @@ Built on [Kestrel 0.12.0](https://github.com/kunemi-group/kestrel/releases/tag/v
 | Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
 
 ### Security
-- **Honored `keep_out_of_files` in project file reads and hardened release supply chain**: `read_project_file` enforces project and managed `keep_out_of_files` rules, Dependabot and `pnpm` overrides keep frontend/Rust dependencies patched, and `.github/workflows/release.yml` includes macOS Apple notarization and Windows SignPath signing hooks when certificates are configured.
+- **Honored `keep_out_of_files` in project file reads and hardened release supply chain**: `read_project_file` enforces project and managed `keep_out_of_files` rules, Dependabot and `pnpm` overrides keep frontend/Rust dependencies patched, and `.github/workflows/release.yml` signs Tauri auto-updater bundles via `TAURI_SIGNING_PRIVATE_KEY` (full Apple notarization and Windows Authenticode signing are planned once signing certificates are provisioned).
 
 ### Added
 - **Isolated worktree sessions and whole-session diffs**: one-click worktree session creation from the sidebar (with a nudge when opening a second concurrent session on the same folder) and cumulative session-wide diffs in the Inspector via `changes_of_session`.
