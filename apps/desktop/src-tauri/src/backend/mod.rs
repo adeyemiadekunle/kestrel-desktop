@@ -47,6 +47,10 @@ pub trait EngineBackend: Send + Sync {
         workspace: &Path,
         label: Option<String>,
     ) -> Result<OpenedSession>;
+    /// Merges a worktree session's changes back into its parent project workspace.
+    fn merge_worktree(&self, session_id: &str, commit: bool) -> Result<WorktreeMergeResult>;
+    /// Removes a worktree session's isolated directory and ephemeral branch.
+    fn remove_worktree(&self, session_id: &str) -> Result<()>;
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession>;
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession>;
     fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()>;
@@ -160,8 +164,9 @@ pub struct EmbeddedKestrelBackend {
     /// Per-session / per-workspace open locks (`4a`): one slow MCP server never blocks other
     /// sessions or projects.
     opening_keys: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Remembered workspace for every opened session so evicted (>6) idle sessions reload on demand (`4f`).
-    session_workspaces: Mutex<HashMap<String, PathBuf>>,
+    /// Remembered `(history_root, workspace)` for every opened session so evicted (>6) idle
+    /// sessions reload on demand (preserving worktree isolation when still present).
+    session_workspaces: Mutex<HashMap<String, (PathBuf, PathBuf)>>,
     /// Session-scoped "Allow in this session" rules kept outside individual agents (`4d`).
     session_approvals: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// The settings of each project that the user was shown, as a hash.
@@ -246,20 +251,26 @@ impl EmbeddedKestrelBackend {
         if let Some(session) = self.sessions().get(id).cloned() {
             return Ok(session);
         }
-        let workspace = self
+        let remembered = self
             .session_workspaces
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .cloned();
-        if let Some(workspace) = workspace {
+        if let Some((history_root, workspace)) = remembered {
             let lock = self.open_lock(id);
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(session) = self.sessions().get(id).cloned() {
                 return Ok(session);
             }
-            if let Ok(earlier) = Session::find(&workspace, id) {
-                let (agent, model) = self.build(&workspace, Some(earlier))?;
+            if let Ok(earlier) = Session::find(&history_root, id) {
+                let run_dir = if workspace.is_dir() {
+                    workspace
+                } else {
+                    history_root.clone()
+                };
+                let (mut agent, model) = self.build(&run_dir, Some(earlier))?;
+                agent.inner_mut().session.workspace_root = history_root;
                 return Ok(self.add(agent, model));
             }
         }
@@ -361,7 +372,10 @@ impl EmbeddedKestrelBackend {
         self.session_workspaces
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(session.id.clone(), session.workspace.clone());
+            .insert(
+                session.id.clone(),
+                (session.history_root.clone(), session.workspace.clone()),
+            );
         let mut sessions = self.sessions();
         sessions.insert(session.id.clone(), session.clone());
         let mut idle: Vec<_> = sessions
@@ -499,6 +513,49 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(opened(&session))
     }
 
+    fn merge_worktree(&self, session_id: &str, commit: bool) -> Result<WorktreeMergeResult> {
+        let session = self.session_or_reload(session_id)?;
+        ensure!(
+            !session.is_running(),
+            "Wait for Kestrel to finish or stop the turn before merging this worktree."
+        );
+        let wt_id = session
+            .snapshot()
+            .worktree_id
+            .context("this session is not running in an isolated worktree")?;
+        let _ = kestrel::worktree::WorktreeManager::commit_all_if_dirty(
+            &session.workspace,
+            "kestrel desktop worktree changes",
+        );
+        let outcome = kestrel::worktree::WorktreeManager::merge_with_options(
+            &session.history_root,
+            &wt_id,
+            true,
+            commit,
+            &|_| Ok(()),
+        )?;
+        Ok(WorktreeMergeResult {
+            merged: outcome.merged,
+            cleaned_up: outcome.cleaned_up,
+            summary: outcome.summary,
+            conflicts: outcome.conflicts,
+        })
+    }
+
+    fn remove_worktree(&self, session_id: &str) -> Result<()> {
+        let session = self.session_or_reload(session_id)?;
+        ensure!(
+            !session.is_running(),
+            "Wait for Kestrel to finish or stop the turn before discarding this worktree."
+        );
+        let wt_id = session
+            .snapshot()
+            .worktree_id
+            .context("this session is not running in an isolated worktree")?;
+        kestrel::worktree::WorktreeManager::remove(&session.history_root, &wt_id, true)?;
+        Ok(())
+    }
+
     fn open_session(&self, workspace: &Path, session_id: &str) -> Result<OpenedSession> {
         let folder = canonical(workspace)?;
         let lock = self.open_lock(session_id);
@@ -508,14 +565,23 @@ impl EngineBackend for EmbeddedKestrelBackend {
             return Ok(opened(&session));
         }
         let earlier = Session::find(&folder, session_id)?;
-        let (agent, model) = self.build(&folder, Some(earlier))?;
+        let remembered_wt = self
+            .session_workspaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .map(|(_, wt)| wt.clone())
+            .filter(|wt| wt != &folder && wt.is_dir());
+        let run_dir = remembered_wt.unwrap_or_else(|| folder.clone());
+        let (mut agent, model) = self.build(&run_dir, Some(earlier))?;
+        agent.inner_mut().session.workspace_root = folder;
         Ok(opened(&self.add(agent, model)))
     }
 
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession> {
         let session = self.session_or_reload(session_id)?;
         let copy = session.with_agent(HeadlessHarness::fork)?;
-        self.open_session(&session.workspace, &copy)
+        self.open_session(&session.history_root, &copy)
     }
 
     fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()> {

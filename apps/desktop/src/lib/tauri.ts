@@ -25,6 +25,7 @@ import type {
   BackgroundTask,
   UsageReport,
   WorkspaceSummary,
+  WorktreeMergeResult,
 } from "../types";
 import type { DeskAction } from "./desk";
 
@@ -34,6 +35,9 @@ export const api = {
   createSession: (workspace: string) => invoke<OpenedSession>("create_session", { workspace }),
   createWorktreeSession: (workspace: string, label: string | null = null) =>
     invoke<OpenedSession>("create_worktree_session", { workspace, label }),
+  mergeWorktree: (sessionId: string, commit = false) =>
+    invoke<WorktreeMergeResult>("merge_worktree", { sessionId, commit }),
+  removeWorktree: (sessionId: string) => invoke<void>("remove_worktree", { sessionId }),
   openSession: (workspace: string, sessionId: string) =>
     invoke<OpenedSession>("open_session", { workspace, sessionId }),
   forkSession: (sessionId: string) => invoke<OpenedSession>("fork_session", { sessionId }),

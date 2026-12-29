@@ -26,7 +26,7 @@ import {
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatItem, describeStep, type SessionView, type StepWords } from "../lib/desk";
 import { renderSafeMarkdown } from "../lib/markdown";
-import { isAboutKeys } from "../lib/names";
+import { isAboutKeys, isUsageLimit } from "../lib/names";
 import { countEdit, partsOf, summarize, type Work } from "../lib/steps";
 import type { PromptImage } from "../types";
 
@@ -50,10 +50,16 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
 export interface ChatViewProps {
   view: SessionView;
   onOpenKeys: () => void;
+  onContinue: () => void;
   onGoBack: (item: Own) => void;
 }
 
-export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
+export function ChatView({
+  view,
+  onOpenKeys,
+  onContinue,
+  onGoBack,
+}: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
@@ -81,7 +87,13 @@ export function ChatView({ view, onOpenKeys, onGoBack }: ChatViewProps) {
                   part.kind === "work" ? (
                     <Steps key={part.id} items={part.items} root={workspace} />
                   ) : (
-                    <Entry key={part.id} item={part} onOpenKeys={onOpenKeys} />
+                    <Entry
+                      key={part.id}
+                      item={part}
+                      running={part.kind === "error" ? running : false}
+                      onOpenKeys={onOpenKeys}
+                      onContinue={onContinue}
+                    />
                   ),
                 )}
                 {index === runs.length - 1 && working}
@@ -204,34 +216,49 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
 
 interface EntryProps {
   item: ChatItem;
+  running: boolean;
   onOpenKeys: () => void;
+  onContinue: () => void;
 }
 
-const Entry = memo(function Entry({ item, onOpenKeys }: EntryProps) {
+const Entry = memo(function Entry({
+  item,
+  running,
+  onOpenKeys,
+  onContinue,
+}: EntryProps) {
   switch (item.kind) {
     case "text":
       return <Reply text={item.text} open={item.open} />;
     case "note":
       return <p className="text-k-ui text-k-muted whitespace-pre-wrap">{item.text}</p>;
-    case "error":
+    case "error": {
+      const aboutKeys = isAboutKeys(item.text);
+      const usageLimit = !aboutKeys && isUsageLimit(item.text);
       return (
         <div role="alert" className="k-notice k-notice-bad">
           <p className="whitespace-pre-wrap">{item.text}</p>
-          {isAboutKeys(item.text) && (
+          {aboutKeys && (
             <Button size="sm" onClick={onOpenKeys}>
               Open models
             </Button>
           )}
+          {usageLimit && (
+            <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
+              Continue
+            </Button>
+          )}
         </div>
       );
+    }
     default:
       return null;
   }
 });
 
 /** One line for all that Kestrel did before it said something. */
-function Steps({ items, root }: { items: Work[]; root: string }) {
-  const { text, changed, failed } = summarize(items, root);
+const Steps = memo(function Steps({ items, root }: { items: Work[]; root: string }) {
+  const { text, changed, failed } = useMemo(() => summarize(items, root), [items, root]);
   // What runs is next to the bird.
   if (!text) return null;
   const [only] = items;
@@ -264,7 +291,7 @@ function Steps({ items, root }: { items: Work[]; root: string }) {
       )}
     </StepGroup>
   );
-}
+});
 
 const ICONS: Record<StepWords["icon"], LucideIcon> = {
   read: FileText,
@@ -293,7 +320,7 @@ function Title({ item: { name, args, status }, root }: StepProps) {
   );
 }
 
-function Step({ item, root, isAlone }: StepProps) {
+const Step = memo(function Step({ item, root, isAlone }: StepProps) {
   const { name, args, status, output, durationMs } = item;
   const Icon = ICONS[describeStep(name, args, status, root).icon];
   const [before, after] = [args.old_string, args.new_string];
@@ -312,7 +339,7 @@ function Step({ item, root, isAlone }: StepProps) {
       {isEdit ? <Edit before={before} after={after} /> : undefined}
     </ToolCard>
   );
-}
+});
 
 /** What went into a step, unless its title says all of it. */
 function inputOf({ args }: Extract<ChatItem, { kind: "step" }>): string {
@@ -355,7 +382,7 @@ function useCopied(): [boolean, (text: string) => void] {
   return [copied, (text) => void navigator.clipboard.writeText(text).then(() => setCopied(true))];
 }
 
-function Reply({ text, open }: { text: string; open: boolean }) {
+const Reply = memo(function Reply({ text, open }: { text: string; open: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = useMemo(() => ({ __html: renderSafeMarkdown(text) }), [text]);
   const [copied, copy] = useCopied();
@@ -396,4 +423,4 @@ function Reply({ text, open }: { text: string; open: boolean }) {
       )}
     </div>
   );
-}
+});

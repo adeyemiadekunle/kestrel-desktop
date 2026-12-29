@@ -1,5 +1,5 @@
-import { Badge, IconButton } from "@kestrel-code/ui/react";
-import { GitBranch, SquarePaddingRight } from "lucide-react";
+import { Badge, Button, IconButton } from "@kestrel-code/ui/react";
+import { GitBranch, GitMerge, SquarePaddingRight, Trash2 } from "lucide-react";
 import React from "react";
 import type { SessionView } from "../lib/desk";
 import { isMac } from "../lib/names";
@@ -14,6 +14,8 @@ export interface SessionHeaderProps {
   onTogglePanel: () => void;
   isMenuOpen: boolean;
   onMenu: (place: MenuPlace | null) => void;
+  onMergeWorktree?: () => void;
+  onDiscardWorktree?: () => void;
 }
 
 function isWorktreeWorkspace(workspace: string): boolean {
@@ -21,10 +23,21 @@ function isWorktreeWorkspace(workspace: string): boolean {
 }
 
 export function SessionHeader(props: SessionHeaderProps) {
-  const { view, isAtEdge, panelOpen, onTogglePanel, isMenuOpen, onMenu } = props;
+  const {
+    view,
+    isAtEdge,
+    panelOpen,
+    onTogglePanel,
+    isMenuOpen,
+    onMenu,
+    onMergeWorktree,
+    onDiscardWorktree,
+  } = props;
   const start = !isAtEdge ? "pl-6" : isMac ? "pl-[120px]" : "pl-[46px]";
   if (!view) return <header data-tauri-drag-region className="h-[44px] shrink-0" />;
-  const inWorktree = isWorktreeWorkspace(view.snapshot.workspace);
+  const { snapshot } = view;
+  const inWorktree = Boolean(snapshot.worktreeId) || isWorktreeWorkspace(snapshot.workspace);
+  const branchLabel = snapshot.worktreeBranch ?? snapshot.worktreeId ?? "Worktree";
   return (
     <header
       data-tauri-drag-region
@@ -36,8 +49,32 @@ export function SessionHeader(props: SessionHeaderProps) {
       {inWorktree && (
         <Badge tone="accent">
           <GitBranch size={11} />
-          Worktree
+          {branchLabel}
         </Badge>
+      )}
+      {inWorktree && onMergeWorktree && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={snapshot.running}
+          title="Apply worktree changes into the main workspace"
+          onClick={onMergeWorktree}
+        >
+          <GitMerge size={12} />
+          Merge
+        </Button>
+      )}
+      {inWorktree && onDiscardWorktree && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={snapshot.running}
+          title="Remove this isolated worktree and its ephemeral branch"
+          onClick={onDiscardWorktree}
+        >
+          <Trash2 size={12} />
+          Discard
+        </Button>
       )}
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />
       <div data-tauri-drag-region className="flex-1 self-stretch" />

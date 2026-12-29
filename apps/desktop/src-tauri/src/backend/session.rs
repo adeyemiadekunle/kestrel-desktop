@@ -79,6 +79,8 @@ struct Live {
 pub struct ManagedSession {
     pub id: String,
     pub workspace: PathBuf,
+    /// Parent project root where session history is stored (differs from `workspace` for worktrees).
+    pub history_root: PathBuf,
     control: TurnControl,
     agent: Mutex<HeadlessHarness>,
     live: Mutex<Live>,
@@ -118,9 +120,11 @@ impl ManagedSession {
                 }),
             });
         });
+        let history_root = inner.session.workspace_root.clone();
         Arc::new(Self {
             id: session_id,
             workspace: inner.policy.canonical_root.clone(),
+            history_root,
             control: inner.control.clone(),
             agent: Mutex::new(agent),
             live: Mutex::new(Live {
@@ -767,6 +771,23 @@ fn for_the_app(note: &str) -> String {
     }
 }
 
+fn worktree_meta(workspace: &Path, history_root: &Path) -> (Option<String>, Option<String>) {
+    if workspace == history_root {
+        return (None, None);
+    }
+    let id = workspace
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(ToString::to_string);
+    let branch = id.as_deref().and_then(|id| {
+        kestrel::worktree::WorktreeManager::resolve(history_root, id)
+            .ok()
+            .map(|wt| wt.branch)
+    });
+    (id, branch)
+}
+
 fn look_at(agent: &HeadlessHarness) -> Seen {
     let inner = agent.inner();
     let session = &inner.session;
@@ -774,10 +795,15 @@ fn look_at(agent: &HeadlessHarness) -> Seen {
     let parts = agent.context_parts();
     let model = spec.canonical_id();
     let thinking_level = inner.thinking_level().and_then(|(_, got)| got);
+    let (worktree_id, worktree_branch) =
+        worktree_meta(&inner.policy.canonical_root, &session.workspace_root);
     let snapshot = SessionSnapshot {
         session_id: session.id.clone(),
         revision: 0,
         workspace: inner.policy.canonical_root.display().to_string(),
+        history_root: session.workspace_root.display().to_string(),
+        worktree_id,
+        worktree_branch,
         title: session.title(),
         needs_model: model == NO_MODEL,
         model,

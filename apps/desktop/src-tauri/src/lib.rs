@@ -80,6 +80,8 @@ pub fn run() {
             commands::trust_workspace,
             commands::create_session,
             commands::create_worktree_session,
+            commands::merge_worktree,
+            commands::remove_worktree,
             commands::open_session,
             commands::fork_session,
             commands::rename_session,

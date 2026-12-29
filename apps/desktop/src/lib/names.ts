@@ -23,8 +23,9 @@ export function folderName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
 }
 
-export function contextLeft({ usedTokens, contextWindow }: SessionSnapshot): number {
-  const used = usedTokens / Math.max(contextWindow, 1);
+export function contextLeft({ usedTokens, contextWindow, compactAt }: SessionSnapshot): number {
+  const limit = compactAt > 0 ? compactAt : contextWindow;
+  const used = usedTokens / Math.max(limit, 1);
   return Math.max(0, Math.min(100, Math.round((1 - used) * 100)));
 }
 
@@ -32,6 +33,17 @@ export function contextLeft({ usedTokens, contextWindow }: SessionSnapshot): num
 export function isAboutKeys(error: string): boolean {
   return /\bAPI[ _]?key|credential|\b401\b|unauthorized|not signed in/i.test(error);
 }
+
+/** Whether the turn stopped due to a provider usage, rate, or quota limit. */
+export function isUsageLimit(error: string): boolean {
+  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
+    error,
+  );
+}
+
+/** Message sent when continuing after a provider usage or rate limit interruption. */
+export const CONTINUE_AFTER_LIMIT_MESSAGE =
+  "The previous turn stopped due to a provider usage or rate limit. Continue from where you left off without repeating completed work.";
 
 export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
 /** The key that shortcuts start with. */

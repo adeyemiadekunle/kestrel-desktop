@@ -27,7 +27,7 @@ import { type Project, projectName, Sidebar, SidebarButton } from "./components/
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
-import { errorText, isMac } from "./lib/names";
+import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
@@ -66,7 +66,14 @@ export function App() {
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
-  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 1120);
+  const [isNarrow, setIsNarrow] = useState(() => window.matchMedia("(max-width: 1119px)").matches);
+  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia("(max-width: 1119px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1119px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebar);
   const showSidebar = (isOpen: boolean) => {
     setSidebarOpen(isOpen);
@@ -91,6 +98,8 @@ export function App() {
   const anyRunning = Object.values(state.sessions).some((session) => session.snapshot.running);
   const view = state.activeId ? state.sessions[state.activeId] : null;
   const activeId = state.activeId;
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
   const project = projects.find((p) => p.path === activePath) ?? null;
   const snapshot = view?.snapshot ?? null;
 
@@ -225,6 +234,11 @@ export function App() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !overlay && isNarrow && panelOpen) {
+        e.preventDefault();
+        setPanelOpen(false);
+        return;
+      }
       if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
       const act = shortcuts.current[e.key.toLowerCase()];
       if (!act) return;
@@ -250,7 +264,7 @@ export function App() {
       window.removeEventListener("dragover", onDrop);
       window.removeEventListener("drop", onDrop);
     };
-  }, [attempt]);
+  }, [attempt, overlay, isNarrow, panelOpen]);
 
   // Changes and context, whenever they can be different.
   const steps = view?.steps;
@@ -260,9 +274,9 @@ export function App() {
   const readInspector = useCallback(
     async (id: string) => {
       const data = await attempt(api.getInspector(id));
-      if (data) setInspector((now) => (now && now.id !== id && id !== activeId ? now : { id, data }));
+      if (data && activeIdRef.current === id) setInspector({ id, data });
     },
-    [activeId, attempt],
+    [attempt],
   );
   useEffect(() => {
     if (!activeId) return;
@@ -310,7 +324,8 @@ export function App() {
   const isPartial = view?.partial && !running;
   useEffect(() => {
     if (!isPartial || !activeId || !snapshot) return;
-    void attempt(api.openSession(snapshot.workspace, activeId)).then((opened) => {
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    void attempt(api.openSession(root, activeId)).then((opened) => {
       if (opened) dispatch({ type: "opened", opened, show: false });
     });
   }, [isPartial, activeId, snapshot, attempt, dispatch]);
@@ -382,7 +397,32 @@ export function App() {
     setWentBack((times) => times + 1);
     void readInspector(activeId);
     // The copy is new on the list.
-    readProject(snapshot.workspace).catch(() => {});
+    readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
+  };
+  const mergeWorktree = async () => {
+    if (!activeId || !snapshot) return;
+    const res = await attempt(api.mergeWorktree(activeId, false));
+    if (!res) return;
+    dispatch({
+      type: "note",
+      sessionId: activeId,
+      text: res.summary,
+    });
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    if (res.merged && res.cleanedUp) {
+      void newSession(root);
+    } else {
+      void readInspector(activeId);
+    }
+    readProject(root).catch(() => {});
+  };
+  const discardWorktree = async () => {
+    if (!activeId || !snapshot) return;
+    const root = snapshot.historyRoot ?? snapshot.workspace;
+    const ok = await attempt(api.removeWorktree(activeId));
+    if (ok === undefined) return;
+    void newSession(root);
+    readProject(root).catch(() => {});
   };
   /** Uses a session that may not be open yet, without showing it. */
   const opened = async (path: string, id: string) => {
@@ -563,6 +603,18 @@ export function App() {
   };
   const model = models.find((m) => m.spec === (snapshot?.nextModel ?? snapshot?.model));
   const openModels = useCallback(() => setOverlay({ kind: "settings", section: "models" }), []);
+  const continueAfterLimit = useCallback(() => {
+    if (!activeId || running) return;
+    const sessionId = activeId;
+    void (async () => {
+      const delivery = await attempt(
+        api.sendMessage(sessionId, CONTINUE_AFTER_LIMIT_MESSAGE, [], false),
+      );
+      if (delivery) {
+        dispatch({ type: "delivered", sessionId, text: CONTINUE_AFTER_LIMIT_MESSAGE, delivery });
+      }
+    })();
+  }, [activeId, running, attempt, dispatch]);
   const chooseModel = useCallback(
     (isChoosing: boolean) =>
       setOverlay((now) => (isChoosing ? { kind: "model" } : now?.kind === "model" ? null : now)),
@@ -631,7 +683,7 @@ export function App() {
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
           updater={updater}
-          isAnySessionRunning={anyRunning}
+          isAnySessionRunning={anyRunning || runningTasks > 0}
         />
       )}
       {projects.length === 0 && (
@@ -655,6 +707,8 @@ export function App() {
               onMenu={(place) =>
                 setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
+              onMergeWorktree={() => void mergeWorktree()}
+              onDiscardWorktree={() => void discardWorktree()}
             />
             {!view && !openError && isOpening && (
               <div className="flex flex-1 items-center justify-center">
@@ -679,7 +733,13 @@ export function App() {
                 {isNew ? (
                   <FirstMessage project={project ? projectName(project) : "this project"} />
                 ) : (
-                  <ChatView key={activeId} view={view} onOpenKeys={openModels} onGoBack={askToGoBack} />
+                  <ChatView
+                    key={activeId}
+                    view={view}
+                    onOpenKeys={openModels}
+                    onContinue={continueAfterLimit}
+                    onGoBack={askToGoBack}
+                  />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
                   {snapshot.untrustedSettings.length > 0 && (
@@ -699,6 +759,9 @@ export function App() {
                       actionSummary={approval.actionSummary}
                       alwaysLabel={approval.alwaysLabel}
                       saveLabel={approval.saveLabel}
+                      risk={approval.risk}
+                      usesNetwork={approval.usesNetwork}
+                      targetPath={approval.targetPath}
                       onDecide={(choice, note) => answerApproval(approval.requestId, choice, note)}
                     />
                   )}
@@ -756,18 +819,28 @@ export function App() {
             )}
           </div>
           {panelOpen && view && snapshot && (
-            <SidePanel
-              strip={strip}
-              onPanel={onPanel}
-              isCovered={overlay !== null || (state.failures.length > 0 && window.innerWidth < 1120)}
-              onLookupFiles={lookupFiles}
-              onOpenOutside={(url) => void attempt(openPage(url))}
-              view={view}
-              data={details}
-              tasks={tasks}
-              onUndo={() => void undo()}
-              onStopTask={(id) => void stopTask(id)}
-            />
+            <>
+              {isNarrow && (
+                <div
+                  className="fixed inset-0 z-10 bg-black/35"
+                  aria-hidden="true"
+                  onClick={() => setPanelOpen(false)}
+                />
+              )}
+              <SidePanel
+                strip={strip}
+                onPanel={onPanel}
+                isCovered={overlay !== null || (state.failures.length > 0 && isNarrow)}
+                onClose={isNarrow ? () => setPanelOpen(false) : undefined}
+                onLookupFiles={lookupFiles}
+                onOpenOutside={(url) => void attempt(openPage(url))}
+                view={view}
+                data={details}
+                tasks={tasks}
+                onUndo={() => void undo()}
+                onStopTask={(id) => void stopTask(id)}
+              />
+            </>
           )}
         </main>
       )}
@@ -782,7 +855,7 @@ export function App() {
           theme={theme}
           onTheme={setTheme}
           updater={updater}
-          isAnySessionRunning={anyRunning}
+          isAnySessionRunning={anyRunning || runningTasks > 0}
           providers={providers}
           models={models}
           onConnected={readModels}

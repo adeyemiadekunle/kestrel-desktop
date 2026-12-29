@@ -48,6 +48,12 @@ pub struct SessionSnapshot {
     /// Grows with every snapshot. The answer to a command and an event can overtake each other.
     pub revision: u64,
     pub workspace: String,
+    /// The parent project folder where session history is stored (differs from `workspace` for worktrees).
+    pub history_root: String,
+    /// Isolated worktree ID (`wt-...`) when running in a Git worktree.
+    pub worktree_id: Option<String>,
+    /// Isolated worktree branch name (`kestrel/...`) when running in a Git worktree.
+    pub worktree_branch: Option<String>,
     pub title: Option<String>,
     pub model: String,
     /// Whether the user has yet to choose a model.
@@ -74,6 +80,15 @@ pub struct SessionSnapshot {
     pub folders: Vec<FolderSummary>,
     /// Settings of the project that are left out until the user trusts it.
     pub untrusted_settings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeMergeResult {
+    pub merged: bool,
+    pub cleaned_up: bool,
+    pub summary: String,
+    pub conflicts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

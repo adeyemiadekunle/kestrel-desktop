@@ -255,23 +255,23 @@ export function Sidebar(props: SidebarProps) {
         </Button>
         {(updater.state.status === "available" ||
           updater.state.status === "downloading" ||
-          updater.state.status === "installing") && (
+          updater.state.status === "installing" ||
+          updater.state.status === "error") && (
           <Button
-            variant="primary"
+            variant={updater.state.status === "error" ? "ghost" : "primary"}
             size="sm"
             disabled={
-              isAnySessionRunning ||
               updater.state.status === "downloading" ||
               updater.state.status === "installing"
             }
             title={
-              isAnySessionRunning
-                ? "Wait for Kestrel to finish before installing the update"
+              updater.state.status === "error"
+                ? `Update check failed: ${updater.state.error ?? "unknown error"}`
                 : updater.state.version
-                  ? `Install Kestrel Desktop v${updater.state.version} and restart`
-                  : "Install update and restart"
+                  ? `Review Kestrel Desktop v${updater.state.version} update in Settings`
+                  : "Review update in Settings"
             }
-            onClick={() => void updater.installNow()}
+            onClick={onOpenSettings}
           >
             <ArrowDownToLine size={13} />
             {updater.state.status === "downloading"
@@ -280,9 +280,11 @@ export function Sidebar(props: SidebarProps) {
                 : "Updating"
               : updater.state.status === "installing"
                 ? "Restarting"
-                : updater.state.version
-                  ? `v${updater.state.version}`
-                  : "Update"}
+                : updater.state.status === "error"
+                  ? "Update failed"
+                  : updater.state.version
+                    ? `v${updater.state.version}`
+                    : "Update"}
           </Button>
         )}
       </div>
