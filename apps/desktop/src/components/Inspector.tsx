@@ -26,6 +26,7 @@ export interface InspectorProps {
   data: InspectorSnapshot | null;
   tasks: BackgroundTask[];
   onUndo: () => void;
+  onUndoFile?: (path: string) => void;
   onStopTask: (id: string) => void;
 }
 
@@ -33,6 +34,7 @@ export function Changes({
   view,
   data,
   onUndo,
+  onUndoFile,
   onOpenFile,
 }: InspectorProps & { onOpenFile: (path: string) => void }) {
   if (!data) return null;
@@ -62,7 +64,14 @@ export function Changes({
   return (
     <div className="can-select">
       {data.diffNote && <p className="px-[16px] pt-3 text-k-muted">{data.diffNote}</p>}
-      <DiffView diff={data.diff} onOpen={onOpenFile} emptyLabel="No changes yet." actions={undo} />
+      <DiffView
+        diff={data.diff}
+        onOpen={onOpenFile}
+        onUndoFile={data.canUndo ? onUndoFile : undefined}
+        undoDisabled={view.snapshot.running}
+        emptyLabel="No changes yet."
+        actions={undo}
+      />
     </div>
   );
 }

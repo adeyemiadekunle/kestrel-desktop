@@ -1,6 +1,6 @@
 import { formatDuration } from "@kestrel-code/ui/core";
 import { Button, IconButton, Working } from "@kestrel-code/ui/react";
-import { ArrowDown, Check, Copy, Undo2 } from "lucide-react";
+import { ArrowDown, Check, Copy, GitFork, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatItem, SessionView } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
@@ -33,11 +33,14 @@ export interface ChatViewProps {
   onOpenKeys: () => void;
   onContinue: () => void;
   onGoBack: (item: Own) => void;
+  onEditAndResend?: (item: Own, nextText: string) => void;
+  onForkSession?: () => void;
   onOpenHelper?: (helperId: number) => void;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
   onOpenDiff?: () => void;
   canUndo?: boolean;
   onUndo?: () => void;
+  onUndoFile?: (path: string) => void;
 }
 
 export function ChatView({
@@ -45,11 +48,14 @@ export function ChatView({
   onOpenKeys,
   onContinue,
   onGoBack,
+  onEditAndResend,
+  onForkSession,
   onOpenHelper,
   onOpenFile,
   onOpenDiff,
   canUndo = false,
   onUndo,
+  onUndoFile,
 }: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
@@ -81,7 +87,15 @@ export function ChatView({
         <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
           {runs.map((run, index) => {
             if (run.own) {
-              return <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />;
+              return (
+                <Said
+                  key={run.id}
+                  item={run.own}
+                  onGoBack={running ? undefined : onGoBack}
+                  onEditAndResend={running ? undefined : onEditAndResend}
+                  onFork={running ? undefined : onForkSession}
+                />
+              );
             }
             const runAnswers = answeredQuestions(run.work);
             const streamItems = run.work.filter(
@@ -153,6 +167,8 @@ export function ChatView({
                     files={edited}
                     onOpenFile={(path) => onOpenFile(path)}
                     onOpenDiff={onOpenDiff}
+                    canUndo={isLastRun && canUndo && !running}
+                    onUndoFile={onUndoFile}
                   />
                 )}
                 {isLastRun && working}
@@ -251,26 +267,86 @@ interface SaidProps {
   item: Own;
   /** Missing while Kestrel works. */
   onGoBack?: (item: Own) => void;
+  onEditAndResend?: (item: Own, nextText: string) => void;
+  onFork?: () => void;
 }
 
-const Said = memo(function Said({ item, onGoBack }: SaidProps) {
+const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: SaidProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.text);
+
+  const commitEdit = () => {
+    const next = draft.trim();
+    setEditing(false);
+    if (next && next !== item.text.trim()) {
+      onEditAndResend?.(item, next);
+    }
+  };
+
   return (
     <section aria-label="You" className="group flex items-start justify-end gap-1 pl-12">
-      {onGoBack && !item.steer && (
-        <IconButton
-          label="Go back to before this message"
-          className="mt-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => onGoBack(item)}
-        >
-          <Undo2 size={14} />
-        </IconButton>
+      {!editing && !item.steer && (onEditAndResend || onFork || onGoBack) && (
+        <div className="mt-1.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          {onEditAndResend && item.text && (
+            <IconButton
+              label="Edit and resend"
+              onClick={() => {
+                setDraft(item.text);
+                setEditing(true);
+              }}
+            >
+              <Pencil size={13} />
+            </IconButton>
+          )}
+          {onFork && (
+            <IconButton label="Fork session" onClick={onFork}>
+              <GitFork size={13} />
+            </IconButton>
+          )}
+          {onGoBack && (
+            <IconButton label="Go back to before this message" onClick={() => onGoBack(item)}>
+              <Undo2 size={13} />
+            </IconButton>
+          )}
+        </div>
       )}
       <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-border bg-k-surface-subtle/85 px-4 py-2.5">
         <Images images={item.images} />
-        {item.text && (
-          <p className="text-k-read leading-[1.55] text-k-text whitespace-pre-wrap wrap-anywhere">
-            {item.text}
-          </p>
+        {editing ? (
+          <div className="flex min-w-[260px] flex-col gap-2">
+            <textarea
+              autoFocus
+              rows={Math.min(6, Math.max(2, draft.split("\n").length))}
+              value={draft}
+              aria-label="Edit message"
+              className="w-full resize-none rounded-k-sm border border-k-border bg-k-surface px-2.5 py-1.5 text-k-read leading-[1.5] text-k-text outline-none focus:border-k-accent"
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEditing(false);
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  commitEdit();
+                }
+              }}
+            />
+            <div className="flex items-center justify-end gap-1.5">
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                <X size={12} />
+                Cancel
+              </Button>
+              <Button size="sm" variant="primary" disabled={!draft.trim()} onClick={commitEdit}>
+                Resend
+              </Button>
+            </div>
+          </div>
+        ) : (
+          item.text && (
+            <p className="text-k-read leading-[1.55] text-k-text whitespace-pre-wrap wrap-anywhere">
+              {item.text}
+            </p>
+          )
         )}
         {item.steer === "waiting" && (
           <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>

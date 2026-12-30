@@ -276,6 +276,15 @@ pub async fn undo_turn(state: State<'_, AppState>, session_id: String) -> Reply<
 }
 
 #[tauri::command]
+pub async fn undo_file(
+    state: State<'_, AppState>,
+    session_id: String,
+    path: String,
+) -> Reply<UndoneTurn> {
+    run(state, move |b| b.undo_file(&session_id, &path)).await
+}
+
+#[tauri::command]
 pub async fn redo_turn(state: State<'_, AppState>, session_id: String) -> Reply<Vec<String>> {
     run(state, move |b| b.redo(&session_id)).await
 }

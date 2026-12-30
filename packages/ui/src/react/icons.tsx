@@ -43,6 +43,12 @@ export const OpenIcon = () => (
   </Icon>
 );
 
+export const UndoIcon = () => (
+  <Icon>
+    <path d="M4.5 5.5H2V3M2.2 5.4A5 5 0 1 1 3.5 10.5" />
+  </Icon>
+);
+
 /** Any step that has no icon of its own. */
 export const StepIcon = () => (
   <Icon>

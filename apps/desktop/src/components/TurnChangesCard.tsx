@@ -1,5 +1,5 @@
-import { Button, LineCount } from "@kestrel-code/ui/react";
-import { ChevronDown, ChevronRight, FileDiff, FileText } from "lucide-react";
+import { Button, IconButton, LineCount } from "@kestrel-code/ui/react";
+import { ChevronDown, ChevronRight, FileDiff, FileText, Undo2 } from "lucide-react";
 import React, { useMemo, useState } from "react";
 import { langFromPath } from "../lib/highlight";
 import type { TurnFileChange } from "../lib/steps";
@@ -8,6 +8,8 @@ export interface TurnChangesCardProps {
   files: TurnFileChange[];
   onOpenFile: (path: string) => void;
   onOpenDiff: () => void;
+  canUndo?: boolean;
+  onUndoFile?: (path: string) => void;
 }
 
 const LANG_BADGE: Record<string, { text: string; tone: string }> = {
@@ -72,6 +74,8 @@ export function TurnChangesCard({
   files,
   onOpenFile,
   onOpenDiff,
+  canUndo = false,
+  onUndoFile,
 }: TurnChangesCardProps) {
   const [open, setOpen] = useState(false);
   const totals = useMemo(
@@ -124,10 +128,10 @@ export function TurnChangesCard({
           {files.map((file) => {
             const { name, dir } = splitPath(file.path);
             return (
-              <li key={file.path}>
+              <li key={file.path} className="group flex items-center gap-0.5">
                 <button
                   type="button"
-                  className="k-row min-h-[30px]! gap-2! px-2! py-1!"
+                  className="k-row min-h-[30px]! min-w-0 flex-1 gap-2! px-2! py-1!"
                   title={file.path}
                   onClick={() => onOpenFile(file.path)}
                 >
@@ -140,6 +144,15 @@ export function TurnChangesCard({
                     </span>
                   )}
                 </button>
+                {canUndo && onUndoFile && (
+                  <IconButton
+                    label={`Revert ${name}`}
+                    className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                    onClick={() => onUndoFile(file.path)}
+                  >
+                    <Undo2 size={12} />
+                  </IconButton>
+                )}
               </li>
             );
           })}

@@ -96,6 +96,7 @@ pub trait EngineBackend: Send + Sync {
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot>;
     fn undo(&self, session_id: &str) -> Result<UndoneTurn>;
+    fn undo_file(&self, session_id: &str, path: &str) -> Result<UndoneTurn>;
     /// Brings back what was undone last, and says which files that changed.
     fn redo(&self, session_id: &str) -> Result<Vec<String>>;
     /// The messages of the user that the conversation can go back to, the last one first.
@@ -750,6 +751,15 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn undo(&self, session_id: &str) -> Result<UndoneTurn> {
         let session = self.session(session_id)?;
         let undone = session.with_agent(|agent| agent.inner_mut().undo())?;
+        Ok(UndoneTurn {
+            files: session.names_of(&undone.restored),
+            note: undone.note(),
+        })
+    }
+
+    fn undo_file(&self, session_id: &str, path: &str) -> Result<UndoneTurn> {
+        let session = self.session(session_id)?;
+        let undone = session.with_agent(|agent| agent.inner_mut().undo_file(path))?;
         Ok(UndoneTurn {
             files: session.names_of(&undone.restored),
             note: undone.note(),

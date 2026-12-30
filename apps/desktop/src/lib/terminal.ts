@@ -218,3 +218,74 @@ export function shortCwd(workspace: string, cwd: string): string {
   }
   return cwd;
 }
+
+export interface TerminalTab {
+  id: string;
+  label: string;
+}
+
+export interface WorkspaceTerminalTabs {
+  tabs: TerminalTab[];
+  activeId: string;
+  nextIndex: number;
+}
+
+export type TerminalTabsState = Record<string, WorkspaceTerminalTabs>;
+
+export function terminalTabsOf(state: TerminalTabsState, workspace: string): WorkspaceTerminalTabs {
+  return (
+    state[workspace] ?? {
+      tabs: [{ id: workspace, label: "bash 1" }],
+      activeId: workspace,
+      nextIndex: 2,
+    }
+  );
+}
+
+export type TerminalTabsAction =
+  | { type: "add"; workspace: string }
+  | { type: "select"; workspace: string; id: string }
+  | { type: "close"; workspace: string; id: string };
+
+export function reduceTerminalTabs(
+  state: TerminalTabsState,
+  action: TerminalTabsAction,
+): TerminalTabsState {
+  const current = terminalTabsOf(state, action.workspace);
+  switch (action.type) {
+    case "add": {
+      const idx = current.nextIndex;
+      const id = `${action.workspace}::term-${idx}`;
+      const tab: TerminalTab = { id, label: `bash ${idx}` };
+      return {
+        ...state,
+        [action.workspace]: {
+          tabs: [...current.tabs, tab],
+          activeId: id,
+          nextIndex: idx + 1,
+        },
+      };
+    }
+    case "select": {
+      if (!current.tabs.some((t) => t.id === action.id)) return state;
+      return {
+        ...state,
+        [action.workspace]: { ...current, activeId: action.id },
+      };
+    }
+    case "close": {
+      if (current.tabs.length <= 1) return state;
+      const at = current.tabs.findIndex((t) => t.id === action.id);
+      if (at < 0) return state;
+      const tabs = current.tabs.filter((t) => t.id !== action.id);
+      const activeId =
+        current.activeId === action.id
+          ? tabs[Math.max(0, at - 1)].id
+          : current.activeId;
+      return {
+        ...state,
+        [action.workspace]: { ...current, tabs, activeId },
+      };
+    }
+  }
+}

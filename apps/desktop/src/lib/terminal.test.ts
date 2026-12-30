@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { reduceTerminals, shortCwd, terminalOf, type TerminalsState } from "./terminal";
+import {
+  reduceTerminals,
+  reduceTerminalTabs,
+  shortCwd,
+  terminalOf,
+  terminalTabsOf,
+  type TerminalsState,
+  type TerminalTabsState,
+} from "./terminal";
 
 describe("terminal reducer", () => {
   it("tracks started commands, streamed chunks, history, and exit codes", () => {
@@ -79,5 +87,28 @@ describe("terminal reducer", () => {
     expect(shortCwd("/home/user/proj", "/home/user/proj/src/ui")).toBe("src/ui");
     expect(shortCwd("C:\\work\\app", "C:\\work\\app\\packages\\ui")).toBe("packages/ui");
     expect(shortCwd("/home/user/proj", "/tmp")).toBe("/tmp");
+  });
+
+  it("manages multiple terminal tabs per workspace without closing the last tab", () => {
+    let tabs: TerminalTabsState = {};
+    expect(terminalTabsOf(tabs, "/proj").tabs).toEqual([{ id: "/proj", label: "bash 1" }]);
+
+    tabs = reduceTerminalTabs(tabs, { type: "add", workspace: "/proj" });
+    expect(terminalTabsOf(tabs, "/proj").tabs).toEqual([
+      { id: "/proj", label: "bash 1" },
+      { id: "/proj::term-2", label: "bash 2" },
+    ]);
+    expect(terminalTabsOf(tabs, "/proj").activeId).toBe("/proj::term-2");
+
+    tabs = reduceTerminalTabs(tabs, { type: "select", workspace: "/proj", id: "/proj" });
+    expect(terminalTabsOf(tabs, "/proj").activeId).toBe("/proj");
+
+    tabs = reduceTerminalTabs(tabs, { type: "close", workspace: "/proj", id: "/proj" });
+    expect(terminalTabsOf(tabs, "/proj").tabs).toEqual([{ id: "/proj::term-2", label: "bash 2" }]);
+    expect(terminalTabsOf(tabs, "/proj").activeId).toBe("/proj::term-2");
+
+    // Closing the final remaining tab is a no-op.
+    tabs = reduceTerminalTabs(tabs, { type: "close", workspace: "/proj", id: "/proj::term-2" });
+    expect(terminalTabsOf(tabs, "/proj").tabs).toHaveLength(1);
   });
 });

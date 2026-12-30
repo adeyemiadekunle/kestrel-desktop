@@ -1,20 +1,40 @@
-import { Button } from "@kestrel-code/ui/react";
-import { Globe } from "lucide-react";
+import { Button, IconButton } from "@kestrel-code/ui/react";
+import { Eraser, Globe, Plus, Square, X } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import { api } from "../lib/tauri";
-import { shortCwd, type TerminalAction, type TerminalEntry, type WorkspaceTerminal } from "../lib/terminal";
+import {
+  shortCwd,
+  terminalOf,
+  type TerminalAction,
+  type TerminalEntry,
+  type TerminalsState,
+  type TerminalTabsAction,
+  type WorkspaceTerminalTabs,
+} from "../lib/terminal";
 import { AnsiOutput } from "./AnsiOutput";
 
 export interface TerminalViewProps {
   workspace: string;
-  terminal: WorkspaceTerminal;
+  terminals: TerminalsState;
+  tabs: WorkspaceTerminalTabs;
+  onTabs: (action: TerminalTabsAction) => void;
   onDispatch: (action: TerminalAction) => void;
   onOpenPage: (url: string) => void;
 }
 
-export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: TerminalViewProps) {
+export function TerminalView({
+  workspace,
+  terminals,
+  tabs,
+  onTabs,
+  onDispatch,
+  onOpenPage,
+}: TerminalViewProps) {
+  const terminalId = tabs.activeId;
+  const terminal = terminalOf(terminals, terminalId);
+  const effectiveCwd = terminal.cwd === terminalId ? workspace : terminal.cwd;
   const [input, setInput] = useState("");
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
   const [savedDraft, setSavedDraft] = useState("");
@@ -25,11 +45,11 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
   const follows = useRef(true);
 
   const isRunning = terminal.activeRunId !== null;
-  const cwdLabel = shortCwd(workspace, terminal.cwd);
+  const cwdLabel = shortCwd(workspace, effectiveCwd);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, [workspace]);
+  }, [workspace, terminalId]);
 
   // Keep scrolled to the bottom as output streams in unless the user scrolled up.
   useLayoutEffect(() => {
@@ -37,14 +57,14 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
     if (box && follows.current) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [terminal.entries]);
+  }, [terminal.entries, terminalId]);
 
   const runCommand = async (raw: string) => {
     const cmd = raw.trim();
     if (!cmd) return;
     setError(null);
     if (cmd === "clear" || cmd === "cls") {
-      onDispatch({ type: "clear", terminalId: workspace });
+      onDispatch({ type: "clear", terminalId });
       setInput("");
       setHistoryIdx(null);
       return;
@@ -53,10 +73,10 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
     setHistoryIdx(null);
     follows.current = true;
     try {
-      const res = await api.terminalRun(workspace, workspace, terminal.cwd, cmd, "bash");
+      const res = await api.terminalRun(terminalId, workspace, effectiveCwd, cmd, "bash");
       onDispatch({
         type: "started",
-        terminalId: workspace,
+        terminalId,
         runId: res.runId,
         command: cmd,
         cwd: res.cwd,
@@ -72,7 +92,7 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
     setInput("");
     follows.current = true;
     try {
-      await api.terminalInput(workspace, `${raw}\n`);
+      await api.terminalInput(terminalId, `${raw}\n`);
     } catch (err) {
       setError(errorText(err));
     }
@@ -80,10 +100,18 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
 
   const stop = async () => {
     try {
-      await api.terminalKill(workspace);
+      await api.terminalKill(terminalId);
     } catch (err) {
       setError(errorText(err));
     }
+  };
+
+  const closeTab = (id: string) => {
+    if (terminalOf(terminals, id).activeRunId !== null) {
+      void api.terminalKill(id).catch(() => {});
+    }
+    onDispatch({ type: "clear", terminalId: id });
+    onTabs({ type: "close", workspace, id });
   };
 
   const onSubmit = (e: React.FormEvent) => {
@@ -111,7 +139,7 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
     }
     if (e.ctrlKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      onDispatch({ type: "clear", terminalId: workspace });
+      onDispatch({ type: "clear", terminalId });
       return;
     }
     if (isRunning) return;
@@ -143,6 +171,65 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
 
   return (
     <div className="flex h-full flex-col bg-k-surface">
+      <div className="flex shrink-0 items-center gap-1 border-b border-k-border/70 px-2 py-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {tabs.tabs.map((tab) => {
+            const active = tab.id === terminalId;
+            const busy = terminalOf(terminals, tab.id).activeRunId !== null;
+            return (
+              <div
+                key={tab.id}
+                className={`group flex shrink-0 items-center gap-1 rounded-k-sm px-2 py-0.5 text-[12px] ${
+                  active
+                    ? "bg-k-surface-hover font-medium text-k-text"
+                    : "text-k-muted hover:bg-k-surface-subtle hover:text-k-text"
+                }`}
+              >
+                <button
+                  type="button"
+                  className="flex items-center gap-1.5"
+                  onClick={() => onTabs({ type: "select", workspace, id: tab.id })}
+                >
+                  {busy && <span className="h-1.5 w-1.5 rounded-full bg-k-accent" aria-hidden="true" />}
+                  <span>{tab.label}</span>
+                </button>
+                {tabs.tabs.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Close ${tab.label}`}
+                    className="rounded p-0.5 text-k-subtle hover:bg-k-surface hover:text-k-text"
+                    onClick={() => closeTab(tab.id)}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          <IconButton
+            label="New terminal"
+            className="h-6! w-6!"
+            onClick={() => onTabs({ type: "add", workspace })}
+          >
+            <Plus size={12} />
+          </IconButton>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {isRunning && (
+            <IconButton label="Stop running command" className="h-6! w-6! text-k-bad!" onClick={() => void stop()}>
+              <Square size={11} fill="currentColor" />
+            </IconButton>
+          )}
+          <IconButton
+            label="Clear terminal"
+            className="h-6! w-6!"
+            disabled={terminal.entries.length === 0}
+            onClick={() => onDispatch({ type: "clear", terminalId })}
+          >
+            <Eraser size={12} />
+          </IconButton>
+        </div>
+      </div>
       <div
         ref={outputRef}
         className="k-scroll can-select min-h-0 flex-1 cursor-text overflow-y-auto bg-k-code/35 px-3 py-2.5 font-mono text-[12px] leading-[1.55]"

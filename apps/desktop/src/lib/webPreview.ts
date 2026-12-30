@@ -694,6 +694,10 @@ export const webPreviewApi = {
   },
   redoTurn: async (): Promise<string[]> => [],
   undoTurn: async (): Promise<UndoneTurn> => ({ files: [], note: null }),
+  undoFile: async (_sessionId: string, path: string): Promise<UndoneTurn> => ({
+    files: [path],
+    note: null,
+  }),
   earlierMessages: async (): Promise<EarlierMessage[]> => [],
   goBack: async (sessionId: string): Promise<WentBack> => ({
     opened: ensureSession(sessionId),

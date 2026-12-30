@@ -21,7 +21,12 @@ import {
   tabName,
 } from "../lib/panel";
 import { pages } from "../lib/pages";
-import type { TerminalAction, WorkspaceTerminal } from "../lib/terminal";
+import type {
+  TerminalAction,
+  TerminalsState,
+  TerminalTabsAction,
+  WorkspaceTerminalTabs,
+} from "../lib/terminal";
 import { FilesView } from "./FilesView";
 import { FileView } from "./FileView";
 import {
@@ -37,7 +42,9 @@ import { TerminalView } from "./TerminalView";
 export interface SidePanelProps extends InspectorProps {
   strip: Strip;
   onPanel: (action: PanelAction) => void;
-  terminal: WorkspaceTerminal;
+  terminals: TerminalsState;
+  terminalTabs: WorkspaceTerminalTabs;
+  onTerminalTabs: (action: TerminalTabsAction) => void;
   onTerminal: (action: TerminalAction) => void;
   selectedBackground: SelectedBackground;
   onSelectBackground: (next: SelectedBackground) => void;
@@ -97,7 +104,9 @@ export function SidePanel(props: SidePanelProps) {
         {active.kind === "terminal" && (
           <TerminalView
             workspace={place}
-            terminal={props.terminal}
+            terminals={props.terminals}
+            tabs={props.terminalTabs}
+            onTabs={props.onTerminalTabs}
             onDispatch={props.onTerminal}
             onOpenPage={(url) => open(pageAt(url))}
           />

@@ -106,6 +106,7 @@ pub fn run() {
             commands::set_permission_mode,
             commands::set_thinking_level,
             commands::undo_turn,
+            commands::undo_file,
             commands::redo_turn,
             commands::earlier_messages,
             commands::go_back,

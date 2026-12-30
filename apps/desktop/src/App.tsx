@@ -11,6 +11,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChatView, type Own } from "./components/ChatView";
+import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
 import { MarkdownView } from "./components/MarkdownView";
@@ -26,6 +27,7 @@ import { SidePanel } from "./components/SidePanel";
 import type { SelectedBackground } from "./components/Inspector";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar, SidebarButton } from "./components/Sidebar";
+import { type ToastItem, ToastStack } from "./components/ToastStack";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
@@ -38,9 +40,10 @@ import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
 import { api, openPage, pickExportFile, pickFolder, subscribeTerminal } from "./lib/tauri";
-import { reduceTerminals, terminalOf } from "./lib/terminal";
+import { reduceTerminals, reduceTerminalTabs, terminalTabsOf } from "./lib/terminal";
 import { useUpdater } from "./lib/updater";
 import { useDesk } from "./lib/useDesk";
+import { isTauriRuntime } from "./lib/webPreview";
 import type {
   BackgroundTask,
   InspectorSnapshot,
@@ -51,6 +54,7 @@ import type {
 
 type Overlay =
   | { kind: "model" }
+  | { kind: "palette" }
   | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
@@ -72,6 +76,19 @@ export function App() {
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
   const [selectedBackground, setSelectedBackground] = useState<SelectedBackground>(null);
   const [terminals, dispatchTerminal] = useReducer(reduceTerminals, {});
+  const [terminalTabs, dispatchTerminalTabs] = useReducer(reduceTerminalTabs, {});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((list) => list.filter((t) => t.id !== id));
+  }, []);
+  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
+    const id = ++toastSeq.current;
+    setToasts((list) => [...list.slice(-2), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((list) => list.filter((t) => t.id !== id));
+    }, 6000);
+  }, []);
   useEffect(() => {
     let stop: (() => void) | null = null;
     let cancelled = false;
@@ -281,7 +298,7 @@ export function App() {
   // Shortcuts that work wherever the focus is.
   const shortcuts = useRef<Record<string, () => void>>({});
   shortcuts.current = {
-    k: () => view && setOverlay((now) => (now?.kind === "model" ? null : { kind: "model" })),
+    k: () => setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
     t: () => openInPanel({ kind: "new" }),
@@ -375,6 +392,61 @@ export function App() {
     if (tasks) setBackground({ id: activeId, tasks });
   };
 
+  // Notify with a quiet toast when a background task or sub-agent completes.
+  const prevTaskStates = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const next = new Map<string, string>();
+    for (const task of tasks) {
+      const key = `${activeId}:${task.id}`;
+      const was = prevTaskStates.current.get(key);
+      next.set(key, task.state);
+      if (was === "running" && task.state !== "running") {
+        const label = task.label ?? task.command;
+        const ok = task.exitCode === 0 || task.exitCode === null;
+        pushToast({
+          tone: ok ? "good" : "bad",
+          text: `${label} ${task.state === "stopped" ? "stopped" : ok ? "finished" : `exited (${task.exitCode})`}`,
+          actionLabel: "View",
+          onAction: () => {
+            setSelectedBackground({ kind: "task", id: task.id });
+            openInPanel({ kind: "backgrounds" });
+          },
+        });
+      }
+    }
+    prevTaskStates.current = next;
+  }, [tasks, activeId, pushToast]);
+
+  const prevHelperDone = useRef<Map<string, boolean>>(new Map());
+  useEffect(() => {
+    const next = new Map<string, boolean>();
+    for (const [sid, session] of Object.entries(state.sessions)) {
+      for (const item of session.items) {
+        if (item.kind !== "helper") continue;
+        const key = `${sid}:${item.helperId}`;
+        const wasDone = prevHelperDone.current.get(key);
+        next.set(key, item.done);
+        if (wasDone === false && item.done) {
+          const isOther = sid !== activeId;
+          pushToast({
+            tone: item.failed ? "bad" : "good",
+            text: `${item.role || "Sub-agent"} ${item.failed ? "failed" : "finished"}`,
+            actionLabel: isOther ? "Open" : "View",
+            onAction: () => {
+              if (isOther) {
+                const ws = session.snapshot.historyRoot ?? session.snapshot.workspace;
+                void show(ws, (p) => api.openSession(p, sid));
+              }
+              setSelectedBackground({ kind: "helper", id: item.helperId });
+              openInPanel({ kind: "backgrounds" });
+            },
+          });
+        }
+      }
+    }
+    prevHelperDone.current = next;
+  }, [state.sessions, activeId, pushToast, show]);
+
   // Titles and new sessions, once a turn is over, in whichever session.
   const runningNow = Object.values(state.sessions)
     .filter((session) => session.snapshot.running)
@@ -434,6 +506,17 @@ export function App() {
     });
     void readInspector(activeId);
   };
+  const undoFile = async (filePath: string) => {
+    if (!activeId) return;
+    const undone = await attempt(api.undoFile(activeId, filePath));
+    if (!undone) return;
+    const shortName = filePath.split(/[\\/]/).pop() ?? filePath;
+    pushToast({
+      tone: undone.files.length > 0 ? "good" : "info",
+      text: undone.files.length > 0 ? `Reverted ${shortName}` : `Nothing to revert for ${shortName}`,
+    });
+    void readInspector(activeId);
+  };
   const items = view?.items;
   const askToGoBack = useCallback(
     async (item: Own) => {
@@ -446,6 +529,67 @@ export function App() {
     },
     [activeId, items, attempt, dispatch],
   );
+  const editAndResend = useCallback(
+    async (item: Own, nextText: string) => {
+      if (!activeId || !items || !snapshot) return;
+      const earlier = await attempt(api.earlierMessages(activeId));
+      const number = earlier ? messageNumber(items, item.id, earlier) : null;
+      if (number) {
+        const back = await attempt(api.goBack(activeId, number, item.text, true));
+        if (!back) return;
+        dispatch({
+          type: "wentBack",
+          opened: back.opened,
+          message: EMPTY_DRAFT,
+          note: "",
+        });
+        readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
+      }
+      const delivery = await attempt(api.sendMessage(activeId, nextText, item.images, false));
+      if (delivery) {
+        dispatch({ type: "delivered", sessionId: activeId, text: nextText, delivery });
+      }
+      void readInspector(activeId);
+    },
+    [activeId, items, snapshot, attempt, dispatch, readInspector, readProject],
+  );
+  const forkActiveSession = useCallback(async () => {
+    if (!activeId) return;
+    const copy = await attempt(api.forkSession(activeId));
+    if (copy) {
+      dispatch({ type: "opened", opened: copy, show: true });
+      pushToast({ tone: "good", text: "Forked session" });
+      if (activePath) readProject(activePath).catch(() => {});
+    }
+  }, [activeId, activePath, attempt, dispatch, pushToast, readProject]);
+  const exportActiveSession = useCallback(async () => {
+    if (!view || !activeId) return;
+    const title = titleOf(view);
+    if (!isTauriRuntime()) {
+      const md = [
+        `# ${title}`,
+        "",
+        ...view.items.flatMap((it) => {
+          if (it.kind === "user") return [`## You`, "", it.text, ""];
+          if (it.kind === "text") return [`## Kestrel`, "", it.text, ""];
+          return [];
+        }),
+      ].join("\n");
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${title.replace(/[^\w-]+/g, "-").slice(0, 50) || "session"}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({ tone: "good", text: "Exported session to Markdown" });
+      return;
+    }
+    const file = await attempt(pickExportFile(title));
+    if (!file) return;
+    const ok = await attempt(api.exportSession(activeId, file).then(() => true));
+    if (ok) pushToast({ tone: "good", text: "Exported session to Markdown" });
+  }, [view, activeId, attempt, pushToast]);
   const goBack = async (item: Own, number: number, keepFiles: boolean) => {
     setOverlay(null);
     if (!activeId || !snapshot) return;
@@ -775,6 +919,8 @@ export function App() {
               onMenu={(place) =>
                 setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
+              onOpenPalette={() => setOverlay({ kind: "palette" })}
+              onExport={() => void exportActiveSession()}
               onMergeWorktree={() => void mergeWorktree()}
               onDiscardWorktree={() => void discardWorktree()}
             />
@@ -807,6 +953,8 @@ export function App() {
                     onOpenKeys={openModels}
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
+                    onEditAndResend={(item, nextText) => void editAndResend(item, nextText)}
+                    onForkSession={() => void forkActiveSession()}
                     onOpenHelper={(helperId) => {
                       setSelectedBackground({ kind: "helper", id: helperId });
                       openInPanel({ kind: "backgrounds" });
@@ -815,6 +963,7 @@ export function App() {
                     onOpenDiff={() => openInPanel({ kind: "changes" })}
                     canUndo={Boolean(details?.canUndo)}
                     onUndo={() => void undo()}
+                    onUndoFile={(path) => void undoFile(path)}
                   />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
@@ -924,6 +1073,7 @@ export function App() {
               </>
             )}
           </div>
+          <ToastStack toasts={toasts} onDismiss={dismissToast} />
           {panelOpen && view && snapshot && (
             <>
               {isNarrow && (
@@ -936,7 +1086,9 @@ export function App() {
               <SidePanel
                 strip={strip}
                 onPanel={onPanel}
-                terminal={terminalOf(terminals, snapshot.workspace)}
+                terminals={terminals}
+                terminalTabs={terminalTabsOf(terminalTabs, snapshot.workspace)}
+                onTerminalTabs={dispatchTerminalTabs}
                 onTerminal={dispatchTerminal}
                 selectedBackground={selectedBackground}
                 onSelectBackground={setSelectedBackground}
@@ -948,6 +1100,7 @@ export function App() {
                 data={details}
                 tasks={tasks}
                 onUndo={() => void undo()}
+                onUndoFile={(path) => void undoFile(path)}
                 onStopTask={(id) => void stopTask(id)}
               />
             </>
@@ -1023,6 +1176,37 @@ export function App() {
       {overlay?.kind === "goBack" && (
         <GoBackDialog
           onGoBack={(keepFiles) => void goBack(overlay.item, overlay.number, keepFiles)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "palette" && (
+        <CommandPalette
+          hasSession={Boolean(view && snapshot)}
+          hasWorkspace={Boolean(activePath)}
+          sessions={project?.summary?.sessions ?? []}
+          activeSessionId={activeId}
+          projects={projects}
+          activePath={activePath}
+          onLookupFiles={lookupFiles}
+          onSwitchModel={() => setOverlay({ kind: "model" })}
+          onNewSession={() => activePath && void newSession(activePath)}
+          onNewWorktreeSession={() => activePath && void newWorktreeSession(activePath)}
+          onOpenFolder={() => void openFolder()}
+          onOpenSession={(id) =>
+            activePath && void show(activePath, (path) => api.openSession(path, id))
+          }
+          onSelectProject={(path) => void newSession(path)}
+          onOpenFile={(filePath) => openFileInPanel(filePath)}
+          onOpenPanel={(kind) => openInPanel({ kind })}
+          onExport={view && view.items.length > 0 ? () => void exportActiveSession() : undefined}
+          onCompact={
+            snapshot && snapshot.turnsCompleted > 0
+              ? () => void attempt(api.compactSession(snapshot.sessionId))
+              : undefined
+          }
+          onOpenSettings={() =>
+            setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
+          }
           onClose={() => setOverlay(null)}
         />
       )}

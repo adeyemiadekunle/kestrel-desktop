@@ -87,6 +87,8 @@ const nativeApi = {
     invoke<SessionSnapshot>("set_thinking_level", { sessionId, level }),
   redoTurn: (sessionId: string) => invoke<string[]>("redo_turn", { sessionId }),
   undoTurn: (sessionId: string) => invoke<UndoneTurn>("undo_turn", { sessionId }),
+  undoFile: (sessionId: string, path: string) =>
+    invoke<UndoneTurn>("undo_file", { sessionId, path }),
   earlierMessages: (sessionId: string) =>
     invoke<EarlierMessage[]>("earlier_messages", { sessionId }),
   /** `number` counts from the last message, which is 1. */

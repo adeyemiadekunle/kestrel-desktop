@@ -1,8 +1,8 @@
 import { Badge, Button, IconButton } from "@kestrel-code/ui/react";
-import { GitBranch, GitMerge, SquarePaddingRight, Trash2 } from "lucide-react";
+import { Download, GitBranch, GitMerge, Search, SquarePaddingRight, Trash2 } from "lucide-react";
 import React from "react";
 import type { SessionView } from "../lib/desk";
-import { isMac } from "../lib/names";
+import { isMac, MOD } from "../lib/names";
 import { titleOf } from "../lib/sessions";
 import { MenuButton, type MenuPlace } from "./SessionMenu";
 
@@ -14,8 +14,16 @@ export interface SessionHeaderProps {
   onTogglePanel: () => void;
   isMenuOpen: boolean;
   onMenu: (place: MenuPlace | null) => void;
+  onOpenPalette?: () => void;
+  onExport?: () => void;
   onMergeWorktree?: () => void;
   onDiscardWorktree?: () => void;
+}
+
+export function formatSessionCost(usd: number): string | null {
+  if (!Number.isFinite(usd) || usd <= 0) return null;
+  if (usd < 0.01) return "<$0.01";
+  return `$${usd.toFixed(2)}`;
 }
 
 function isWorktreeWorkspace(workspace: string): boolean {
@@ -30,6 +38,8 @@ export function SessionHeader(props: SessionHeaderProps) {
     onTogglePanel,
     isMenuOpen,
     onMenu,
+    onOpenPalette,
+    onExport,
     onMergeWorktree,
     onDiscardWorktree,
   } = props;
@@ -38,6 +48,8 @@ export function SessionHeader(props: SessionHeaderProps) {
   const { snapshot } = view;
   const inWorktree = Boolean(snapshot.worktreeId) || isWorktreeWorkspace(snapshot.workspace);
   const branchLabel = snapshot.worktreeBranch ?? snapshot.worktreeId ?? "Worktree";
+  const costLabel = formatSessionCost(snapshot.totalCostUsd);
+  const canExport = view.items.length > 0 && Boolean(onExport);
   return (
     <header
       data-tauri-drag-region
@@ -78,6 +90,24 @@ export function SessionHeader(props: SessionHeaderProps) {
       )}
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      {costLabel && (
+        <span
+          className="rounded-full border border-k-border/80 bg-k-surface-subtle px-2 py-0.5 font-mono text-[11px] text-k-muted tabular-nums"
+          title={`Session spend: $${snapshot.totalCostUsd.toFixed(4)}`}
+        >
+          {costLabel}
+        </span>
+      )}
+      {onOpenPalette && (
+        <IconButton label={`Command palette (${MOD}K)`} onClick={onOpenPalette}>
+          <Search size={15} />
+        </IconButton>
+      )}
+      {canExport && onExport && (
+        <IconButton label="Export Markdown" onClick={onExport}>
+          <Download size={15} />
+        </IconButton>
+      )}
       <IconButton
         label={panelOpen ? "Hide side panel" : "Show side panel"}
         onClick={onTogglePanel}
