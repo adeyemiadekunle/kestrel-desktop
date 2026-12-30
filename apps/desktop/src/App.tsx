@@ -746,6 +746,10 @@ export function App() {
           onOpenSettings={() =>
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
+          onOpenFolders={
+            view ? () => setOverlay({ kind: "folders", session: menuSession(view) }) : undefined
+          }
+          linkedFolderCount={snapshot?.folders.length ?? 0}
           updater={updater}
           isAnySessionRunning={anyRunning || runningTasks > 0}
         />
@@ -866,6 +870,32 @@ export function App() {
                   onLookupFiles={lookupFiles}
                   onSend={(steer) => void send(steer)}
                   onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}
+                  onSendQueuedNow={(msg) => {
+                    void attempt(api.unqueueMessage(snapshot.sessionId, msg.id)).then((removed) => {
+                      if (!removed || !msg.text) return;
+                      void attempt(api.sendMessage(snapshot.sessionId, msg.text, [], true)).then(
+                        (delivery) =>
+                          delivery &&
+                          dispatch({
+                            type: "delivered",
+                            sessionId: snapshot.sessionId,
+                            text: msg.text,
+                            delivery,
+                          }),
+                      );
+                    });
+                  }}
+                  onEditQueued={(msg) => {
+                    void attempt(api.unqueueMessage(snapshot.sessionId, msg.id));
+                    dispatch({
+                      type: "draftUpdate",
+                      sessionId: snapshot.sessionId,
+                      update: (prev) => ({
+                        ...prev,
+                        text: prev.text ? `${prev.text}\n${msg.text}` : msg.text,
+                      }),
+                    });
+                  }}
                   onStop={() => void attempt(api.stopTurn(snapshot.sessionId))}
                   onModeChange={(mode) => void change(api.setPermissionMode(snapshot.sessionId, mode))}
                   onThinkingChange={(level) =>

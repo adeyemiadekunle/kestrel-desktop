@@ -1,9 +1,6 @@
 import { Button, IconButton, KestrelLogo, KestrelMark } from "@kestrel-code/ui/react";
 import {
   ArrowDownToLine,
-  ChevronsUpDown,
-  FolderOpen,
-  FolderX,
   GitBranch,
   Search,
   Settings,
@@ -12,22 +9,14 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
-import { folderName, isMac, MOD, modelName } from "../lib/names";
+import { isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
 import type { UpdaterController } from "../lib/updater";
-import { usePopover } from "../lib/usePopover";
 import { MenuButton, type MenuPlace, type MenuSession } from "./SessionMenu";
-import type { FoundInSession, WorkspaceSummary } from "../types";
+import { type Project, projectName, WorkspaceSwitcher } from "./WorkspaceSwitcher";
+import type { FoundInSession } from "../types";
 
-export interface Project {
-  path: string;
-  /** Missing until its folder was read, or if it is gone. */
-  summary: WorkspaceSummary | null;
-}
-
-export function projectName({ path, summary }: Project): string {
-  return summary?.name ?? folderName(path);
-}
+export { type Project, projectName };
 
 export interface SidebarButtonProps {
   isOpen: boolean;
@@ -72,6 +61,8 @@ export interface SidebarProps {
   menuFor: string | null;
   onMenu: (session: MenuSession, place: MenuPlace | null) => void;
   onOpenSettings: () => void;
+  onOpenFolders?: () => void;
+  linkedFolderCount?: number;
   updater: UpdaterController;
   isAnySessionRunning: boolean;
 }
@@ -129,7 +120,17 @@ export function Sidebar(props: SidebarProps) {
       >
         <KestrelLogo className="pointer-events-none" />
       </div>
-      <ProjectMenu {...props} waiting={waiting} />
+      <WorkspaceSwitcher
+        projects={props.projects}
+        active={props.active}
+        desk={props.desk}
+        waiting={waiting}
+        linkedFolderCount={props.linkedFolderCount}
+        onOpenFolder={props.onOpenFolder}
+        onSelectProject={props.onSelectProject}
+        onForgetProject={props.onForgetProject}
+        onOpenFolders={props.onOpenFolders}
+      />
       {active && (
         <div className="flex gap-1.5 px-3 pt-3 pb-2">
           <div className="relative min-w-0 flex-1">
@@ -289,94 +290,5 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
     </nav>
-  );
-}
-
-function ProjectMenu({
-  projects,
-  active,
-  desk,
-  waiting,
-  onOpenFolder,
-  onSelectProject,
-  onForgetProject,
-}: Omit<SidebarProps, "onSearch" | "onOpenSettings" | "menuFor" | "onMenu"> & { waiting: Set<string> }) {
-  const menu = usePopover<HTMLDivElement>();
-  const waitsIn = (path: string) =>
-    [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);
-  if (projects.length === 0) return null;
-  const elsewhere = projects.some((project) => project !== active && waitsIn(project.path));
-  return (
-    <div ref={menu.ref} className="relative px-3">
-      <button type="button" className="k-row pr-[9px]" {...menu.button} title={active?.path}>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-k-read font-semibold">
-            {active ? projectName(active) : "Choose a project"}
-          </span>
-          {active?.summary?.branch && (
-            <span className="flex items-center gap-1 truncate text-k-small text-k-muted">
-              <GitBranch size={11} className="shrink-0 text-k-subtle" />
-              <span className="truncate">{active.summary.branch}</span>
-            </span>
-          )}
-        </span>
-        {elsewhere && (
-          <span className="k-dot" role="img" aria-label="Another project waits for your answer" />
-        )}
-        <ChevronsUpDown size={14} className="shrink-0 text-k-muted" />
-      </button>
-      {menu.isOpen && (
-        <div className="k-popover inset-x-3 top-full mt-1" role="menu" onKeyDown={menu.move}>
-          <div className="k-scroll max-h-72 overflow-y-auto">
-            {projects.map((project) => (
-              <button
-                key={project.path}
-                type="button"
-                role="menuitem"
-                className="k-row"
-                aria-current={project === active}
-                title={project.path}
-                onClick={() => {
-                  menu.close();
-                  onSelectProject(project.path);
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
-                {waitsIn(project.path) && (
-                  <span className="k-dot" role="img" aria-label="Waits for your answer" />
-                )}
-              </button>
-            ))}
-          </div>
-          <hr className="my-1 border-k-border" />
-          <button
-            type="button"
-            role="menuitem"
-            className="k-row"
-            onClick={() => {
-              menu.close();
-              onOpenFolder();
-            }}
-          >
-            <FolderOpen size={14} />
-            Open another folder
-          </button>
-          {active && (
-            <button
-              type="button"
-              role="menuitem"
-              className="k-row"
-              onClick={() => {
-                menu.close();
-                onForgetProject(active.path);
-              }}
-            >
-              <FolderX size={14} />
-              <span className="truncate">Take {projectName(active)} off this list</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
   );
 }

@@ -8,7 +8,6 @@ import { answeredQuestions, latestPlan, partsOf, turnFileChanges } from "../lib/
 import type { PromptImage } from "../types";
 import { AnsweredQuestionsCard } from "./AnsweredQuestionsCard";
 import { MarkdownView } from "./MarkdownView";
-import { PlanBar } from "./PlanCard";
 import { StepTitle, TraceTimeline } from "./TraceView";
 import { TurnChangesCard } from "./TurnChangesCard";
 
@@ -72,6 +71,7 @@ export function ChatView({
       </span>
     </Working>
   );
+
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -83,31 +83,58 @@ export function ChatView({
             if (run.own) {
               return <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />;
             }
-            const runPlan = latestPlan(run.work);
             const runAnswers = answeredQuestions(run.work);
-            const visibleWork = run.work.filter(
-              (item) =>
-                !(
-                  item.kind === "step" &&
-                  (item.name === "task_plan" || (item.name === "ask_user" && item.status === "ok")) &&
-                  item.status !== "error"
-                ),
+            const streamItems = run.work.filter(
+              (item) => !(item.kind === "step" && item.name === "ask_user" && item.status === "ok"),
             );
+            const rawParts = partsOf(streamItems);
+            // If a trailing work block only updates `task_plan` (no other tools/thoughts), fold its
+            // updated plan steps onto the last real work block so the stream stays clean.
+            const trailingPlanOnly =
+              rawParts.length >= 2 &&
+              rawParts.at(-1)?.kind === "work" &&
+              (rawParts.at(-1) as Extract<(typeof rawParts)[number], { kind: "work" }>).items.every(
+                (i) => i.kind === "step" && (i.name === "task_plan" || i.name === "exit_plan_mode"),
+              );
+            const runParts = trailingPlanOnly ? rawParts.slice(0, -1) : rawParts;
+            const trailingPlan = trailingPlanOnly
+              ? latestPlan(
+                  (rawParts.at(-1) as Extract<(typeof rawParts)[number], { kind: "work" }>).items,
+                )
+              : [];
+            const lastWorkIndex = runParts.findLastIndex((part) => part.kind === "work");
             const edited = turnFileChanges(run.work, workspace);
             const isLastRun = index === runs.length - 1;
+            const turnText = run.work
+              .filter((item): item is Extract<ChatItem, { kind: "text" }> => item.kind === "text")
+              .map((item) => item.text.trim())
+              .filter(Boolean)
+              .join("\n\n");
+            const turnDurationMs = run.work.reduce(
+              (sum, item) => sum + (item.kind === "step" && item.durationMs ? item.durationMs : 0),
+              0,
+            );
+            const isTurnComplete = !(isLastRun && running) && (Boolean(turnText) || edited.length > 0);
             return (
               <div key={run.id} className="reply">
-                {runPlan.length > 0 && <PlanBar steps={runPlan} />}
-                {partsOf(visibleWork).map((part) =>
-                  part.kind === "work" ? (
-                    <TraceTimeline
-                      key={part.id}
-                      items={part.items}
-                      root={workspace}
-                      onOpenHelper={onOpenHelper}
-                      onOpenFile={onOpenFile}
-                    />
-                  ) : (
+                {runParts.map((part, partIdx) => {
+                  if (part.kind === "work") {
+                    const partPlan =
+                      partIdx === lastWorkIndex && trailingPlan.length > 0
+                        ? trailingPlan
+                        : latestPlan(part.items);
+                    return (
+                      <TraceTimeline
+                        key={part.id}
+                        items={part.items}
+                        root={workspace}
+                        planSteps={partPlan}
+                        onOpenHelper={onOpenHelper}
+                        onOpenFile={onOpenFile}
+                      />
+                    );
+                  }
+                  return (
                     <Entry
                       key={part.id}
                       item={part}
@@ -116,8 +143,8 @@ export function ChatView({
                       onContinue={onContinue}
                       onOpenFile={onOpenFile}
                     />
-                  ),
-                )}
+                  );
+                })}
                 {runAnswers.length > 0 && (
                   <AnsweredQuestionsCard items={runAnswers} onOpenFile={onOpenFile} />
                 )}
@@ -126,26 +153,30 @@ export function ChatView({
                     files={edited}
                     onOpenFile={(path) => onOpenFile(path)}
                     onOpenDiff={onOpenDiff}
-                    canUndo={isLastRun && canUndo}
-                    undoDisabled={running}
-                    onUndo={onUndo}
                   />
                 )}
                 {isLastRun && working}
+                {isTurnComplete && (
+                  <TurnFooter
+                    copyText={turnText}
+                    durationMs={turnDurationMs}
+                    canUndo={isLastRun && canUndo && Boolean(onUndo)}
+                    onUndo={onUndo}
+                  />
+                )}
               </div>
             );
           })}
         </div>
       </div>
       {isAway && (
-        <Button
-          size="sm"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full! px-3! shadow-k-md"
+        <IconButton
+          label="Scroll to latest"
+          className="absolute! bottom-3 left-1/2 -translate-x-1/2 rounded-full! border border-k-border bg-k-surface-hover! text-k-text! shadow-k-md hover:bg-k-surface!"
           onClick={toEnd}
         >
-          <ArrowDown size={13} />
-          Latest
-        </Button>
+          <ArrowDown size={14} />
+        </IconButton>
       )}
     </div>
   );
@@ -234,10 +265,10 @@ const Said = memo(function Said({ item, onGoBack }: SaidProps) {
           <Undo2 size={14} />
         </IconButton>
       )}
-      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-slate/15 bg-k-slate-soft px-4 py-2.5">
+      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-border bg-k-surface-subtle/85 px-4 py-2.5">
         <Images images={item.images} />
         {item.text && (
-          <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">
+          <p className="text-k-read leading-[1.55] text-k-text whitespace-pre-wrap wrap-anywhere">
             {item.text}
           </p>
         )}
@@ -313,22 +344,39 @@ const Reply = memo(function Reply({
   open: boolean;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
+  return <MarkdownView text={text} streaming={open} onOpenFile={onOpenFile} />;
+});
+
+/** Single compact icon-only footer at the end of each completed assistant turn. */
+function TurnFooter({
+  copyText,
+  durationMs,
+  canUndo,
+  onUndo,
+}: {
+  copyText: string;
+  durationMs: number;
+  canUndo: boolean;
+  onUndo?: () => void;
+}) {
   const [copied, copy] = useCopied();
+  if (!copyText && !canUndo && durationMs <= 0) return null;
 
   return (
-    <div className="group">
-      <MarkdownView text={text} streaming={open} onOpenFile={onOpenFile} />
-      {!open && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="reply-copy mt-1 -ml-[9px] opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => copy(text)}
-        >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          {copied ? "Copied" : "Copy"}
-        </Button>
+    <div className="flex items-center gap-1 pt-0.5 text-k-subtle">
+      {copyText && (
+        <IconButton label={copied ? "Copied" : "Copy reply"} onClick={() => copy(copyText)}>
+          {copied ? <Check size={13} className="text-k-good" /> : <Copy size={13} />}
+        </IconButton>
+      )}
+      {canUndo && onUndo && (
+        <IconButton label="Undo changes from this turn" onClick={onUndo}>
+          <Undo2 size={13} />
+        </IconButton>
+      )}
+      {durationMs > 0 && (
+        <span className="pl-1 text-k-small tabular-nums">{formatDuration(durationMs)}</span>
       )}
     </div>
   );
-});
+}

@@ -87,6 +87,7 @@ interface PreviewState {
   nextRunId: number;
   nextQuestionId: number;
   pendingQuestions: Record<number, PendingPreviewQuestion>;
+  memories: Array<{ id: string; text: string; everywhere: boolean }>;
 }
 
 const preview: PreviewState = {
@@ -100,6 +101,18 @@ const preview: PreviewState = {
   nextRunId: 1,
   nextQuestionId: 1,
   pendingQuestions: {},
+  memories: [
+    {
+      id: "mem-ws-1",
+      text: "Run pnpm test before pushing to staging",
+      everywhere: false,
+    },
+    {
+      id: "mem-global-1",
+      text: "Keep UI components reusable and minimal without extra helper text",
+      everywhere: true,
+    },
+  ],
 };
 
 // Seed localStorage with the demo project when running in web preview with no saved projects.
@@ -429,6 +442,14 @@ export const webPreviewApi = {
         type: "harness",
         sessionId,
         event: {
+          type: "text_delta",
+          text: "Checked `package.json`, `README.md`, and the test suite; next scanning architecture and updating `src/server.ts`.",
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
           type: "tool_call_requested",
           id: "call-sub",
           name: "subagent",
@@ -582,7 +603,7 @@ export const webPreviewApi = {
         sessionId,
         event: {
           type: "text_delta",
-          text: `### Project Overview\n\nI inspected **kestrel-demo** using \`${s.snapshot.model}\` and updated \`src/server.ts:2\`:\n\n| File | Purpose |\n| --- | --- |\n| \`src/index.ts:3\` | Reads \`PORT\` and boots the server |\n| \`src/server.ts:1-4\` | Exports \`startServer(port)\` |\n\n\`\`\`ts\nimport { startServer } from "./server";\n\nconst port = Number(process.env.PORT ?? 3000);\nstartServer(port);\n\`\`\``,
+          text: `Updated \`src/server.ts:2\` with a startup logging note and verified the entry flow from \`src/index.ts:3\` into \`startServer(port)\` (\`src/server.ts:1-4\`) using \`${s.snapshot.model}\`.`,
         } as HarnessEvent,
       });
       s.snapshot.running = false;
@@ -631,7 +652,18 @@ export const webPreviewApi = {
     }, 250);
     return "started";
   },
-  unqueueMessage: async (): Promise<boolean> => true,
+  unqueueMessage: async (sessionId: string, messageId: number): Promise<boolean> => {
+    const s = preview.sessions[sessionId];
+    if (!s) return false;
+    const before = s.snapshot.queue.length;
+    s.snapshot.queue = s.snapshot.queue.filter((m) => m.id !== messageId);
+    if (s.snapshot.queue.length !== before) {
+      s.snapshot.revision += 1;
+      emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
+      return true;
+    }
+    return false;
+  },
   stopTurn: async (sessionId: string): Promise<boolean> => {
     const s = preview.sessions[sessionId];
     if (s) {
@@ -899,7 +931,7 @@ export const webPreviewApi = {
     folders: [],
     skills: [],
     plugins: [],
-    memories: [],
+    memories: [...preview.memories],
     models: [],
     others: [],
     administrator: [],
@@ -909,6 +941,17 @@ export const webPreviewApi = {
   changeSettings: async (_workspace: string, change: SettingsChange): Promise<SettingsView> => {
     if (change.type === "set" && change.name === "default_model" && typeof change.value === "string") {
       preview.defaultModel = change.value || "none";
+    } else if (change.type === "addMemory") {
+      const text = change.text.trim();
+      if (text) {
+        preview.memories.unshift({
+          id: `mem-${Date.now()}`,
+          text,
+          everywhere: change.everywhere,
+        });
+      }
+    } else if (change.type === "removeMemory") {
+      preview.memories = preview.memories.filter((m) => m.id !== change.id);
     }
     return webPreviewApi.getSettings();
   },

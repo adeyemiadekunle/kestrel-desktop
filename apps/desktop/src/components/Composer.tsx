@@ -3,7 +3,6 @@ import {
   ArrowUp,
   AtSign,
   ImagePlus,
-  ListPlus,
   type LucideIcon,
   Plus,
   Slash,
@@ -17,9 +16,10 @@ import { contextLeft, MOD, MODE_DESCRIPTIONS, MODES, modelName } from "../lib/na
 import { type OwnCommand, ownCommand } from "../lib/ownCommands";
 import { complete, rank, startTyping, typingAt } from "../lib/suggest";
 import { usePopover } from "../lib/usePopover";
-import type { CommandSummary, ModelCatalogItem, PermissionMode } from "../types";
+import type { CommandSummary, ModelCatalogItem, PermissionMode, QueuedMessage } from "../types";
 import { ContextPopover, type ContextPopoverProps } from "./ContextPopover";
 import { ModelPicker } from "./ModelPicker";
+import { QueuedMessagesCard } from "./QueuedMessagesCard";
 
 export interface ComposerProps {
   view: SessionView;
@@ -39,6 +39,8 @@ export interface ComposerProps {
   /** For a command that the app itself carries out. */
   onCommand: (command: OwnCommand) => void;
   onUnqueue: (messageId: number) => void;
+  onSendQueuedNow?: (message: QueuedMessage) => void;
+  onEditQueued?: (message: QueuedMessage) => void;
   onStop: () => void;
   onModeChange: (mode: PermissionMode) => void;
   onThinkingChange: (level: string | null) => void;
@@ -250,24 +252,12 @@ export function Composer(props: ComposerProps) {
   return (
     <div className="shrink-0 px-6 pb-2">
       <div className={`relative mx-auto ${isNew ? "max-w-[780px]" : "max-w-[740px]"}`}>
-        {snapshot.queue.length > 0 && (
-          <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1.5">
-            {snapshot.queue.map((message) => (
-              <li
-                key={message.id}
-                className="flex items-center gap-2 rounded-k-md border border-k-border bg-k-surface-subtle/80 py-1 pr-1.5 pl-3 text-k-ui text-k-muted"
-              >
-                <ListPlus size={14} className="shrink-0 text-k-subtle" />
-                <span className="min-w-0 flex-1 truncate">
-                  Next: {message.text || (message.imageCount === 1 ? "an image" : "images")}
-                </span>
-                <IconButton label="Do not send this" onClick={() => props.onUnqueue(message.id)}>
-                  <CloseIcon />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        )}
+        <QueuedMessagesCard
+          messages={snapshot.queue}
+          onSendNow={props.onSendQueuedNow}
+          onEdit={props.onEditQueued}
+          onRemove={props.onUnqueue}
+        />
         {isOpen && (
           <div
             id={listId}
