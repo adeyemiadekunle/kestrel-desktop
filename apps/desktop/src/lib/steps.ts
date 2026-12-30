@@ -139,3 +139,78 @@ export function countEdit(before: string, after: string): { added: number; remov
   while (end < most && old[old.length - 1 - end] === now[now.length - 1 - end]) end += 1;
   return { added: now.length - start - end, removed: old.length - start - end };
 }
+
+export interface TurnFileChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/** Aggregates every edited/written file within a single turn for the checkpoint card. */
+export function turnFileChanges(items: ChatItem[], root = ""): TurnFileChange[] {
+  const byPath = new Map<string, TurnFileChange>();
+  for (const item of items) {
+    if (item.kind !== "step" || item.status === "error") continue;
+    if (item.name !== "edit_file" && item.name !== "write_file" && item.name !== "apply_patch") {
+      continue;
+    }
+    const { target } = describeStep(item.name, item.args, item.status, root);
+    const edit = editOf(item, target);
+    const perFileAdded = edit.lines?.added ?? 0;
+    const perFileRemoved = edit.lines?.removed ?? 0;
+    for (const file of edit.files) {
+      if (!file || file === "files") continue;
+      const clean = file.replace(/\\/g, "/");
+      const prev = byPath.get(clean) ?? { path: clean, added: 0, removed: 0 };
+      if (item.name === "write_file" && typeof item.args.content === "string") {
+        const lines = item.args.content === "" ? 0 : item.args.content.split("\n").length;
+        prev.added += lines;
+      } else {
+        prev.added += perFileAdded;
+        prev.removed += perFileRemoved;
+      }
+      byPath.set(clean, prev);
+    }
+  }
+  return [...byPath.values()];
+}
+
+export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped";
+
+export interface PlanStep {
+  title: string;
+  status: PlanStepStatus;
+}
+
+/** Parses `steps` from a `task_plan` tool call's arguments. */
+export function parsePlanSteps(args: Record<string, unknown>): PlanStep[] {
+  if (!Array.isArray(args.steps)) return [];
+  const out: PlanStep[] = [];
+  for (const raw of args.steps) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const rec = raw as Record<string, unknown>;
+    const title = typeof rec.title === "string" ? rec.title.trim() : "";
+    if (!title) continue;
+    const s = String(rec.status ?? "pending");
+    const status: PlanStepStatus =
+      s === "done" || s === "in_progress" || s === "skipped" ? s : "pending";
+    out.push({ title, status });
+  }
+  return out;
+}
+
+/** Returns the latest active `task_plan` or `exit_plan_mode` checklist from the session's items. */
+export function latestPlan(items: ChatItem[]): PlanStep[] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (
+      item.kind === "step" &&
+      (item.name === "task_plan" || item.name === "exit_plan_mode") &&
+      item.status !== "error"
+    ) {
+      const steps = parsePlanSteps(item.args);
+      if (steps.length > 0) return steps;
+    }
+  }
+  return [];
+}

@@ -504,7 +504,7 @@ export function Composer(props: ComposerProps) {
                       ? "Add something for the next step"
                       : "Describe a task or ask a question"
                   }
-                  className="k-scroll min-h-[38px] max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
+                  className="k-scroll min-h-[33px] max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[5.5px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
                   onChange={(e) => {
                     setCaret(e.target.selectionStart);
                     setClosed(null);

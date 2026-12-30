@@ -80,6 +80,7 @@ export interface TraceStepProps {
   /** True when rendered standalone outside a vertical `<Trail>`. */
   isAlone?: boolean;
   defaultOpen?: boolean;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }
 
 /** Reusable single tool execution span used in ChatView and Backgrounds sub-agent traces. */
@@ -92,11 +93,12 @@ export const TraceStep = memo(function TraceStep({
   root = "",
   isAlone = false,
   defaultOpen = false,
+  onOpenFile,
 }: TraceStepProps) {
   const Icon = stepIconOf(name, args, status, root);
   const [before, after] = [args.old_string, args.new_string];
   const isEdit = typeof before === "string" && typeof after === "string" && status !== "error";
-  const hasBody = Boolean(isEdit || output || hasInput(args));
+  const hasBody = Boolean(isEdit || output || hasInput(args) || name === "task_plan");
 
   return (
     <ToolCard
@@ -118,7 +120,13 @@ export const TraceStep = memo(function TraceStep({
       defaultOpen={defaultOpen}
     >
       {hasBody ? (
-        <TraceStepBody name={name} args={args} output={output} status={status} />
+        <TraceStepBody
+          name={name}
+          args={args}
+          output={output}
+          status={status}
+          onOpenFile={onOpenFile}
+        />
       ) : undefined}
     </ToolCard>
   );
@@ -129,10 +137,12 @@ export function TraceThinking({
   text,
   streaming = false,
   defaultOpen = false,
+  onOpenFile,
 }: {
   text: string;
   streaming?: boolean;
   defaultOpen?: boolean;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   if (!text.trim()) return null;
@@ -152,7 +162,7 @@ export function TraceThinking({
       </button>
       {open && (
         <div className="k-step-body k-step-thought k-scroll" tabIndex={0}>
-          <MarkdownView text={text.trim()} streaming={streaming} />
+          <MarkdownView text={text.trim()} streaming={streaming} onOpenFile={onOpenFile} />
         </div>
       )}
     </div>
@@ -163,9 +173,11 @@ export function TraceThinking({
 export function TraceHelper({
   item,
   onOpenHelper,
+  onOpenFile,
 }: {
   item: HelperItem;
   onOpenHelper?: (helperId: number) => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const count = item.traces.length || item.steps.length;
   const totalMs = useMemo(
@@ -218,17 +230,17 @@ export function TraceHelper({
       <div className="mt-1.5 flex flex-col gap-2 rounded-k-md border border-k-border bg-k-code p-3">
         {item.input && (
           <div className="text-k-small text-k-muted">
-            <MarkdownView text={item.input} />
+            <MarkdownView text={item.input} onOpenFile={onOpenFile} />
           </div>
         )}
         {item.traces.length > 0 && (
           <div className="border-t border-k-border pt-2">
-            <TraceList traces={item.traces} />
+            <TraceList traces={item.traces} onOpenFile={onOpenFile} />
           </div>
         )}
         {item.output && (
           <div className="border-t border-k-border pt-2">
-            <MarkdownView text={item.output} streaming={!item.done} />
+            <MarkdownView text={item.output} streaming={!item.done} onOpenFile={onOpenFile} />
           </div>
         )}
       </div>
@@ -240,9 +252,11 @@ export function TraceHelper({
 export function TraceList({
   traces,
   root = "",
+  onOpenFile,
 }: {
   traces: HelperToolTrace[];
   root?: string;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
   return (
     <Trail>
@@ -255,6 +269,7 @@ export function TraceList({
           output={trace.output}
           durationMs={trace.durationMs}
           root={root}
+          onOpenFile={onOpenFile}
         />
       ))}
     </Trail>
@@ -266,10 +281,12 @@ export const TraceTimeline = memo(function TraceTimeline({
   items,
   root,
   onOpenHelper,
+  onOpenFile,
 }: {
   items: Work[];
   root: string;
   onOpenHelper?: (helperId: number) => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const { text, changed, failed } = useMemo(() => summarize(items, root), [items, root]);
   const totalMs = useMemo(
@@ -292,6 +309,7 @@ export const TraceTimeline = memo(function TraceTimeline({
         durationMs={only.durationMs}
         root={root}
         isAlone
+        onOpenFile={onOpenFile}
       />
     );
   }
@@ -320,11 +338,22 @@ export const TraceTimeline = memo(function TraceTimeline({
             output={item.output}
             durationMs={item.durationMs}
             root={root}
+            onOpenFile={onOpenFile}
           />
         ) : item.kind === "thinking" ? (
-          <TraceThinking key={item.id} text={item.text} streaming={item.open} />
+          <TraceThinking
+            key={item.id}
+            text={item.text}
+            streaming={item.open}
+            onOpenFile={onOpenFile}
+          />
         ) : (
-          <TraceHelper key={item.id} item={item} onOpenHelper={onOpenHelper} />
+          <TraceHelper
+            key={item.id}
+            item={item}
+            onOpenHelper={onOpenHelper}
+            onOpenFile={onOpenFile}
+          />
         ),
       )}
     </StepGroup>

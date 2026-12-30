@@ -4,10 +4,12 @@ import { ArrowDown, Check, Copy, Undo2 } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatItem, SessionView } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
-import { partsOf } from "../lib/steps";
+import { latestPlan, partsOf, turnFileChanges } from "../lib/steps";
 import type { PromptImage } from "../types";
 import { MarkdownView } from "./MarkdownView";
+import { PlanBar } from "./PlanCard";
 import { StepTitle, TraceTimeline } from "./TraceView";
+import { TurnChangesCard } from "./TurnChangesCard";
 
 export type Own = Extract<ChatItem, { kind: "user" }>;
 /** Something the user said, or everything that Kestrel did until the user said more. */
@@ -32,6 +34,10 @@ export interface ChatViewProps {
   onContinue: () => void;
   onGoBack: (item: Own) => void;
   onOpenHelper?: (helperId: number) => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  onOpenDiff?: () => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
 }
 
 export function ChatView({
@@ -40,6 +46,10 @@ export function ChatView({
   onContinue,
   onGoBack,
   onOpenHelper,
+  onOpenFile,
+  onOpenDiff,
+  canUndo = false,
+  onUndo,
 }: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
@@ -63,20 +73,32 @@ export function ChatView({
   );
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={ref} className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-14">
+      <div
+        ref={ref}
+        className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]"
+      >
         <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
-          {runs.map((run, index) =>
-            run.own ? (
-              <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />
-            ) : (
+          {runs.map((run, index) => {
+            if (run.own) {
+              return <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />;
+            }
+            const runPlan = latestPlan(run.work);
+            const visibleWork = run.work.filter(
+              (item) => !(item.kind === "step" && item.name === "task_plan" && item.status !== "error"),
+            );
+            const edited = turnFileChanges(run.work, workspace);
+            const isLastRun = index === runs.length - 1;
+            return (
               <div key={run.id} className="reply">
-                {partsOf(run.work).map((part) =>
+                {runPlan.length > 0 && <PlanBar steps={runPlan} />}
+                {partsOf(visibleWork).map((part) =>
                   part.kind === "work" ? (
                     <TraceTimeline
                       key={part.id}
                       items={part.items}
                       root={workspace}
                       onOpenHelper={onOpenHelper}
+                      onOpenFile={onOpenFile}
                     />
                   ) : (
                     <Entry
@@ -85,13 +107,24 @@ export function ChatView({
                       running={part.kind === "error" ? running : false}
                       onOpenKeys={onOpenKeys}
                       onContinue={onContinue}
+                      onOpenFile={onOpenFile}
                     />
                   ),
                 )}
-                {index === runs.length - 1 && working}
+                {edited.length > 0 && onOpenFile && onOpenDiff && (
+                  <TurnChangesCard
+                    files={edited}
+                    onOpenFile={(path) => onOpenFile(path)}
+                    onOpenDiff={onOpenDiff}
+                    canUndo={isLastRun && canUndo}
+                    undoDisabled={running}
+                    onUndo={onUndo}
+                  />
+                )}
+                {isLastRun && working}
               </div>
-            ),
-          )}
+            );
+          })}
         </div>
       </div>
       {isAway && (
@@ -211,12 +244,19 @@ interface EntryProps {
   running: boolean;
   onOpenKeys: () => void;
   onContinue: () => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }
 
-const Entry = memo(function Entry({ item, running, onOpenKeys, onContinue }: EntryProps) {
+const Entry = memo(function Entry({
+  item,
+  running,
+  onOpenKeys,
+  onContinue,
+  onOpenFile,
+}: EntryProps) {
   switch (item.kind) {
     case "text":
-      return <Reply text={item.text} open={item.open} />;
+      return <Reply text={item.text} open={item.open} onOpenFile={onOpenFile} />;
     case "note":
       return <p className="text-k-ui text-k-muted whitespace-pre-wrap">{item.text}</p>;
     case "error": {
@@ -254,12 +294,20 @@ function useCopied(): [boolean, (text: string) => void] {
   return [copied, (text) => void navigator.clipboard.writeText(text).then(() => setCopied(true))];
 }
 
-const Reply = memo(function Reply({ text, open }: { text: string; open: boolean }) {
+const Reply = memo(function Reply({
+  text,
+  open,
+  onOpenFile,
+}: {
+  text: string;
+  open: boolean;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+}) {
   const [copied, copy] = useCopied();
 
   return (
     <div className="group">
-      <MarkdownView text={text} streaming={open} />
+      <MarkdownView text={text} streaming={open} onOpenFile={onOpenFile} />
       {!open && (
         <Button
           variant="ghost"

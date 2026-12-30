@@ -9,11 +9,14 @@ import { CodeBlock } from "./CodeBlock";
 export interface FileViewProps {
   workspace: string;
   path: string;
+  /** Optional 1-based line (and range end) to highlight and scroll into view. */
+  line?: number;
+  endLine?: number;
   /** Changes whenever the file may be different. */
   version: string;
 }
 
-export function FileView({ workspace, path, version }: FileViewProps) {
+export function FileView({ workspace, path, line, endLine, version }: FileViewProps) {
   const [file, setFile] = useState<ShownFile | string | null>(null);
   useEffect(() => {
     let isLate = false;
@@ -31,7 +34,7 @@ export function FileView({ workspace, path, version }: FileViewProps) {
         <FilePath path={path} />
       </p>
       {file ? (
-        <Content file={file} path={path} />
+        <Content file={file} path={path} line={line} endLine={endLine} />
       ) : (
         <p className="p-[16px] text-k-ui text-k-muted">Loading…</p>
       )}
@@ -39,7 +42,17 @@ export function FileView({ workspace, path, version }: FileViewProps) {
   );
 }
 
-function Content({ file, path }: { file: ShownFile | string; path: string }) {
+function Content({
+  file,
+  path,
+  line,
+  endLine,
+}: {
+  file: ShownFile | string;
+  path: string;
+  line?: number;
+  endLine?: number;
+}) {
   if (typeof file === "string") {
     return (
       <div className="p-[16px]">
@@ -57,6 +70,7 @@ function Content({ file, path }: { file: ShownFile | string; path: string }) {
           code={file.text}
           lang={langFromPath(path)}
           showLineNumbers
+          highlightLines={line !== undefined ? { start: line, end: endLine } : undefined}
           allowMarkdownPreview
           fill
         />

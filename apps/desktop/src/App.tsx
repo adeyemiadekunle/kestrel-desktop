@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import { ChatView, type Own } from "./components/ChatView";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
+import { MarkdownView } from "./components/MarkdownView";
 import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
 import {
@@ -246,6 +247,14 @@ export function App() {
     changePanel({ type: "open", place, what });
     setPanelOpen(true);
   };
+  const openFileInPanel = useCallback(
+    (path: string, line?: number, endLine?: number) => {
+      if (!place) return;
+      changePanel({ type: "open", place, what: { kind: "file", path, line, endLine } });
+      setPanelOpen(true);
+    },
+    [place],
+  );
   const onPanel = (action: PanelAction) => {
     if (action.type === "close" && strip.tabs.length === 1) setPanelOpen(false);
     changePanel(action);
@@ -798,6 +807,10 @@ export function App() {
                       setSelectedBackground({ kind: "helper", id: helperId });
                       openInPanel({ kind: "backgrounds" });
                     }}
+                    onOpenFile={openFileInPanel}
+                    onOpenDiff={() => openInPanel({ kind: "changes" })}
+                    canUndo={Boolean(details?.canUndo)}
+                    onUndo={() => void undo()}
                   />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
@@ -831,6 +844,9 @@ export function App() {
                       options={question.options}
                       server={question.server ?? undefined}
                       url={question.url ?? undefined}
+                      renderText={(text) => (
+                        <MarkdownView text={text} onOpenFile={openFileInPanel} />
+                      )}
                       onOpenPage={(url) => void attempt(openPage(url))}
                       onAnswer={(answer) => answerQuestion(question.requestId, answer)}
                     />

@@ -131,6 +131,8 @@ export function SidePanel(props: SidePanelProps) {
             key={active.id}
             workspace={place}
             path={active.path}
+            line={active.line}
+            endLine={active.endLine}
             version={`${view.steps} ${view.snapshot.revision}`}
           />
         )}

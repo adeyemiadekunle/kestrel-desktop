@@ -299,3 +299,19 @@ pre:hover > .code-copy,
 .k-tok-heading { color: var(--k-tok-heading); font-weight: 600; }
 .k-tok-add { color: var(--k-good); }
 .k-tok-del { color: var(--k-bad); }
+
+/* Clickable workspace file references inside Markdown inline code */
+.k-prose code.k-file-ref {
+  color: var(--k-slate);
+  cursor: pointer;
+  transition: background var(--k-fast) var(--k-ease), color var(--k-fast) var(--k-ease);
+}
+.k-prose code.k-file-ref:hover {
+  background: color-mix(in srgb, var(--k-slate) 16%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.k-prose code.k-file-ref:focus-visible {
+  outline: 2px solid var(--k-slate);
+  outline-offset: 1px;
+}

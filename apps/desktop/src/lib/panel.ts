@@ -6,7 +6,7 @@
 export type View = "changes" | "files" | "terminal" | "backgrounds" | "new";
 export type Content =
   | { kind: View }
-  | { kind: "file"; path: string }
+  | { kind: "file"; path: string; line?: number; endLine?: number }
   | {
       kind: "page";
       url: string;
@@ -83,7 +83,13 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
       const { what, instead } = action;
       const there = strip.tabs.find((tab) => tab.id !== instead && isSame(tab, what));
       if (there) {
-        const tabs = strip.tabs.filter((tab) => tab.id !== instead);
+        const tabs = strip.tabs
+          .filter((tab) => tab.id !== instead)
+          .map((tab) =>
+            tab.id === there.id && tab.kind === "file" && what.kind === "file"
+              ? { ...tab, line: what.line, endLine: what.endLine }
+              : tab,
+          );
         return put({ tabs, activeId: there.id });
       }
       const tab: Tab = { ...what, id: state.nextId };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "./desk";
-import { countEdit, partsOf, summarize, type Work } from "./steps";
+import { countEdit, latestPlan, partsOf, summarize, turnFileChanges, type Work } from "./steps";
 
 let id = 0;
 const step = (name: string, args: Record<string, unknown> = {}, status: "ok" | "error" | "running" = "ok") =>
@@ -64,5 +64,31 @@ describe("the steps of a reply", () => {
     expect(countEdit("a\na", "a")).toEqual({ added: 0, removed: 1 });
     expect(countEdit("", "a\nb")).toEqual({ added: 2, removed: 0 });
     expect(countEdit("a", "a")).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("extracts latest plan steps from task_plan and exit_plan_mode", () => {
+    const planStep = step("exit_plan_mode", {
+      title: "Add auth",
+      plan: "Details",
+      steps: [
+        { title: "Add middleware", status: "done" },
+        { title: "Add tests", status: "in_progress" },
+      ],
+    });
+    expect(latestPlan([planStep])).toEqual([
+      { title: "Add middleware", status: "done" },
+      { title: "Add tests", status: "in_progress" },
+    ]);
+  });
+
+  it("aggregates edited files per turn across edit_file and write_file", () => {
+    const items: ChatItem[] = [
+      edit("src/app.py", "x = 1", "x = 2\ny = 3"),
+      step("write_file", { path: "cmd/main.go", content: "package main\nfunc main() {}" }),
+    ];
+    expect(turnFileChanges(items)).toEqual([
+      { path: "src/app.py", added: 2, removed: 1 },
+      { path: "cmd/main.go", added: 2, removed: 0 },
+    ]);
   });
 });

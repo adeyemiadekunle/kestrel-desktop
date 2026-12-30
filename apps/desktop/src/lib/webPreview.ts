@@ -75,6 +75,8 @@ interface PreviewState {
   terminalExitListeners: Set<(e: TerminalExitEvent) => void>;
   nextSession: number;
   nextRunId: number;
+  nextQuestionId: number;
+  pendingQuestionSession: Record<number, string>;
 }
 
 const preview: PreviewState = {
@@ -86,6 +88,8 @@ const preview: PreviewState = {
   terminalExitListeners: new Set(),
   nextSession: 1,
   nextRunId: 1,
+  nextQuestionId: 1,
+  pendingQuestionSession: {},
 };
 
 // Seed localStorage with the demo project when running in web preview with no saved projects.
@@ -308,7 +312,7 @@ export const webPreviewApi = {
     _steer: boolean,
   ): Promise<Delivery> => {
     const s = ensureSession(sessionId);
-    if (!s.snapshot.title) s.snapshot.title = text.slice(0, 48);
+    if (!s.snapshot.title) s.snapshot.title = text;
     s.snapshot.running = true;
     s.snapshot.revision += 1;
     s.messages.push({
@@ -509,8 +513,66 @@ export const webPreviewApi = {
         type: "harness",
         sessionId,
         event: {
+          type: "tool_call_requested",
+          id: "call-plan",
+          name: "task_plan",
+          arguments: {
+            steps: [
+              { title: "Inspect package.json and README.md", status: "done" },
+              { title: "Run test suite and sub-agent architecture scan", status: "done" },
+              { title: "Add startup logging note to src/server.ts", status: "in_progress" },
+              { title: "Confirm deployment target with user", status: "pending" },
+            ],
+          },
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
+          type: "tool_call_completed",
+          id: "call-plan",
+          name: "task_plan",
+          is_error: false,
+          duration_ms: 4,
+          preview: "Updated plan (4 steps).",
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
+          type: "tool_call_requested",
+          id: "call-edit",
+          name: "edit_file",
+          arguments: {
+            path: `${DEMO_WORKSPACE}/src/server.ts`,
+            old_string: 'export function startServer(port: number) {\n  console.log(`Listening on http://localhost:${port}`);',
+            new_string:
+              'export function startServer(port: number) {\n  // Ready for local requests\n  console.log(`Listening on http://localhost:${port}`);',
+          },
+        } as HarnessEvent,
+      });
+      DEMO_FILES["src/server.ts"] =
+        'export function startServer(port: number) {\n  // Ready for local requests\n  console.log(`Listening on http://localhost:${port}`);\n  return { port, ok: true };\n}\n';
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
+          type: "tool_call_completed",
+          id: "call-edit",
+          name: "edit_file",
+          is_error: false,
+          duration_ms: 18,
+          preview: "Edited src/server.ts (+1 line)",
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
           type: "text_delta",
-          text: `### Project Overview\n\nI inspected **kestrel-demo** using \`${s.snapshot.model}\`:\n\n| File | Purpose |\n| --- | --- |\n| \`src/index.ts\` | Reads \`PORT\` and boots the server |\n| \`src/server.ts\` | Exports \`startServer(port)\` |\n\n\`\`\`ts\nimport { startServer } from "./server";\n\nconst port = Number(process.env.PORT ?? 3000);\nstartServer(port);\n\`\`\``,
+          text: `### Project Overview\n\nI inspected **kestrel-demo** using \`${s.snapshot.model}\` and updated \`src/server.ts:2\`:\n\n| File | Purpose |\n| --- | --- |\n| \`src/index.ts:3\` | Reads \`PORT\` and boots the server |\n| \`src/server.ts:1-4\` | Exports \`startServer(port)\` |\n\n\`\`\`ts\nimport { startServer } from "./server";\n\nconst port = Number(process.env.PORT ?? 3000);\nstartServer(port);\n\`\`\``,
         } as HarnessEvent,
       });
       s.snapshot.running = false;
@@ -518,6 +580,30 @@ export const webPreviewApi = {
       s.snapshot.usedTokens += 640;
       s.snapshot.revision += 1;
       emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
+
+      // Show a live QuestionCard demo on the first turn so reviewers can inspect and answer it.
+      if (s.snapshot.turnsCompleted === 1) {
+        const requestId = preview.nextQuestionId++;
+        preview.pendingQuestionSession[requestId] = sessionId;
+        emitDesk({
+          type: "asked",
+          approvals: [],
+          questions: [
+            {
+              requestId,
+              sessionId,
+              text: "How should `src/server.ts:1` bind the server host for deployment?",
+              options: [
+                "(Recommended) Bind to 127.0.0.1 locally and 0.0.0.0 in production",
+                "Always bind to 127.0.0.1 (localhost only)",
+                "Make host configurable via HOST env variable",
+              ],
+              server: null,
+              url: null,
+            },
+          ],
+        });
+      }
     }, 250);
     return "started";
   },
@@ -574,7 +660,7 @@ export const webPreviewApi = {
   getInspector: async (): Promise<InspectorSnapshot> => ({
     diff: DEMO_DIFF,
     diffNote: null,
-    canUndo: false,
+    canUndo: true,
     contextParts: [
       { name: "System prompt", tokens: 2100 },
       { name: "Tools", tokens: 1100 },
@@ -667,7 +753,48 @@ export const webPreviewApi = {
   terminalKill: async (): Promise<boolean> => true,
   openInteractions: async (): Promise<OpenInteractions> => ({ approvals: [], questions: [] }),
   answerApproval: async (_requestId: number, _choice: ApprovalChoice, _note?: string): Promise<boolean> => true,
-  answerQuestion: async (): Promise<boolean> => true,
+  answerQuestion: async (requestId: number, answer: string | null): Promise<boolean> => {
+    const sessionId = preview.pendingQuestionSession[requestId];
+    delete preview.pendingQuestionSession[requestId];
+    emitDesk({ type: "answered", requestId });
+    if (sessionId) {
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
+          type: "tool_call_requested",
+          id: `call-plan-done-${requestId}`,
+          name: "task_plan",
+          arguments: {
+            steps: [
+              { title: "Inspect package.json and README.md", status: "done" },
+              { title: "Run test suite and sub-agent architecture scan", status: "done" },
+              { title: "Add startup logging note to src/server.ts", status: "done" },
+              { title: "Confirm deployment target with user", status: "done" },
+            ],
+          },
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: {
+          type: "tool_call_completed",
+          id: `call-plan-done-${requestId}`,
+          name: "task_plan",
+          is_error: false,
+          duration_ms: 3,
+          preview: "All 4 steps completed.",
+        } as HarnessEvent,
+      });
+      emitDesk({
+        type: "note",
+        sessionId,
+        text: answer ? `Answered: ${answer}` : "Skipped question.",
+      });
+    }
+    return true;
+  },
   searchSessions: async (): Promise<FoundInSession[]> => [],
   renewSession: async (sessionId: string): Promise<OpenedSession> => ensureSession(sessionId),
   getSettings: async (): Promise<SettingsView> => ({

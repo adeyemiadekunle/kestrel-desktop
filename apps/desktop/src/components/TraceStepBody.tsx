@@ -1,14 +1,17 @@
 import React, { useMemo } from "react";
 import { highlightCode, langFromPath } from "../lib/highlight";
+import { parsePlanSteps } from "../lib/steps";
 import { AnsiOutput } from "./AnsiOutput";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownView } from "./MarkdownView";
+import { PlanChecklist } from "./PlanCard";
 
 export interface TraceStepBodyProps {
   name: string;
   args: Record<string, unknown>;
   output: string;
   status: "running" | "ok" | "error";
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }
 
 const SHELL_TOOLS = new Set(["bash", "task_start", "task_output", "check_edits"]);
@@ -19,11 +22,20 @@ const MARKDOWN_OUTPUT_TOOLS = new Set(["plan", "task_plan", "subagent", "subagen
  * Reusable smart Input / Output renderer for tool execution traces.
  * Used across ChatView steps and Backgrounds sub-agent trace details.
  */
-export function TraceStepBody({ name, args, output, status }: TraceStepBodyProps) {
+export function TraceStepBody({ name, args, output, status, onOpenFile }: TraceStepBodyProps) {
   const path = typeof args.path === "string" ? args.path : undefined;
   const lang = langFromPath(path);
   const [before, after] = [args.old_string, args.new_string];
   const isEdit = typeof before === "string" && typeof after === "string" && status !== "error";
+
+  const planSteps = useMemo(() => (name === "task_plan" ? parsePlanSteps(args) : []), [name, args]);
+  if (planSteps.length > 0) {
+    return (
+      <div className="mt-1.5 rounded-k-md border border-k-border bg-k-code px-3.5 py-2.5">
+        <PlanChecklist steps={planSteps} />
+      </div>
+    );
+  }
 
   const inputBlock = useMemo(() => {
     if (typeof args.command === "string") {
@@ -60,7 +72,7 @@ export function TraceStepBody({ name, args, output, status }: TraceStepBodyProps
       {inputBlock &&
         (inputBlock.lang === "markdown" ? (
           <div className="rounded-k-md border border-k-border bg-k-code px-3 py-2 text-k-ui">
-            <MarkdownView text={inputBlock.code} />
+            <MarkdownView text={inputBlock.code} onOpenFile={onOpenFile} />
           </div>
         ) : (
           <CodeBlock code={inputBlock.code} lang={inputBlock.lang} label={inputBlock.label} />
@@ -86,7 +98,7 @@ export function TraceStepBody({ name, args, output, status }: TraceStepBodyProps
           </div>
         ) : MARKDOWN_OUTPUT_TOOLS.has(name) ? (
           <div className="k-scroll can-select max-h-80 overflow-auto rounded-k-md border border-k-border bg-k-code px-3.5 py-2.5">
-            <MarkdownView text={output} />
+            <MarkdownView text={output} onOpenFile={onOpenFile} />
           </div>
         ) : isJsonOutput ? (
           <CodeBlock code={formatJson(trimmedOut)} lang="json" label="Output" />
