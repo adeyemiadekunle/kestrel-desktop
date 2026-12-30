@@ -4,8 +4,9 @@ import { ArrowDown, Check, Copy, Undo2 } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatItem, SessionView } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
-import { latestPlan, partsOf, turnFileChanges } from "../lib/steps";
+import { answeredQuestions, latestPlan, partsOf, turnFileChanges } from "../lib/steps";
 import type { PromptImage } from "../types";
+import { AnsweredQuestionsCard } from "./AnsweredQuestionsCard";
 import { MarkdownView } from "./MarkdownView";
 import { PlanBar } from "./PlanCard";
 import { StepTitle, TraceTimeline } from "./TraceView";
@@ -83,8 +84,14 @@ export function ChatView({
               return <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />;
             }
             const runPlan = latestPlan(run.work);
+            const runAnswers = answeredQuestions(run.work);
             const visibleWork = run.work.filter(
-              (item) => !(item.kind === "step" && item.name === "task_plan" && item.status !== "error"),
+              (item) =>
+                !(
+                  item.kind === "step" &&
+                  (item.name === "task_plan" || (item.name === "ask_user" && item.status === "ok")) &&
+                  item.status !== "error"
+                ),
             );
             const edited = turnFileChanges(run.work, workspace);
             const isLastRun = index === runs.length - 1;
@@ -110,6 +117,9 @@ export function ChatView({
                       onOpenFile={onOpenFile}
                     />
                   ),
+                )}
+                {runAnswers.length > 0 && (
+                  <AnsweredQuestionsCard items={runAnswers} onOpenFile={onOpenFile} />
                 )}
                 {edited.length > 0 && onOpenFile && onOpenDiff && (
                   <TurnChangesCard

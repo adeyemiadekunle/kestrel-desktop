@@ -9,6 +9,8 @@ export interface QuestionCardProps {
   server?: string;
   /** A page that the question is about, such as one to sign in on. */
   url?: string;
+  /** Optional step progress for multi-question sequences (e.g. 1 of 3). */
+  step?: { current: number; total: number };
   /** Opens that page. It happens with the first option. */
   onOpenPage?: (url: string) => void;
   onAnswer: (answer: string | null) => void;
@@ -18,6 +20,7 @@ export interface QuestionCardProps {
 }
 
 const RECOMMENDED_PREFIX = /^\(recommended\)\s*/i;
+const STEP_PREFIX = /^\[(\d+)\/(\d+)\]\s*/;
 
 function splitOption(option: string): { label: string; recommended: boolean } {
   if (RECOMMENDED_PREFIX.test(option)) {
@@ -26,20 +29,39 @@ function splitOption(option: string): { label: string; recommended: boolean } {
   return { label: option, recommended: false };
 }
 
+function splitStepPrefix(
+  raw: string,
+  explicit?: { current: number; total: number },
+): { body: string; step?: { current: number; total: number } } {
+  const m = raw.match(STEP_PREFIX);
+  if (!m) return { body: raw, step: explicit };
+  const current = Number.parseInt(m[1], 10);
+  const total = Number.parseInt(m[2], 10);
+  if (current >= 1 && total >= current) {
+    return {
+      body: raw.slice(m[0].length),
+      step: explicit ?? { current, total },
+    };
+  }
+  return { body: raw, step: explicit };
+}
+
 export function QuestionCard({
   text,
   options,
   server,
   url,
+  step: explicitStep,
   onOpenPage,
   onAnswer,
   renderText,
   disabled,
 }: QuestionCardProps) {
   const [own, setOwn] = useState("");
+  const { body, step } = splitStepPrefix(text, explicitStep);
   const choose = (option: string, index: number) => {
     if (url && index === 0) onOpenPage?.(url);
-    onAnswer(option);
+    onAnswer(splitOption(option).label);
   };
 
   // Number keys (1–9) pick options quickly when the user is not typing in an input.
@@ -77,6 +99,11 @@ export function QuestionCard({
         <h3 className="k-ask-title">
           <span className="k-dot" />
           {server ? `The MCP server ${server} asks` : "Kestrel asks"}
+          {step && step.total > 1 && (
+            <Badge>
+              {step.current} / {step.total}
+            </Badge>
+          )}
         </h3>
         {!url && (
           <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(null)}>
@@ -85,9 +112,9 @@ export function QuestionCard({
         )}
       </div>
       {renderText ? (
-        <div className="k-ask-text">{renderText(text)}</div>
+        <div className="k-ask-text">{renderText(body)}</div>
       ) : (
-        <p className="k-ask-text">{text}</p>
+        <p className="k-ask-text">{body}</p>
       )}
       {url && <pre className="k-ask-what">{url}</pre>}
       {options.length > 0 && (

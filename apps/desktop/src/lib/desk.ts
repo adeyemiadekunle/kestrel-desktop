@@ -667,6 +667,7 @@ const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> 
   subagents_parallel: ["Asking several helpers", "Asked several helpers", null, "helper"],
   task_plan: ["Planning", "Planned the work", null, "plan"],
   plan: ["Planning", "Planned the work", null, "plan"],
+  ask_user: ["Asking you", "Asked you", "question", "other"],
   skill_load: ["Loading the skill", "Loaded the skill", "name", "other"],
   skill_list: ["Looking for a skill", "Looked for a skill", null, "other"],
   memory_save: ["Remembering", "Remembered", "content", "other"],
@@ -674,7 +675,7 @@ const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> 
   memory_delete: ["Forgetting something", "Forgot something", null, "other"],
   check_edits: ["Checking the changes", "The checks of the project fail", null, "other"],
 };
-const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search"]);
+const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search", "ask_user"]);
 
 /** Says what a step does in words. `root` is left out of paths. */
 export function describeStep(

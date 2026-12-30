@@ -66,6 +66,16 @@ index 1234567..89abcdef 100644
  }
 `;
 
+interface PendingPreviewQuestion {
+  sessionId: string;
+  question: string;
+  followUp?: {
+    text: string;
+    question: string;
+    options: string[];
+  };
+}
+
 interface PreviewState {
   connectedProviders: Set<string>;
   defaultModel: string;
@@ -76,7 +86,7 @@ interface PreviewState {
   nextSession: number;
   nextRunId: number;
   nextQuestionId: number;
-  pendingQuestionSession: Record<number, string>;
+  pendingQuestions: Record<number, PendingPreviewQuestion>;
 }
 
 const preview: PreviewState = {
@@ -89,7 +99,7 @@ const preview: PreviewState = {
   nextSession: 1,
   nextRunId: 1,
   nextQuestionId: 1,
-  pendingQuestionSession: {},
+  pendingQuestions: {},
 };
 
 // Seed localStorage with the demo project when running in web preview with no saved projects.
@@ -581,10 +591,24 @@ export const webPreviewApi = {
       s.snapshot.revision += 1;
       emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
 
-      // Show a live QuestionCard demo on the first turn so reviewers can inspect and answer it.
+      // Show a live 2-question interview demo on the first turn so reviewers can test sequential Q&A.
       if (s.snapshot.turnsCompleted === 1) {
         const requestId = preview.nextQuestionId++;
-        preview.pendingQuestionSession[requestId] = sessionId;
+        const q1 = "How should `src/server.ts:1` bind the server host for deployment?";
+        const q2 = "How should startup logs be formatted in production?";
+        preview.pendingQuestions[requestId] = {
+          sessionId,
+          question: q1,
+          followUp: {
+            text: `[2/2] ${q2}`,
+            question: q2,
+            options: [
+              "(Recommended) Structured JSON logs",
+              "Human-readable plain text logs",
+              "Log only warnings and errors",
+            ],
+          },
+        };
         emitDesk({
           type: "asked",
           approvals: [],
@@ -592,7 +616,7 @@ export const webPreviewApi = {
             {
               requestId,
               sessionId,
-              text: "How should `src/server.ts:1` bind the server host for deployment?",
+              text: `[1/2] ${q1}`,
               options: [
                 "(Recommended) Bind to 127.0.0.1 locally and 0.0.0.0 in production",
                 "Always bind to 127.0.0.1 (localhost only)",
@@ -705,9 +729,7 @@ export const webPreviewApi = {
     return { kind: "text", text };
   },
   terminalShells: async (): Promise<TerminalShell[]> => [
-    { id: "powershell", label: "PowerShell" },
-    { id: "bash", label: "Git Bash" },
-    { id: "cmd", label: "Command Prompt" },
+    { id: "bash", label: "Bash" },
   ],
   terminalRun: async (
     terminalId: string,
@@ -754,25 +776,23 @@ export const webPreviewApi = {
   openInteractions: async (): Promise<OpenInteractions> => ({ approvals: [], questions: [] }),
   answerApproval: async (_requestId: number, _choice: ApprovalChoice, _note?: string): Promise<boolean> => true,
   answerQuestion: async (requestId: number, answer: string | null): Promise<boolean> => {
-    const sessionId = preview.pendingQuestionSession[requestId];
-    delete preview.pendingQuestionSession[requestId];
+    const pending = preview.pendingQuestions[requestId];
+    delete preview.pendingQuestions[requestId];
     emitDesk({ type: "answered", requestId });
-    if (sessionId) {
+    if (pending) {
+      const { sessionId, question, followUp } = pending;
+      const callId = `call-ask-${requestId}`;
+      const formatted = answer
+        ? `Question: ${question}\nThe user answered: ${answer}`
+        : `Question: ${question}\nThe user gave no answer.`;
       emitDesk({
         type: "harness",
         sessionId,
         event: {
           type: "tool_call_requested",
-          id: `call-plan-done-${requestId}`,
-          name: "task_plan",
-          arguments: {
-            steps: [
-              { title: "Inspect package.json and README.md", status: "done" },
-              { title: "Run test suite and sub-agent architecture scan", status: "done" },
-              { title: "Add startup logging note to src/server.ts", status: "done" },
-              { title: "Confirm deployment target with user", status: "done" },
-            ],
-          },
+          id: callId,
+          name: "ask_user",
+          arguments: { question },
         } as HarnessEvent,
       });
       emitDesk({
@@ -780,18 +800,65 @@ export const webPreviewApi = {
         sessionId,
         event: {
           type: "tool_call_completed",
-          id: `call-plan-done-${requestId}`,
-          name: "task_plan",
+          id: callId,
+          name: "ask_user",
           is_error: false,
-          duration_ms: 3,
-          preview: "All 4 steps completed.",
+          duration_ms: 4,
+          preview: formatted,
         } as HarnessEvent,
       });
-      emitDesk({
-        type: "note",
-        sessionId,
-        text: answer ? `Answered: ${answer}` : "Skipped question.",
-      });
+
+      if (followUp) {
+        const nextId = preview.nextQuestionId++;
+        preview.pendingQuestions[nextId] = {
+          sessionId,
+          question: followUp.question,
+        };
+        emitDesk({
+          type: "asked",
+          approvals: [],
+          questions: [
+            {
+              requestId: nextId,
+              sessionId,
+              text: followUp.text,
+              options: followUp.options,
+              server: null,
+              url: null,
+            },
+          ],
+        });
+      } else {
+        emitDesk({
+          type: "harness",
+          sessionId,
+          event: {
+            type: "tool_call_requested",
+            id: `call-plan-done-${requestId}`,
+            name: "task_plan",
+            arguments: {
+              steps: [
+                { title: "Inspect package.json and README.md", status: "done" },
+                { title: "Run test suite and sub-agent architecture scan", status: "done" },
+                { title: "Add startup logging note to src/server.ts", status: "done" },
+                { title: "Confirm deployment target with user", status: "done" },
+              ],
+            },
+          } as HarnessEvent,
+        });
+        emitDesk({
+          type: "harness",
+          sessionId,
+          event: {
+            type: "tool_call_completed",
+            id: `call-plan-done-${requestId}`,
+            name: "task_plan",
+            is_error: false,
+            duration_ms: 3,
+            preview: "All 4 steps completed.",
+          } as HarnessEvent,
+        });
+      }
     }
     return true;
   },

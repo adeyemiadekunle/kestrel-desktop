@@ -1,11 +1,10 @@
-import { Button, IconButton, Select } from "@kestrel-code/ui/react";
-import { Globe, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react";
+import { Button } from "@kestrel-code/ui/react";
+import { Globe } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import { api } from "../lib/tauri";
 import { shortCwd, type TerminalAction, type TerminalEntry, type WorkspaceTerminal } from "../lib/terminal";
-import type { TerminalShell } from "../types";
 import { AnsiOutput } from "./AnsiOutput";
 
 export interface TerminalViewProps {
@@ -16,8 +15,6 @@ export interface TerminalViewProps {
 }
 
 export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: TerminalViewProps) {
-  const [shells, setShells] = useState<TerminalShell[]>([]);
-  const [shellId, setShellId] = useState<string>("");
   const [input, setInput] = useState("");
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
   const [savedDraft, setSavedDraft] = useState("");
@@ -29,21 +26,6 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
 
   const isRunning = terminal.activeRunId !== null;
   const cwdLabel = shortCwd(workspace, terminal.cwd);
-
-  useEffect(() => {
-    let cancelled = false;
-    api.terminalShells().then(
-      (list) => {
-        if (cancelled) return;
-        setShells(list);
-        if (list.length > 0) setShellId((prev) => prev || list[0].id);
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -71,13 +53,7 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
     setHistoryIdx(null);
     follows.current = true;
     try {
-      const res = await api.terminalRun(
-        workspace,
-        workspace,
-        terminal.cwd,
-        cmd,
-        shellId || null,
-      );
+      const res = await api.terminalRun(workspace, workspace, terminal.cwd, cmd, "bash");
       onDispatch({
         type: "started",
         terminalId: workspace,
@@ -167,42 +143,6 @@ export function TerminalView({ workspace, terminal, onDispatch, onOpenPage }: Te
 
   return (
     <div className="flex h-full flex-col bg-k-surface">
-      <div className="k-pane-head gap-2 px-3!">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5" title={terminal.cwd}>
-          <TerminalIcon size={13} className="shrink-0 text-k-muted" />
-          <span className="truncate font-mono text-k-small text-k-muted">{cwdLabel}</span>
-          {isRunning && (
-            <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-k-accent"
-              title="Command running"
-            />
-          )}
-        </div>
-        {shells.length > 1 && (
-          <Select
-            label="Shell"
-            size="sm"
-            variant="ghost"
-            value={shellId}
-            options={shells.map((s) => ({ value: s.id, label: s.label }))}
-            onChange={setShellId}
-          />
-        )}
-        {isRunning && (
-          <Button size="sm" variant="secondary" onClick={() => void stop()} title="Stop (Ctrl+C)">
-            <Square size={10} fill="currentColor" />
-            Stop
-          </Button>
-        )}
-        <IconButton
-          label="Clear terminal (Ctrl+L)"
-          disabled={terminal.entries.length === 0}
-          onClick={() => onDispatch({ type: "clear", terminalId: workspace })}
-        >
-          <Trash2 size={13} />
-        </IconButton>
-      </div>
-
       <div
         ref={outputRef}
         className="k-scroll can-select min-h-0 flex-1 cursor-text overflow-y-auto bg-k-code/35 px-3 py-2.5 font-mono text-[12px] leading-[1.55]"
@@ -270,31 +210,10 @@ function EntryBlock({
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="min-w-0 flex-1 break-all">
-          <span className="text-k-subtle">{dirLabel} </span>
-          <span className="text-k-accent">$</span>{" "}
-          <span className="font-semibold text-k-text">{entry.command}</span>
-        </div>
-        <span
-          className={`shrink-0 text-[11px] tabular-nums ${
-            entry.running
-              ? "text-k-accent"
-              : entry.stopped
-                ? "text-k-warn"
-                : entry.exitCode === 0 || entry.exitCode === null
-                  ? "text-k-subtle"
-                  : "text-k-bad"
-          }`}
-        >
-          {entry.running
-            ? "running"
-            : entry.stopped
-              ? "stopped"
-              : entry.exitCode !== null && entry.exitCode !== 0
-                ? `exit ${entry.exitCode}`
-                : ""}
-        </span>
+      <div className="min-w-0 break-all">
+        <span className="text-k-subtle">{dirLabel} </span>
+        <span className="text-k-accent">$</span>{" "}
+        <span className="font-semibold text-k-text">{entry.command}</span>
       </div>
       {served.length > 0 && (
         <div className="flex flex-wrap gap-1.5 py-1 font-sans">

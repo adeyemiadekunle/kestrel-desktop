@@ -70,6 +70,12 @@ impl TerminalManager {
         #[cfg(windows)]
         {
             let mut shells = Vec::new();
+            if find_windows_bash().is_some() || kestrel::process::shell().is_ok() {
+                shells.push(TerminalShell {
+                    id: "bash".into(),
+                    label: "Bash".into(),
+                });
+            }
             if find_on_path("pwsh.exe").is_some() {
                 shells.push(TerminalShell {
                     id: "pwsh".into(),
@@ -80,12 +86,6 @@ impl TerminalManager {
                 id: "powershell".into(),
                 label: "PowerShell".into(),
             });
-            if kestrel::process::shell().is_ok() {
-                shells.push(TerminalShell {
-                    id: "bash".into(),
-                    label: "Git Bash".into(),
-                });
-            }
             shells.push(TerminalShell {
                 id: "cmd".into(),
                 label: "Command Prompt".into(),
@@ -94,17 +94,9 @@ impl TerminalManager {
         }
         #[cfg(not(windows))]
         {
-            let default = std::env::var("SHELL")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "/bin/sh".into());
-            let name = Path::new(&default)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("sh");
             vec![TerminalShell {
-                id: "default".into(),
-                label: name.to_string(),
+                id: "bash".into(),
+                label: "bash".into(),
             }]
         }
     }
@@ -332,15 +324,10 @@ fn canonical_dir(path: &Path) -> Result<PathBuf> {
 fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Command> {
     #[cfg(windows)]
     {
-        match shell_choice.unwrap_or("powershell") {
+        match shell_choice.unwrap_or("bash") {
             "cmd" => {
                 let mut cmd = Command::new("cmd.exe");
                 cmd.args(["/C", command]);
-                Ok(cmd)
-            }
-            "bash" => {
-                let mut cmd = kestrel::process::shell()?;
-                cmd.args(["-c", command]);
                 Ok(cmd)
             }
             "pwsh" => {
@@ -348,19 +335,42 @@ fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Comm
                 cmd.args(["-NoLogo", "-NoProfile", "-Command", command]);
                 Ok(cmd)
             }
-            _ => {
+            "powershell" => {
                 let mut cmd = Command::new("powershell.exe");
                 cmd.args(["-NoLogo", "-NoProfile", "-Command", command]);
                 Ok(cmd)
+            }
+            _ => {
+                if let Some(bash) = find_windows_bash() {
+                    let mut cmd = Command::new(bash);
+                    cmd.args(["-c", command]);
+                    Ok(cmd)
+                } else if let Ok(mut cmd) = kestrel::process::shell() {
+                    cmd.args(["-c", command]);
+                    Ok(cmd)
+                } else if find_on_path("pwsh.exe").is_some() {
+                    let mut cmd = Command::new("pwsh.exe");
+                    cmd.args(["-NoLogo", "-NoProfile", "-Command", command]);
+                    Ok(cmd)
+                } else {
+                    let mut cmd = Command::new("powershell.exe");
+                    cmd.args(["-NoLogo", "-NoProfile", "-Command", command]);
+                    Ok(cmd)
+                }
             }
         }
     }
     #[cfg(not(windows))]
     {
         let _ = shell_choice;
-        let shell = std::env::var_os("SHELL")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/bin/sh".into());
+        let shell = find_on_path("bash")
+            .or_else(|| Path::new("/bin/bash").is_file().then(|| PathBuf::from("/bin/bash")))
+            .or_else(|| {
+                std::env::var_os("SHELL")
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
         let mut cmd = Command::new(shell);
         cmd.args(["-c", command]);
         Ok(cmd)
@@ -408,11 +418,28 @@ fn kill_process_tree(pid: u32) {
     }
 }
 
-#[cfg(windows)]
 fn find_on_path(binary: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(binary))
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(windows)]
+fn find_windows_bash() -> Option<PathBuf> {
+    if let Some(found) = find_on_path("bash.exe") {
+        return Some(found);
+    }
+    ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .flat_map(|dir| {
+            [
+                dir.join("Git/bin/bash.exe"),
+                dir.join("Programs/Git/bin/bash.exe"),
+            ]
+        })
         .find(|candidate| candidate.is_file())
 }
 

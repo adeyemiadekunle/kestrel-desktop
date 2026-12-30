@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "./desk";
-import { countEdit, latestPlan, partsOf, summarize, turnFileChanges, type Work } from "./steps";
+import {
+  answeredQuestions,
+  countEdit,
+  latestPlan,
+  partsOf,
+  summarize,
+  turnFileChanges,
+  type Work,
+} from "./steps";
 
 let id = 0;
 const step = (name: string, args: Record<string, unknown> = {}, status: "ok" | "error" | "running" = "ok") =>
@@ -89,6 +97,33 @@ describe("the steps of a reply", () => {
     expect(turnFileChanges(items)).toEqual([
       { path: "src/app.py", added: 2, removed: 1 },
       { path: "cmd/main.go", added: 2, removed: 0 },
+    ]);
+  });
+
+  it("extracts answered single and multi-question Q&A pairs from ask_user steps", () => {
+    const single: ChatItem = {
+      id: ++id,
+      kind: "step",
+      callId: "q1",
+      name: "ask_user",
+      args: { question: "Host binding?" },
+      status: "ok",
+      output: "Question: Host binding?\nThe user answered: Bind to 127.0.0.1 locally",
+    };
+    const multi: ChatItem = {
+      id: ++id,
+      kind: "step",
+      callId: "q2",
+      name: "ask_user",
+      args: {},
+      status: "ok",
+      output:
+        "1. Question: Database?\n   The user answered: PostgreSQL\n2. Question: Cache?\n   The user gave no answer.",
+    };
+    expect(answeredQuestions([single, multi])).toEqual([
+      { question: "Host binding?", answer: "Bind to 127.0.0.1 locally" },
+      { question: "Database?", answer: "PostgreSQL" },
+      { question: "Cache?", answer: null },
     ]);
   });
 });

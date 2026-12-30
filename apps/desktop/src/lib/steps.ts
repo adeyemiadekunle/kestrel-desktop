@@ -214,3 +214,53 @@ export function latestPlan(items: ChatItem[]): PlanStep[] {
   }
   return [];
 }
+
+export interface AnsweredQuestion {
+  question: string;
+  answer: string | null;
+}
+
+/** Extracts answered `ask_user` question/answer pairs from a turn's completed tool steps. */
+export function answeredQuestions(items: ChatItem[]): AnsweredQuestion[] {
+  const out: AnsweredQuestion[] = [];
+  for (const item of items) {
+    if (item.kind !== "step" || item.name !== "ask_user" || item.status !== "ok") continue;
+    const rawOut = item.output ?? "";
+    const parsedFromOut = parseQaOutput(rawOut);
+    if (parsedFromOut.length > 0) {
+      out.push(...parsedFromOut);
+      continue;
+    }
+    const q = typeof item.args.question === "string" ? item.args.question.trim() : "";
+    if (!q) continue;
+    const ansMatch = rawOut.match(/The user answered:\s*(.+)/);
+    out.push({ question: q, answer: ansMatch ? ansMatch[1].trim() : null });
+  }
+  return out;
+}
+
+function parseQaOutput(output: string): AnsweredQuestion[] {
+  const lines = output.split(/\r?\n/);
+  const pairs: AnsweredQuestion[] = [];
+  let currentQ: string | null = null;
+  for (const line of lines) {
+    const qMatch = line.match(/^\s*(?:\d+\.\s*)?Question:\s*(.+)$/);
+    if (qMatch) {
+      currentQ = qMatch[1].trim();
+      continue;
+    }
+    if (currentQ !== null) {
+      const aMatch = line.match(/^\s*The user answered:\s*(.+)$/);
+      if (aMatch) {
+        pairs.push({ question: currentQ, answer: aMatch[1].trim() });
+        currentQ = null;
+        continue;
+      }
+      if (/The user gave no answer/i.test(line)) {
+        pairs.push({ question: currentQ, answer: null });
+        currentQ = null;
+      }
+    }
+  }
+  return pairs;
+}
