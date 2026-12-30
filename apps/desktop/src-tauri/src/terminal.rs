@@ -189,8 +189,10 @@ impl TerminalManager {
             );
         }
 
-        let out_handle = spawn_pipe_reader(stdout, app.clone(), terminal_id.clone(), run_id, "stdout");
-        let err_handle = spawn_pipe_reader(stderr, app.clone(), terminal_id.clone(), run_id, "stderr");
+        let out_handle =
+            spawn_pipe_reader(stdout, app.clone(), terminal_id.clone(), run_id, "stdout");
+        let err_handle =
+            spawn_pipe_reader(stderr, app.clone(), terminal_id.clone(), run_id, "stderr");
 
         let running_map = self.running.clone();
         let cwd_text = current_dir.to_string_lossy().into_owned();
@@ -207,7 +209,10 @@ impl TerminalManager {
             }
             {
                 let mut map = running_map.lock().unwrap_or_else(|e| e.into_inner());
-                if map.get(&tid_done).is_some_and(|entry| entry.run_id == run_id) {
+                if map
+                    .get(&tid_done)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     map.remove(&tid_done);
                 }
             }
@@ -364,7 +369,11 @@ fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Comm
     {
         let _ = shell_choice;
         let shell = find_on_path("bash")
-            .or_else(|| Path::new("/bin/bash").is_file().then(|| PathBuf::from("/bin/bash")))
+            .or_else(|| {
+                Path::new("/bin/bash")
+                    .is_file()
+                    .then(|| PathBuf::from("/bin/bash"))
+            })
             .or_else(|| {
                 std::env::var_os("SHELL")
                     .filter(|s| !s.is_empty())
@@ -525,7 +534,10 @@ mod tests {
         let root = canonical_dir(dir.path()).unwrap();
         let sub_canon = canonical_dir(&sub).unwrap();
 
-        assert_eq!(resolve_cd_target(&root, &root, "nested").unwrap(), sub_canon);
+        assert_eq!(
+            resolve_cd_target(&root, &root, "nested").unwrap(),
+            sub_canon
+        );
         assert_eq!(resolve_cd_target(&root, &sub_canon, "..").unwrap(), root);
         assert_eq!(resolve_cd_target(&root, &sub_canon, "").unwrap(), root);
         assert!(resolve_cd_target(&root, &root, "missing-folder").is_err());
