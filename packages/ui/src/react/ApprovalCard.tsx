@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
 import { Badge } from "./Badge.js";
-import { Button } from "./Button.js";
+import { ChoicePromptCard, type ChoicePromptOption } from "./ChoicePromptCard.js";
 
 export type ApprovalChoice = "allow_once" | "always_session" | "always_save" | "deny";
 
@@ -31,24 +31,38 @@ export function ApprovalCard({
   targetPath,
   disabled,
 }: ApprovalCardProps) {
-  const [note, setNote] = useState("");
-  const submitNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = note.trim();
-    if (!trimmed) return;
-    onDecide("deny", trimmed);
-  };
   const riskTone = risk === "high" ? "bad" : risk === "medium" ? "warn" : "neutral";
   const hasMeta = Boolean(risk || usesNetwork || targetPath);
+
+  const options: ChoicePromptOption[] = [
+    { id: "allow_once", label: "Yes, allow this time" },
+    {
+      id: "always_session",
+      label: (
+        <>
+          Yes, and always allow <strong>{alwaysLabel}</strong> in this session
+        </>
+      ),
+    },
+  ];
+  if (saveLabel) {
+    options.push({
+      id: "always_save",
+      label: (
+        <>
+          Yes, and always allow <strong>{saveLabel}</strong>
+        </>
+      ),
+    });
+  }
+
   return (
-    <section className="k-ask" aria-label="Kestrel asks for your approval">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <h3 className="k-ask-title">
-          <span className="k-dot" />
-          May Kestrel do this?
-        </h3>
-        {hasMeta && (
-          <div className="flex flex-wrap items-center gap-1">
+    <ChoicePromptCard
+      ariaLabel="Kestrel asks for your approval"
+      title="May Kestrel do this?"
+      meta={
+        hasMeta ? (
+          <>
             {risk && (
               <Badge tone={riskTone}>
                 {risk === "high" ? "High risk" : risk === "medium" ? "Medium risk" : "Low risk"}
@@ -56,55 +70,21 @@ export function ApprovalCard({
             )}
             {usesNetwork && <Badge tone="signal">Network</Badge>}
             {targetPath && <Badge tone="slate">{targetPath}</Badge>}
-          </div>
-        )}
-      </div>
-      <pre className="k-ask-what k-scroll" tabIndex={0}>
-        {actionSummary}
-      </pre>
-      <div className="k-ask-actions">
-        <Button variant="primary" disabled={disabled} onClick={() => onDecide("allow_once")}>
-          Allow once
-        </Button>
-        <Button disabled={disabled} onClick={() => onDecide("deny")}>
-          Deny
-        </Button>
-      </div>
-      <form className="k-ask-note" onSubmit={submitNote}>
-        <input
-          className="k-field"
-          type="text"
-          disabled={disabled}
-          aria-label="Say no and tell Kestrel what to do instead"
-          placeholder="Or say no and what to do instead…"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <Button type="submit" size="sm" disabled={disabled || note.trim() === ""}>
-          Deny &amp; tell
-        </Button>
-      </form>
-      <div className="k-ask-actions k-ask-more">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onDecide("always_session")}
-          title="Until this session is closed"
-        >
-          Allow {alwaysLabel} in this session
-        </Button>
-        {saveLabel && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            onClick={() => onDecide("always_save")}
-          >
-            Always allow {saveLabel}
-          </Button>
-        )}
-      </div>
-    </section>
+          </>
+        ) : undefined
+      }
+      detail={actionSummary}
+      options={options}
+      customRow={{
+        prefix: "No",
+        placeholder: "(tell Kestrel what to do instead)",
+        ariaLabel: "Say no and tell Kestrel what to do instead",
+        allowEmpty: true,
+      }}
+      onSelectOption={(id) => onDecide(id as ApprovalChoice)}
+      onSubmitCustom={(note) => onDecide("deny", note || undefined)}
+      onSkip={() => onDecide("deny")}
+      disabled={disabled}
+    />
   );
 }
