@@ -70,17 +70,6 @@ export function FirstMessage({ project }: { project: string }) {
       <h2 className="text-k-hero leading-tight font-semibold tracking-[-0.025em] text-balance">
         What should change in {project}?
       </h2>
-      <p className="max-w-[46ch] text-k-ui text-k-muted">
-        Type{" "}
-        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
-          /
-        </kbd>{" "}
-        for commands,{" "}
-        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
-          @
-        </kbd>{" "}
-        to mention files, or drop screenshots directly below.
-      </p>
     </div>
   );
 }

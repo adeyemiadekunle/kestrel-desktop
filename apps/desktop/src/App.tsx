@@ -22,6 +22,7 @@ import {
   SessionMenu,
 } from "./components/SessionMenu";
 import { SidePanel } from "./components/SidePanel";
+import type { SelectedBackground } from "./components/Inspector";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar, SidebarButton } from "./components/Sidebar";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
@@ -32,9 +33,11 @@ import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownComm
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
 import { loadProjects, saveProjects } from "./lib/projects";
+import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
-import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
+import { api, openPage, pickExportFile, pickFolder, subscribeTerminal } from "./lib/tauri";
+import { reduceTerminals, terminalOf } from "./lib/terminal";
 import { useUpdater } from "./lib/updater";
 import { useDesk } from "./lib/useDesk";
 import type {
@@ -66,6 +69,23 @@ export function App() {
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
+  const [selectedBackground, setSelectedBackground] = useState<SelectedBackground>(null);
+  const [terminals, dispatchTerminal] = useReducer(reduceTerminals, {});
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void subscribeTerminal(
+      (event) => dispatchTerminal({ type: "output", event }),
+      (event) => dispatchTerminal({ type: "exit", event }),
+    ).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia("(max-width: 1119px)").matches);
   const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia("(max-width: 1119px)").matches);
   useEffect(() => {
@@ -152,15 +172,47 @@ export function App() {
   );
 
   const [otherModels, setOtherModels] = useState<Record<string, ModelCatalogItem[]>>({});
-  const readModels = useCallback(async () => {
-    const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
-    setProviders(auth);
-    setModels(list);
-    setOtherModels({});
-  }, [activeId]);
+  const autoSelecting = useRef<string | null>(null);
+  const readModels = useCallback(
+    async (preferredProvider?: string) => {
+      const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
+      setProviders(auth);
+      setModels(list);
+      setOtherModels({});
+      // If a provider (such as OpenRouter) was just connected while the active session still
+      // has no model selected, switch immediately to its default model.
+      if (activeId && snapshot?.needsModel && !snapshot.running) {
+        const auto = defaultModelFor(list, preferredProvider);
+        if (auto) {
+          const next = await attempt(api.switchModel(activeId, auto.choice));
+          if (next) dispatch({ type: "snapshot", snapshot: next });
+        }
+      }
+    },
+    [activeId, snapshot?.needsModel, snapshot?.running, attempt, dispatch],
+  );
   useEffect(() => {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
   }, [readModels, dispatch]);
+
+  // Automatically pick the default model from connected providers whenever a session needs one.
+  useEffect(() => {
+    if (!activeId || !snapshot?.needsModel || snapshot.running) {
+      autoSelecting.current = null;
+      return;
+    }
+    const auto = defaultModelFor(models);
+    if (!auto) return;
+    const key = `${activeId}:${auto.choice}`;
+    if (autoSelecting.current === key) return;
+    autoSelecting.current = key;
+    void api.switchModel(activeId, auto.choice).then(
+      (next) => dispatch({ type: "snapshot", snapshot: next }),
+      () => {
+        if (autoSelecting.current === key) autoSelecting.current = null;
+      },
+    );
+  }, [activeId, snapshot?.needsModel, snapshot?.running, models, dispatch]);
 
   // Only once the user looks for a model, as each provider is asked with the key of the user.
   const isChoosing = overlay?.kind === "model";
@@ -224,6 +276,7 @@ export function App() {
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
     t: () => openInPanel({ kind: "new" }),
+    "`": () => openInPanel({ kind: "terminal" }),
     b: () => projects.length > 0 && showSidebar(!sidebarOpen),
     ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
   };
@@ -288,7 +341,9 @@ export function App() {
 
   // Commands in the background. They end by themselves, so they are looked at now and then.
   const tasks = background?.id === activeId ? background.tasks : NO_TASKS;
-  const runningTasks = tasks.filter((task) => task.state === "running").length;
+  const runningHelpers =
+    view?.items.filter((item) => item.kind === "helper" && !item.done).length ?? 0;
+  const runningTasks = tasks.filter((task) => task.state === "running").length + runningHelpers;
   const isBusy = running || runningTasks > 0;
   useEffect(() => {
     if (!activeId) return;
@@ -535,7 +590,7 @@ export function App() {
       case "diff":
         return openInPanel({ kind: "changes" });
       case "tasks":
-        return openInPanel({ kind: "tasks" });
+        return openInPanel({ kind: "backgrounds" });
       case "undo":
         return undo();
       case "redo": {
@@ -739,6 +794,10 @@ export function App() {
                     onOpenKeys={openModels}
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
+                    onOpenHelper={(helperId) => {
+                      setSelectedBackground({ kind: "helper", id: helperId });
+                      openInPanel({ kind: "backgrounds" });
+                    }}
                   />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
@@ -782,6 +841,7 @@ export function App() {
                   view={view}
                   draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
                   commands={commands}
+                  isNew={Boolean(isNew)}
                   onCommand={(command) => void carryOut(command)}
                   cannotSee={model?.supportsVision === false}
                   onDraft={setDraft}
@@ -805,7 +865,7 @@ export function App() {
                   onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
                   onLoadUsage={loadUsage}
                   runningTasks={runningTasks}
-                  onShowTasks={() => openInPanel({ kind: "tasks" })}
+                  onShowTasks={() => openInPanel({ kind: "backgrounds" })}
                   onProblem={(text) => dispatch({ type: "failed", text })}
                 />
                 {isNew && (
@@ -822,7 +882,7 @@ export function App() {
             <>
               {isNarrow && (
                 <div
-                  className="fixed inset-0 z-10 bg-black/35"
+                  className="absolute inset-0 z-10 bg-black/55 backdrop-blur-[1.5px]"
                   aria-hidden="true"
                   onClick={() => setPanelOpen(false)}
                 />
@@ -830,6 +890,10 @@ export function App() {
               <SidePanel
                 strip={strip}
                 onPanel={onPanel}
+                terminal={terminalOf(terminals, snapshot.workspace)}
+                onTerminal={dispatchTerminal}
+                selectedBackground={selectedBackground}
+                onSelectBackground={setSelectedBackground}
                 isCovered={overlay !== null || (state.failures.length > 0 && isNarrow)}
                 onClose={isNarrow ? () => setPanelOpen(false) : undefined}
                 onLookupFiles={lookupFiles}

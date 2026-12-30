@@ -142,7 +142,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 )}
               </div>
             )}
-            {section === "models" && <ModelsPanel {...props} panel={panel} />}
+            {section === "models" && (
+              <ModelsPanel
+                {...props}
+                onConnected={async (provider) => {
+                  await props.onConnected(provider);
+                  await read();
+                }}
+                panel={panel}
+              />
+            )}
             {panel && (
               <div key={`${workspace} ${section}`} className="flex flex-col">
                 {section === "general" && (

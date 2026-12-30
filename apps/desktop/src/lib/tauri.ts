@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Delivery,
+  DirEntry,
   FoundInSession,
   GitHubStatus,
   InspectorSnapshot,
@@ -19,6 +20,10 @@ import type {
   SettingsChange,
   SettingsView,
   ShownFile,
+  TerminalExitEvent,
+  TerminalOutputEvent,
+  TerminalRunResult,
+  TerminalShell,
   UndoneTurn,
   WentBack,
   EarlierMessage,
@@ -28,8 +33,15 @@ import type {
   WorktreeMergeResult,
 } from "../types";
 import type { DeskAction } from "./desk";
+import {
+  DEMO_WORKSPACE,
+  isTauriRuntime,
+  subscribeWebPreview,
+  subscribeWebPreviewTerminal,
+  webPreviewApi,
+} from "./webPreview";
 
-export const api = {
+const nativeApi = {
   openWorkspace: (path: string) => invoke<WorkspaceSummary>("open_workspace", { path }),
   trustWorkspace: (sessionId: string) => invoke<OpenedSession>("trust_workspace", { sessionId }),
   createSession: (workspace: string) => invoke<OpenedSession>("create_session", { workspace }),
@@ -89,8 +101,28 @@ export const api = {
     invoke<ModelCatalogItem[]>("list_models", { sessionId }),
   listFiles: (workspace: string, query: string) =>
     invoke<string[]>("list_workspace_files", { workspace, query }),
+  listDirectory: (workspace: string, dir: string) =>
+    invoke<DirEntry[]>("list_directory", { workspace, dir }),
   readFile: (workspace: string, file: string) =>
     invoke<ShownFile>("read_file", { workspace, file }),
+  terminalShells: () => invoke<TerminalShell[]>("terminal_shells"),
+  terminalRun: (
+    terminalId: string,
+    workspace: string,
+    cwd: string | null,
+    command: string,
+    shell: string | null,
+  ) =>
+    invoke<TerminalRunResult>("terminal_run", {
+      terminalId,
+      workspace,
+      cwd,
+      command,
+      shell,
+    }),
+  terminalInput: (terminalId: string, text: string) =>
+    invoke<boolean>("terminal_input", { terminalId, text }),
+  terminalKill: (terminalId: string) => invoke<boolean>("terminal_kill", { terminalId }),
   openInteractions: () => invoke<OpenInteractions>("open_interactions"),
   answerApproval: (requestId: number, choice: ApprovalChoice, note?: string) =>
     invoke<boolean>("answer_approval", { requestId, choice, note: note ?? null }),
@@ -124,12 +156,23 @@ export const api = {
   githubCancel: () => invoke<void>("github_cancel"),
 };
 
+export const api: typeof nativeApi = new Proxy(nativeApi, {
+  get(target, prop, receiver) {
+    if (!isTauriRuntime() && prop in webPreviewApi) {
+      return Reflect.get(webPreviewApi, prop, webPreviewApi);
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
+
 export async function pickFolder(title = "Open a project folder"): Promise<string | null> {
+  if (!isTauriRuntime()) return DEMO_WORKSPACE;
   const chosen = await open({ directory: true, multiple: false, title });
   return typeof chosen === "string" ? chosen : null;
 }
 
 export function pickExportFile(title: string): Promise<string | null> {
+  if (!isTauriRuntime()) return Promise.resolve(null);
   const name = title.replace(/[^\p{L}\p{N} _-]+/gu, "").trim().slice(0, 60) || "session";
   return save({
     title: "Export this session",
@@ -140,9 +183,14 @@ export function pickExportFile(title: string): Promise<string | null> {
 
 /** Opens a page in the user's browser. */
 export function openPage(url: string): Promise<void> {
-  return /^(https?|mailto):/i.test(url)
-    ? openUrl(url)
-    : Promise.reject(new Error("Only web pages can be opened from here."));
+  if (!/^(https?|mailto):/i.test(url)) {
+    return Promise.reject(new Error("Only web pages can be opened from here."));
+  }
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return Promise.resolve();
+  }
+  return openUrl(url);
 }
 
 /** Events of the backend, and the action that each of them is. */
@@ -180,6 +228,9 @@ const EVENTS: Record<string, (payload: never) => DeskAction> = {
 
 /** Passes the events on, in their order, and returns what ends that. */
 export async function subscribe(take: (action: DeskAction) => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return subscribeWebPreview(take);
+  }
   const ends = await Promise.all(
     Object.entries(EVENTS).map(([name, toAction]) =>
       listen(`kestrel://${name}`, (event) => take(toAction(event.payload as never))),
@@ -187,5 +238,23 @@ export async function subscribe(take: (action: DeskAction) => void): Promise<() 
   );
   return () => {
     for (const end of ends) end();
+  };
+}
+
+/** Subscribes to streamed output and exit events for the built-in terminal. */
+export async function subscribeTerminal(
+  onOutput: (event: TerminalOutputEvent) => void,
+  onExit: (event: TerminalExitEvent) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return subscribeWebPreviewTerminal(onOutput, onExit);
+  }
+  const [unlistenOut, unlistenExit] = await Promise.all([
+    listen<TerminalOutputEvent>("kestrel://terminal-output", (e) => onOutput(e.payload)),
+    listen<TerminalExitEvent>("kestrel://terminal-exit", (e) => onExit(e.payload)),
+  ]);
+  return () => {
+    unlistenOut();
+    unlistenExit();
   };
 }

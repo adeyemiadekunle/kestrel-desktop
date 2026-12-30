@@ -43,6 +43,45 @@ const PROVIDERS: Record<string, Provider> = {
   compatible: { name: "Other server" },
 };
 
+export const OPENROUTER_DEFAULT_MODEL = "openrouter/nvidia/nemotron-3.5-super-vl:free";
+
+/** Default starter model for a provider when the user connects it. */
+export function providerDefaultModel(
+  models: ModelCatalogItem[],
+  provider: string,
+): ModelCatalogItem | null {
+  const ofProvider = models.filter((m) => m.provider === provider);
+  if (provider === "openrouter") {
+    return (
+      ofProvider.find((m) => m.spec === OPENROUTER_DEFAULT_MODEL) ??
+      ofProvider[0] ??
+      null
+    );
+  }
+  return ofProvider[0] ?? null;
+}
+
+/**
+ * Picks the automatic default model to use when a session has no model chosen yet.
+ * Prefers `preferredProvider` (e.g. just connected OpenRouter), otherwise the first ready model.
+ */
+export function defaultModelFor(
+  models: ModelCatalogItem[],
+  preferredProvider?: string,
+): ModelCatalogItem | null {
+  const ready = models.filter((m) => m.hasCredentials);
+  if (ready.length === 0) return null;
+  if (preferredProvider) {
+    const picked = providerDefaultModel(ready, preferredProvider);
+    if (picked) return picked;
+  }
+  const openrouter = providerDefaultModel(ready, "openrouter");
+  if (ready.every((m) => m.provider === "openrouter") && openrouter) {
+    return openrouter;
+  }
+  return ready[0] ?? null;
+}
+
 export function providerOf(id: string): Provider {
   return PROVIDERS[id] ?? { name: id };
 }

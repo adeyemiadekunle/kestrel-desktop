@@ -25,6 +25,8 @@ export interface ComposerProps {
   view: SessionView;
   draft: Draft;
   commands: CommandSummary[];
+  /** True when the session has no messages yet and the composer is centered in the canvas. */
+  isNew?: boolean;
   /** Whether the model is known not to take images. */
   cannotSee: boolean;
   onDraft: (draft: Draft | ((prev: Draft) => Draft)) => void;
@@ -66,6 +68,7 @@ export function Composer(props: ComposerProps) {
     view,
     draft,
     commands,
+    isNew = false,
     cannotSee,
     onDraft,
     hasApproval = false,
@@ -125,7 +128,7 @@ export function Composer(props: ComposerProps) {
     if (!field) return;
     field.style.height = "auto";
     field.style.height = `${field.scrollHeight}px`;
-  }, [draft.text]);
+  }, [draft.text, isNew]);
   useEffect(() => input.current?.focus(), [snapshot.sessionId]);
 
   const write = ([text, at]: [string, number]) => {
@@ -246,7 +249,7 @@ export function Composer(props: ComposerProps) {
   const left = contextLeft(snapshot);
   return (
     <div className="shrink-0 px-6 pb-2">
-      <div className="relative mx-auto max-w-[740px]">
+      <div className={`relative mx-auto ${isNew ? "max-w-[780px]" : "max-w-[740px]"}`}>
         {snapshot.queue.length > 0 && (
           <ul aria-label="Messages for after this turn" className="mb-2 flex flex-col gap-1.5">
             {snapshot.queue.map((message) => (
@@ -329,7 +332,7 @@ export function Composer(props: ComposerProps) {
               {cannotSee && <Badge tone="warn">{modelName(model)} cannot see images</Badge>}
             </div>
           )}
-          <div className="flex items-end gap-1 p-2">
+          <div className={isNew ? "flex flex-col" : "flex items-end gap-1 p-2"}>
             <input
               ref={files}
               type="file"
@@ -342,93 +345,204 @@ export function Composer(props: ComposerProps) {
                 e.target.value = "";
               }}
             />
-            <div ref={add.ref} className="relative">
-              <IconButton label="Add" size="md" {...add.button}>
-                <Plus size={17} />
-              </IconButton>
-              {add.isOpen && (
-                <div className="k-popover bottom-full -left-2 mb-3 w-44" role="menu" onKeyDown={add.move}>
-                  <AddEntry
-                    label="Images"
-                    Icon={ImagePlus}
-                    onChoose={() => {
-                      add.close();
-                      files.current?.click();
-                    }}
-                  />
-                  <AddEntry
-                    label="File"
-                    Icon={AtSign}
-                    onChoose={() => {
-                      add.close();
-                      write(startTyping(draft.text, caret, "file"));
-                    }}
-                  />
-                  <AddEntry
-                    label="Command"
-                    Icon={Slash}
-                    // It is the first word of a message.
-                    isOff={draft.text.trim() !== ""}
-                    onChoose={() => {
-                      add.close();
-                      write(startTyping("", 0, "command"));
-                    }}
-                  />
+            {isNew ? (
+              <>
+                <textarea
+                  ref={input}
+                  rows={3}
+                  value={draft.text}
+                  aria-label="Message to Kestrel"
+                  role="combobox"
+                  aria-expanded={isOpen}
+                  aria-controls={listId}
+                  aria-autocomplete="list"
+                  aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
+                  placeholder={
+                    running
+                      ? "Add something for the next step"
+                      : "Describe a task or ask a question"
+                  }
+                  className="k-scroll min-h-[104px] max-h-[38vh] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-[24px] outline-none placeholder:text-k-subtle"
+                  onChange={(e) => {
+                    setCaret(e.target.selectionStart);
+                    setClosed(null);
+                    onDraft({ ...draft, text: e.target.value });
+                  }}
+                  onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                  onKeyDown={onKeyDown}
+                  onPaste={(e) => {
+                    if (e.clipboardData.files.length === 0) return;
+                    e.preventDefault();
+                    void attach(e.clipboardData.files);
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-2.5">
+                  <div className="flex items-center gap-0.5">
+                    <div ref={add.ref} className="relative">
+                      <IconButton label="Add" size="md" {...add.button}>
+                        <Plus size={17} />
+                      </IconButton>
+                      {add.isOpen && (
+                        <div className="k-popover bottom-full left-0 mb-2 w-44" role="menu" onKeyDown={add.move}>
+                          <AddEntry
+                            label="Images"
+                            Icon={ImagePlus}
+                            onChoose={() => {
+                              add.close();
+                              files.current?.click();
+                            }}
+                          />
+                          <AddEntry
+                            label="File"
+                            Icon={AtSign}
+                            onChoose={() => {
+                              add.close();
+                              write(startTyping(draft.text, caret, "file"));
+                            }}
+                          />
+                          <AddEntry
+                            label="Command"
+                            Icon={Slash}
+                            isOff={draft.text.trim() !== ""}
+                            onChoose={() => {
+                              add.close();
+                              write(startTyping("", 0, "command"));
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <IconButton
+                      label="Attach images"
+                      size="md"
+                      onClick={() => files.current?.click()}
+                    >
+                      <ImagePlus size={16} />
+                    </IconButton>
+                    <IconButton
+                      label="Mention a file (@)"
+                      size="md"
+                      onClick={() => write(startTyping(draft.text, caret, "file"))}
+                    >
+                      <AtSign size={16} />
+                    </IconButton>
+                  </div>
+                  {running ? (
+                    <IconButton
+                      label="Stop (Esc)"
+                      variant="secondary"
+                      size="md"
+                      className="rounded-k-md!"
+                      disabled={stopping}
+                      onClick={onStop}
+                    >
+                      <Square size={12} fill="currentColor" />
+                    </IconButton>
+                  ) : (
+                    <IconButton
+                      label={needsModel && hasContent ? "Choose a model to send (Enter)" : "Send (Enter)"}
+                      variant="primary"
+                      size="md"
+                      className="rounded-k-md!"
+                      disabled={hasApproval || (!hasContent && !own)}
+                      onClick={() => send(true)}
+                    >
+                      <ArrowUp size={17} strokeWidth={2.25} />
+                    </IconButton>
+                  )}
                 </div>
-              )}
-            </div>
-            <textarea
-              ref={input}
-              rows={1}
-              value={draft.text}
-              aria-label="Message to Kestrel"
-              role="combobox"
-              aria-expanded={isOpen}
-              aria-controls={listId}
-              aria-autocomplete="list"
-              aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
-              placeholder={
-                running
-                  ? "Add something for the next step"
-                  : "Describe a task or ask a question"
-              }
-              className="k-scroll max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
-              onChange={(e) => {
-                setCaret(e.target.selectionStart);
-                setClosed(null);
-                onDraft({ ...draft, text: e.target.value });
-              }}
-              onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-              onKeyDown={onKeyDown}
-              onPaste={(e) => {
-                if (e.clipboardData.files.length === 0) return;
-                e.preventDefault();
-                void attach(e.clipboardData.files);
-              }}
-            />
-            {/* Keep Stop accessible whenever a turn is running, including while an approval card is open. */}
-            {running ? (
-              <IconButton
-                label="Stop (Esc)"
-                variant="secondary"
-                size="md"
-                className="rounded-k-md!"
-                disabled={stopping}
-                onClick={onStop}
-              >
-                <Square size={12} fill="currentColor" />
-              </IconButton>
+              </>
             ) : (
-              <IconButton
-                label={needsModel && hasContent ? "Choose a model to send (Enter)" : "Send (Enter)"}
-                variant="primary"
-                size="md"
-                className="rounded-k-md!"
-                disabled={hasApproval || (!hasContent && !own)}
-                onClick={() => send(true)}
-              >
-                <ArrowUp size={17} strokeWidth={2.25} />
-              </IconButton>
+              <>
+                <div ref={add.ref} className="relative">
+                  <IconButton label="Add" size="md" {...add.button}>
+                    <Plus size={17} />
+                  </IconButton>
+                  {add.isOpen && (
+                    <div className="k-popover bottom-full -left-2 mb-3 w-44" role="menu" onKeyDown={add.move}>
+                      <AddEntry
+                        label="Images"
+                        Icon={ImagePlus}
+                        onChoose={() => {
+                          add.close();
+                          files.current?.click();
+                        }}
+                      />
+                      <AddEntry
+                        label="File"
+                        Icon={AtSign}
+                        onChoose={() => {
+                          add.close();
+                          write(startTyping(draft.text, caret, "file"));
+                        }}
+                      />
+                      <AddEntry
+                        label="Command"
+                        Icon={Slash}
+                        // It is the first word of a message.
+                        isOff={draft.text.trim() !== ""}
+                        onChoose={() => {
+                          add.close();
+                          write(startTyping("", 0, "command"));
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <textarea
+                  ref={input}
+                  rows={1}
+                  value={draft.text}
+                  aria-label="Message to Kestrel"
+                  role="combobox"
+                  aria-expanded={isOpen}
+                  aria-controls={listId}
+                  aria-autocomplete="list"
+                  aria-activedescendant={isOpen ? `${listId}-${chosen}` : undefined}
+                  placeholder={
+                    running
+                      ? "Add something for the next step"
+                      : "Describe a task or ask a question"
+                  }
+                  className="k-scroll min-h-[38px] max-h-[38vh] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-k-read leading-[22px] outline-none placeholder:text-k-subtle"
+                  onChange={(e) => {
+                    setCaret(e.target.selectionStart);
+                    setClosed(null);
+                    onDraft({ ...draft, text: e.target.value });
+                  }}
+                  onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                  onKeyDown={onKeyDown}
+                  onPaste={(e) => {
+                    if (e.clipboardData.files.length === 0) return;
+                    e.preventDefault();
+                    void attach(e.clipboardData.files);
+                  }}
+                />
+                {/* Keep Stop accessible whenever a turn is running, including while an approval card is open. */}
+                {running ? (
+                  <IconButton
+                    label="Stop (Esc)"
+                    variant="secondary"
+                    size="md"
+                    className="rounded-k-md!"
+                    disabled={stopping}
+                    onClick={onStop}
+                  >
+                    <Square size={12} fill="currentColor" />
+                  </IconButton>
+                ) : (
+                  <IconButton
+                    label={needsModel && hasContent ? "Choose a model to send (Enter)" : "Send (Enter)"}
+                    variant="primary"
+                    size="md"
+                    className="rounded-k-md!"
+                    disabled={hasApproval || (!hasContent && !own)}
+                    onClick={() => send(true)}
+                  >
+                    <ArrowUp size={17} strokeWidth={2.25} />
+                  </IconButton>
+                )}
+              </>
             )}
           </div>
         </div>

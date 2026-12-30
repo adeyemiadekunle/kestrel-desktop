@@ -1,8 +1,10 @@
 import { FilePath } from "@kestrel-code/ui/react";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { langFromPath } from "../lib/highlight";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
 import type { ShownFile } from "../types";
+import { CodeBlock } from "./CodeBlock";
 
 export interface FileViewProps {
   workspace: string;
@@ -49,7 +51,16 @@ function Content({ file, path }: { file: ShownFile | string; path: string }) {
   }
   switch (file.kind) {
     case "text":
-      return <Text text={file.text} />;
+      if (!file.text) return <p className="p-[16px] text-k-muted">Empty file.</p>;
+      return (
+        <CodeBlock
+          code={file.text}
+          lang={langFromPath(path)}
+          showLineNumbers
+          allowMarkdownPreview
+          fill
+        />
+      );
     case "image":
       return (
         <div className="k-scroll min-h-0 flex-1 overflow-auto p-[16px]">
@@ -65,27 +76,4 @@ function Content({ file, path }: { file: ShownFile | string; path: string }) {
     case "binary":
       return <p className="p-[16px] text-k-muted">This is not a text file.</p>;
   }
-}
-
-/** As two pieces of text, so that long files stay quick. */
-function Text({ text }: { text: string }) {
-  const numbers = useMemo(() => {
-    const count = text.replace(/\n$/, "").split("\n").length;
-    return Array.from({ length: count }, (_, at) => at + 1).join("\n");
-  }, [text]);
-  if (!text) return <p className="p-[16px] text-k-muted">This file is empty.</p>;
-  return (
-    <div
-      tabIndex={0}
-      className="k-scroll flex min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-[1.55]"
-    >
-      <pre
-        aria-hidden
-        className="sticky left-0 shrink-0 self-start bg-k-surface pr-3 pl-4 text-right text-k-subtle"
-      >
-        {numbers}
-      </pre>
-      <pre className="can-select pr-4">{text}</pre>
-    </div>
-  );
 }

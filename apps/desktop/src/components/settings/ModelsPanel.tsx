@@ -1,8 +1,8 @@
 import { Badge, Button } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
-import { errorText } from "../../lib/names";
-import { providerOf } from "../../lib/providers";
+import { errorText, modelName } from "../../lib/names";
+import { providerDefaultModel, providerOf } from "../../lib/providers";
 import { api } from "../../lib/tauri";
 import type { ModelCatalogItem, ProviderAuthStatus } from "../../types";
 import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from "./parts";
@@ -10,8 +10,8 @@ import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from
 export interface ModelsPanelProps {
   providers: ProviderAuthStatus[];
   models: ModelCatalogItem[];
-  /** Reads providers and models again. */
-  onConnected: () => Promise<void>;
+  /** Reads providers and models again; receives the provider just connected if any. */
+  onConnected: (provider?: string) => Promise<void>;
   /** Missing while no project is open, as settings depend on it. */
   panel: PanelProps | null;
 }
@@ -28,6 +28,7 @@ export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPan
           <Provider
             key={provider.provider}
             provider={provider}
+            defaultModel={providerDefaultModel(models, provider.provider)}
             isOpen={open === provider.provider}
             onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
             onConnected={onConnected}
@@ -104,18 +105,24 @@ export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPan
 
 interface ProviderProps {
   provider: ProviderAuthStatus;
+  defaultModel: ModelCatalogItem | null;
   isOpen: boolean;
   onToggle: () => void;
-  onConnected: () => Promise<void>;
+  onConnected: (provider?: string) => Promise<void>;
 }
 
 function Provider(props: ProviderProps) {
-  const { provider, isOpen, onToggle } = props;
+  const { provider, defaultModel, isOpen, onToggle } = props;
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   return (
     <li className="setting py-1">
       <button type="button" className="k-row -mx-[8px] min-h-9! w-[calc(100%+16px)]!" aria-expanded={isOpen} onClick={onToggle}>
         <span className="flex-1">{providerOf(provider.provider).name}</span>
+        {provider.hasCredentials && defaultModel && (
+          <span className="hidden max-w-[200px] truncate text-k-small text-k-muted sm:inline" title={defaultModel.spec}>
+            {modelName(defaultModel.spec)}
+          </span>
+        )}
         {provider.hasCredentials && <Badge tone="good">Connected</Badge>}
         <Chevron size={14} className="shrink-0 text-k-muted" />
       </button>
@@ -129,7 +136,7 @@ function Provider(props: ProviderProps) {
 }
 
 /** How the user gets access to a provider, or what they have now. */
-function Access({ provider, onConnected }: ProviderProps) {
+function Access({ provider, defaultModel, onConnected }: ProviderProps) {
   const { provider: id, source, isSaved, place, hasCredentials } = provider;
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
@@ -141,7 +148,7 @@ function Access({ provider, onConnected }: ProviderProps) {
 
   // A sign-in in the browser can be given up for a key. What comes of it then does not matter.
   const latest = useRef(0);
-  const work = async (what: string, act: () => Promise<void>) => {
+  const work = async (what: string, act: () => Promise<void>, connectedProvider?: string) => {
     const mine = ++latest.current;
     setBusy(what);
     setProblem(null);
@@ -149,17 +156,17 @@ function Access({ provider, onConnected }: ProviderProps) {
       await act();
       setKey("");
       setAsksRemoval(false);
-      await onConnected();
+      await onConnected(connectedProvider);
     } catch (error) {
       if (mine === latest.current) setProblem(errorText(error));
     } finally {
       if (mine === latest.current) setBusy(null);
     }
   };
-  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check));
+  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check), id);
   const savePlace = () => {
     const typed = where.trim();
-    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed));
+    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed), id);
   };
   const takesKey = id !== "ollama";
   const knowsPlace = !place || !takesKey || place.value !== null;
@@ -235,7 +242,7 @@ function Access({ provider, onConnected }: ProviderProps) {
           {(id === "openrouter" || id === "openai") && (
             <Button
               disabled={busy !== null}
-              onClick={() => void work("sign-in", () => api.providerSignIn(id))}
+              onClick={() => void work("sign-in", () => api.providerSignIn(id), id)}
             >
               {busy === "sign-in"
                 ? "Waiting for your browser"
@@ -245,6 +252,11 @@ function Access({ provider, onConnected }: ProviderProps) {
             </Button>
           )}
         </form>
+      )}
+      {hasCredentials && defaultModel && (
+        <p className="text-k-small text-k-muted">
+          <code className="can-select text-k-text">{modelName(defaultModel.spec)}</code>
+        </p>
       )}
       {problem && (
         <div role="alert" className="k-notice k-notice-bad">

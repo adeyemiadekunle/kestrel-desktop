@@ -77,6 +77,40 @@ export interface OpenedSession {
 
 export type Delivery = "started" | "steered" | "queued";
 
+/** An entry in a workspace directory for the file explorer. */
+export interface DirEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+/** A shell available for the built-in side-panel terminal. */
+export interface TerminalShell {
+  id: string;
+  label: string;
+}
+
+export interface TerminalRunResult {
+  runId: number;
+  cwd: string;
+  immediateExit: boolean;
+}
+
+export interface TerminalOutputEvent {
+  terminalId: string;
+  runId: number;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+export interface TerminalExitEvent {
+  terminalId: string;
+  runId: number;
+  exitCode: number | null;
+  cwd: string;
+  stopped: boolean;
+}
+
 /** A file of the project, as it can be shown. */
 export type ShownFile =
   | { kind: "text"; text: string }

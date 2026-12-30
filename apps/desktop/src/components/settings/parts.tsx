@@ -53,6 +53,12 @@ interface FieldProps extends Pick<PanelProps, "view" | "change"> {
   label: string;
 }
 
+const EMPTY_VALUE = { own: null, usual: null, now: null } as const;
+
+function entryOf(view: PanelProps["view"], name: string) {
+  return view.values[name] ?? EMPTY_VALUE;
+}
+
 /** One setting. It says so if something else decides in this project. */
 function Field(
   props: FieldProps & {
@@ -61,7 +67,7 @@ function Field(
     children: React.ReactNode;
   },
 ) {
-  const { own, usual, now } = props.view.values[props.name];
+  const { own, usual, now } = entryOf(props.view, props.name);
   const isOverruled = !isSame(own ?? usual, now);
   const note = isOverruled && (
     <span title="The project, an administrator or an environment variable sets this.">
@@ -85,7 +91,7 @@ export function asText(value: SettingContent): string {
 }
 
 export function SwitchField(props: FieldProps) {
-  const { own, usual } = props.view.values[props.name];
+  const { own, usual } = entryOf(props.view, props.name);
   return (
     <Field {...props}>
       <Switch
@@ -97,7 +103,7 @@ export function SwitchField(props: FieldProps) {
 }
 
 export function ChoiceField(props: FieldProps & { options: Array<{ value: string; label: string }> }) {
-  const { own, usual } = props.view.values[props.name];
+  const { own, usual } = entryOf(props.view, props.name);
   return (
     <Field {...props} asText={(value) => props.options.find((o) => o.value === (value ?? ""))?.label}>
       <Select
@@ -119,7 +125,7 @@ export function TextField(
   props: FieldProps & { usual: string; isNumber?: boolean; suggestions?: string[] },
 ) {
   const { view, name, label, usual, isNumber, suggestions, change } = props;
-  const saved = String(view.values[name].own ?? "");
+  const saved = String(entryOf(view, name).own ?? "");
   const [text, setText] = useState(saved);
   useEffect(() => setText(saved), [saved]);
   const save = (wanted: string) => {
@@ -165,7 +171,7 @@ export function TextField(
 }
 
 export function ListField(props: FieldProps & { example: string }) {
-  const { own } = props.view.values[props.name];
+  const { own } = entryOf(props.view, props.name);
   const saved = Array.isArray(own) ? own.join("\n") : "";
   const [text, setText] = useState(saved);
   useEffect(() => setText(saved), [saved]);

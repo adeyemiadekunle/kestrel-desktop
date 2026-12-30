@@ -35,7 +35,42 @@ const OFFERED: &[ProviderKind] = &[
 
 const OPENROUTER_PAGE: &str = "https://openrouter.ai/auth";
 const OPENROUTER_KEYS: &str = "https://openrouter.ai/api/v1/auth/keys";
+/// Default coding model automatically chosen when a user connects OpenRouter.
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openrouter/nvidia/nemotron-3.5-super-vl:free";
 const SIGN_IN_TIME: Duration = Duration::from_secs(300);
+
+/// Returns the recommended starter model for a provider when the user connects it.
+pub fn default_model_for(provider: ProviderKind) -> Option<String> {
+    if provider == ProviderKind::OpenRouter {
+        return Some(OPENROUTER_DEFAULT_MODEL.to_string());
+    }
+    if let Some(entry) = kestrel::llm::builtin_model_catalog()
+        .iter()
+        .find(|entry| entry.provider == provider)
+    {
+        return Some(entry.spec.to_string());
+    }
+    if provider == ProviderKind::Ollama {
+        return list_provider_models(provider, &ClientOptions::default())
+            .ok()
+            .and_then(|models| {
+                models
+                    .into_iter()
+                    .find(|m| m.coding_suitable)
+                    .map(|m| m.spec)
+            });
+    }
+    None
+}
+
+/// Picks a default model from the first connected provider so new sessions never stall on `NO_MODEL`.
+pub fn first_ready_default_model() -> Option<String> {
+    OFFERED
+        .iter()
+        .copied()
+        .filter(|provider| is_ready(*provider))
+        .find_map(default_model_for)
+}
 
 pub fn parse(name: &str) -> Result<ProviderKind> {
     ProviderKind::from_prefix(name).with_context(|| format!("unknown provider '{name}'"))
@@ -326,6 +361,26 @@ mod tests {
             assert_eq!(parse(provider.as_str()).unwrap(), *provider);
         }
         assert!(parse("nobody").is_err());
+    }
+
+    #[test]
+    fn openrouter_and_other_providers_have_default_models() {
+        assert_eq!(
+            default_model_for(ProviderKind::OpenRouter).as_deref(),
+            Some(OPENROUTER_DEFAULT_MODEL)
+        );
+        for provider in [
+            ProviderKind::Anthropic,
+            ProviderKind::OpenAi,
+            ProviderKind::Gemini,
+            ProviderKind::Xai,
+            ProviderKind::DeepSeek,
+        ] {
+            assert!(
+                default_model_for(provider).is_some(),
+                "expected a default model for {provider}"
+            );
+        }
     }
 
     #[test]

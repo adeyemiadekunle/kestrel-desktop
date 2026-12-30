@@ -1,34 +1,13 @@
 import { formatDuration } from "@kestrel-code/ui/core";
-import {
-  Button,
-  IconButton,
-  LineCount,
-  StepGroup,
-  ThinkingBlock,
-  ToolCard,
-  Working,
-} from "@kestrel-code/ui/react";
-import {
-  ArrowDown,
-  Check,
-  Copy,
-  FileText,
-  Globe,
-  ListTodo,
-  type LucideIcon,
-  Pencil,
-  Search,
-  SquareTerminal,
-  Undo2,
-  Users,
-  Wrench,
-} from "lucide-react";
+import { Button, IconButton, Working } from "@kestrel-code/ui/react";
+import { ArrowDown, Check, Copy, Undo2 } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type ChatItem, describeStep, type SessionView, type StepWords } from "../lib/desk";
-import { renderSafeMarkdown } from "../lib/markdown";
+import type { ChatItem, SessionView } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
-import { countEdit, partsOf, summarize, type Work } from "../lib/steps";
+import { partsOf } from "../lib/steps";
 import type { PromptImage } from "../types";
+import { MarkdownView } from "./MarkdownView";
+import { StepTitle, TraceTimeline } from "./TraceView";
 
 export type Own = Extract<ChatItem, { kind: "user" }>;
 /** Something the user said, or everything that Kestrel did until the user said more. */
@@ -52,6 +31,7 @@ export interface ChatViewProps {
   onOpenKeys: () => void;
   onContinue: () => void;
   onGoBack: (item: Own) => void;
+  onOpenHelper?: (helperId: number) => void;
 }
 
 export function ChatView({
@@ -59,6 +39,7 @@ export function ChatView({
   onOpenKeys,
   onContinue,
   onGoBack,
+  onOpenHelper,
 }: ChatViewProps) {
   const { items, status, since } = view;
   const { running, stopping, workspace } = view.snapshot;
@@ -69,14 +50,20 @@ export function ChatView({
   const working = running && (
     <Working>
       <span className="min-w-0 truncate">
-        {stopping ? "Stopping" : step ? <Title item={step} root={workspace} /> : status || "Working"}
+        {stopping ? (
+          "Stopping"
+        ) : step ? (
+          <StepTitle name={step.name} args={step.args} status={step.status} root={workspace} />
+        ) : (
+          status || "Working"
+        )}
         <Elapsed since={since} />
       </span>
     </Working>
   );
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={ref} className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-8">
+      <div ref={ref} className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-14">
         <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
           {runs.map((run, index) =>
             run.own ? (
@@ -85,7 +72,12 @@ export function ChatView({
               <div key={run.id} className="reply">
                 {partsOf(run.work).map((part) =>
                   part.kind === "work" ? (
-                    <Steps key={part.id} items={part.items} root={workspace} />
+                    <TraceTimeline
+                      key={part.id}
+                      items={part.items}
+                      root={workspace}
+                      onOpenHelper={onOpenHelper}
+                    />
                   ) : (
                     <Entry
                       key={part.id}
@@ -221,12 +213,7 @@ interface EntryProps {
   onContinue: () => void;
 }
 
-const Entry = memo(function Entry({
-  item,
-  running,
-  onOpenKeys,
-  onContinue,
-}: EntryProps) {
+const Entry = memo(function Entry({ item, running, onOpenKeys, onContinue }: EntryProps) {
   switch (item.kind) {
     case "text":
       return <Reply text={item.text} open={item.open} />;
@@ -256,121 +243,6 @@ const Entry = memo(function Entry({
   }
 });
 
-/** One line for all that Kestrel did before it said something. */
-const Steps = memo(function Steps({ items, root }: { items: Work[]; root: string }) {
-  const { text, changed, failed } = useMemo(() => summarize(items, root), [items, root]);
-  // What runs is next to the bird.
-  if (!text) return null;
-  const [only] = items;
-  if (items.length === 1 && only.kind === "step") return <Step item={only} root={root} isAlone />;
-  return (
-    <StepGroup
-      title={text}
-      note={
-        <>
-          {changed && <LineCount {...changed} />}
-          {failed > 0 && <span className="k-step-state k-step-state-bad">{failed} failed</span>}
-        </>
-      }
-    >
-      {items.map((item) =>
-        item.kind === "step" ? (
-          <Step key={item.id} item={item} root={root} />
-        ) : item.kind === "thinking" ? (
-          <ThinkingBlock key={item.id} text={item.text} streaming={item.open} />
-        ) : (
-          <ToolCard
-            key={item.id}
-            name={item.role}
-            icon={<Users size={14} />}
-            title={`${item.done ? "A helper is done" : "A helper works"}: ${item.role}`}
-            status={item.done ? "ok" : "running"}
-            outputText={item.steps.join("\n")}
-          />
-        ),
-      )}
-    </StepGroup>
-  );
-});
-
-const ICONS: Record<StepWords["icon"], LucideIcon> = {
-  read: FileText,
-  edit: Pencil,
-  run: SquareTerminal,
-  search: Search,
-  web: Globe,
-  helper: Users,
-  plan: ListTodo,
-  other: Wrench,
-};
-
-interface StepProps {
-  item: Extract<ChatItem, { kind: "step" }>;
-  root: string;
-  /** Whether it is the only one, so that no line leads to others. */
-  isAlone?: boolean;
-}
-
-function Title({ item: { name, args, status }, root }: StepProps) {
-  const { verb, target, code } = describeStep(name, args, status, root);
-  return (
-    <>
-      {verb} {code ? <code className="font-mono text-[0.92em]">{target}</code> : target}
-    </>
-  );
-}
-
-const Step = memo(function Step({ item, root, isAlone }: StepProps) {
-  const { name, args, status, output, durationMs } = item;
-  const Icon = ICONS[describeStep(name, args, status, root).icon];
-  const [before, after] = [args.old_string, args.new_string];
-  const isEdit = typeof before === "string" && typeof after === "string" && status !== "error";
-  return (
-    <ToolCard
-      name={name}
-      icon={isAlone ? null : <Icon size={14} />}
-      title={<Title item={item} root={root} />}
-      note={isEdit && !args.replace_all && <LineCount {...countEdit(before, after)} />}
-      status={status}
-      durationMs={durationMs}
-      argumentsText={inputOf(item)}
-      outputText={output}
-    >
-      {isEdit ? <Edit before={before} after={after} /> : undefined}
-    </ToolCard>
-  );
-});
-
-/** What went into a step, unless its title says all of it. */
-function inputOf({ args }: Extract<ChatItem, { kind: "step" }>): string {
-  if (typeof args.command === "string") return args.command;
-  if (typeof args.content === "string") return args.content;
-  if (typeof args.patch === "string") return args.patch;
-  return Object.keys(args).length > 1 ? JSON.stringify(args, null, 2) : "";
-}
-
-function Edit({ before, after }: { before: string; after: string }) {
-  const lines = (text: string, kind: "add" | "del", sign: string) =>
-    text === ""
-      ? null
-      : text.split("\n").map((line, index) => (
-          <div key={`${kind}${index}`} className={`k-diff-line k-diff-line-${kind} grid-cols-1! pl-2`}>
-            <span className="k-diff-text" data-sign={sign}>
-              {line}
-            </span>
-          </div>
-        ));
-  return (
-    <div
-      className="k-diff-lines k-scroll mt-1 max-h-80 overflow-y-auto rounded-k-md border border-k-border"
-      tabIndex={0}
-    >
-      {lines(before, "del", "−")}
-      {lines(after, "add", "+")}
-    </div>
-  );
-}
-
 /** Copies, and says so for a moment. */
 function useCopied(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
@@ -383,33 +255,11 @@ function useCopied(): [boolean, (text: string) => void] {
 }
 
 const Reply = memo(function Reply({ text, open }: { text: string; open: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => ({ __html: renderSafeMarkdown(text) }), [text]);
   const [copied, copy] = useCopied();
-
-  // Each block of code gets a button once it is complete.
-  useEffect(() => {
-    if (open || !ref.current) return;
-    for (const block of ref.current.querySelectorAll("pre")) {
-      const code = block.textContent ?? "";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "k-btn k-btn-secondary k-btn-sm code-copy";
-      button.textContent = "Copy";
-      button.onclick = () =>
-        navigator.clipboard.writeText(code).then(() => {
-          button.textContent = "Copied";
-          window.setTimeout(() => {
-            button.textContent = "Copy";
-          }, 1500);
-        });
-      block.append(button);
-    }
-  }, [html, open]);
 
   return (
     <div className="group">
-      <div ref={ref} className="k-prose" dangerouslySetInnerHTML={html} />
+      <MarkdownView text={text} streaming={open} />
       {!open && (
         <Button
           variant="ghost"

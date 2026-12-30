@@ -112,6 +112,7 @@ pub trait EngineBackend: Send + Sync {
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot>;
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>>;
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
+    fn list_directory(&self, workspace: &Path, dir: &str) -> Result<Vec<DirEntry>>;
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile>;
     fn open_interactions(&self) -> OpenInteractions;
     fn resolve_approval(
@@ -306,7 +307,12 @@ impl EmbeddedKestrelBackend {
 
         let of_session = earlier.as_ref();
         let of_session = of_session.and_then(|s| config.model_of_session(&s.model_spec));
-        let model = of_session.unwrap_or_else(|| config.default_model.clone());
+        let mut model = of_session.unwrap_or_else(|| config.default_model.clone());
+        if model == NO_MODEL {
+            if let Some(auto_model) = providers::first_ready_default_model() {
+                model = auto_model;
+            }
+        }
         let mut mode = self.first_mode(workspace, &config);
         // The file of a session can come with the project, so it can only make this stricter.
         if let Some(earlier) = earlier.as_ref().and_then(|s| s.mode) {
@@ -805,6 +811,10 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(project::find_files(&canonical(workspace)?, query, 40))
     }
 
+    fn list_directory(&self, workspace: &Path, dir: &str) -> Result<Vec<DirEntry>> {
+        project::list_directory(&canonical(workspace)?, dir)
+    }
+
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile> {
         let workspace = canonical(workspace)?;
         let sessions: Vec<_> = self.sessions().values().cloned().collect();
@@ -901,6 +911,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
         check: bool,
     ) -> Result<()> {
         providers::save_key(provider, key, address, check)?;
+        self.apply_default_on_connect(provider);
         self.renew_keys();
         Ok(())
     }
@@ -913,6 +924,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn provider_sign_in(&self, provider: &str) -> Result<()> {
         providers::sign_in(provider)?;
+        self.apply_default_on_connect(provider);
         self.renew_keys();
         Ok(())
     }
@@ -1030,6 +1042,39 @@ impl EmbeddedKestrelBackend {
             .transpose()?;
         let (agent, model) = self.build(&session.workspace, earlier)?;
         session.replace_agent(agent, model)
+    }
+
+    /// When a provider (such as OpenRouter) is connected and no default model is configured yet,
+    /// persists that provider's starter model and switches any open `NO_MODEL` sessions to it.
+    fn apply_default_on_connect(&self, provider_name: &str) {
+        let Ok(provider) = providers::parse(provider_name) else {
+            return;
+        };
+        let Some(default_model) = providers::default_model_for(provider) else {
+            return;
+        };
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        let workspace = sessions
+            .first()
+            .map(|s| s.workspace.clone())
+            .or_else(|| std::env::current_dir().ok());
+        if let Some(workspace) = workspace {
+            let needs_default = HarnessConfig::load_with_trust(
+                self.options.config_path.as_deref(),
+                &workspace,
+                &self.trust(),
+            )
+            .is_ok_and(|cfg| cfg.default_model == NO_MODEL);
+            if needs_default {
+                let file = self.settings_file(&workspace);
+                let _ = HarnessConfig::set_default_model(&file, &default_model);
+            }
+        }
+        for session in sessions {
+            if session.snapshot().needs_model {
+                let _ = session.switch_model(&default_model);
+            }
+        }
     }
 
     /// Sessions that are open already use a key from now on, too.

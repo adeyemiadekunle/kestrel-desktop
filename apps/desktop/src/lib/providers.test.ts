@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ModelCatalogItem } from "../types";
-import { modelsToChoose, providerName, withOthers } from "./providers";
+import {
+  defaultModelFor,
+  modelsToChoose,
+  OPENROUTER_DEFAULT_MODEL,
+  providerDefaultModel,
+  providerName,
+  withOthers,
+} from "./providers";
 
 const model = (spec: string, notes = ""): ModelCatalogItem => ({
   spec,
@@ -41,5 +48,26 @@ describe("providers", () => {
   it("has names for people", () => {
     expect(providerName("grok")).toBe("xAI");
     expect(providerName("new-one")).toBe("new-one");
+  });
+
+  it("picks the OpenRouter default model automatically when connected", () => {
+    const catalog = [
+      { ...model("anthropic/claude-sonnet-5-6"), hasCredentials: false },
+      model("openrouter/z-ai/glm-5.4"),
+      model(OPENROUTER_DEFAULT_MODEL),
+    ];
+    expect(providerDefaultModel(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
+    expect(defaultModelFor(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
+    expect(defaultModelFor(catalog)?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
+  });
+
+  it("falls back to the first connected provider when no preference is given", () => {
+    const catalog = [
+      { ...model("anthropic/claude-sonnet-5-6"), hasCredentials: false },
+      model("gemini/gemini-4-neon"),
+      model(OPENROUTER_DEFAULT_MODEL),
+    ];
+    expect(defaultModelFor(catalog)?.spec).toBe("gemini/gemini-4-neon");
+    expect(defaultModelFor(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
   });
 });

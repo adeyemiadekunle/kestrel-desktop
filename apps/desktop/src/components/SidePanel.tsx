@@ -2,12 +2,15 @@ import { CloseIcon, IconButton } from "@kestrel-code/ui/react";
 import {
   FileDiff,
   FileText,
+  FolderTree,
   Globe,
+  Layers,
   type LucideIcon,
   Plus,
-  SquareTerminal,
+  Terminal,
 } from "lucide-react";
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { HelperItem } from "../lib/desk";
 import {
   type Content,
   localPages,
@@ -18,14 +21,26 @@ import {
   tabName,
 } from "../lib/panel";
 import { pages } from "../lib/pages";
+import type { TerminalAction, WorkspaceTerminal } from "../lib/terminal";
+import { FilesView } from "./FilesView";
 import { FileView } from "./FileView";
-import { Changes, type InspectorProps, Tasks } from "./Inspector";
+import {
+  Backgrounds,
+  Changes,
+  type InspectorProps,
+  type SelectedBackground,
+} from "./Inspector";
 import { NewTab } from "./NewTab";
 import { PageView } from "./PageView";
+import { TerminalView } from "./TerminalView";
 
 export interface SidePanelProps extends InspectorProps {
   strip: Strip;
   onPanel: (action: PanelAction) => void;
+  terminal: WorkspaceTerminal;
+  onTerminal: (action: TerminalAction) => void;
+  selectedBackground: SelectedBackground;
+  onSelectBackground: (next: SelectedBackground) => void;
   /** Whether something of the app lies above the panel. */
   isCovered: boolean;
   /** Present on narrow viewports where the panel overlays the chat and needs an explicit close action. */
@@ -40,7 +55,10 @@ export function SidePanel(props: SidePanelProps) {
   const active = strip.tabs.find((tab) => tab.id === strip.activeId) ?? strip.tabs[0];
   const base = useId();
   const [width, setWidth] = useWidth();
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const helpers = useMemo(
+    () => view.items.filter((item): item is HelperItem => item.kind === "helper"),
+    [view.items],
+  );
   const open = (what: Content, instead?: number) => onPanel({ type: "open", place, what, instead });
   // The others scroll parts of what they show.
   const scrolls = active.kind === "changes";
@@ -68,11 +86,28 @@ export function SidePanel(props: SidePanelProps) {
         {active.kind === "changes" && (
           <Changes {...props} onOpenFile={(path) => open({ kind: "file", path })} />
         )}
-        {active.kind === "tasks" && (
-          <Tasks
+        {active.kind === "files" && (
+          <FilesView
+            workspace={place}
+            version={`${view.steps} ${view.snapshot.revision}`}
+            onOpenFile={(path) => open({ kind: "file", path })}
+            onLookupFiles={props.onLookupFiles}
+          />
+        )}
+        {active.kind === "terminal" && (
+          <TerminalView
+            workspace={place}
+            terminal={props.terminal}
+            onDispatch={props.onTerminal}
+            onOpenPage={(url) => open(pageAt(url))}
+          />
+        )}
+        {active.kind === "backgrounds" && (
+          <Backgrounds
             tasks={tasks}
-            taskId={taskId}
-            onTask={setTaskId}
+            helpers={helpers}
+            selected={props.selectedBackground}
+            onSelect={props.onSelectBackground}
             onStopTask={props.onStopTask}
             onOpenPage={(url) => open(pageAt(url))}
           />
@@ -81,8 +116,14 @@ export function SidePanel(props: SidePanelProps) {
           <NewTab
             key={active.id}
             served={tasks.filter((t) => t.state === "running").flatMap((t) => localPages(t.output))}
+            helpers={helpers}
+            tasks={tasks}
             onLookupFiles={props.onLookupFiles}
             onOpen={(what) => open(what, active.id)}
+            onOpenBackground={(selected) => {
+              props.onSelectBackground(selected);
+              open({ kind: "backgrounds" }, active.id);
+            }}
           />
         )}
         {active.kind === "file" && (
@@ -116,16 +157,13 @@ export function SidePanel(props: SidePanelProps) {
 
 const ICONS: Record<Tab["kind"], LucideIcon> = {
   changes: FileDiff,
-  tasks: SquareTerminal,
+  files: FolderTree,
+  terminal: Terminal,
+  backgrounds: Layers,
   new: Plus,
   file: FileText,
   page: Globe,
 };
-
-/** Names of files and pages are longer than those of the app. */
-function widthOf({ kind }: Tab): number {
-  return kind === "file" || kind === "page" ? 160 : 112;
-}
 
 interface TabStripProps {
   base: string;
@@ -141,6 +179,11 @@ function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStri
   const [dragged, setDragged] = useState<number | null>(null);
   const show = (id: number) => onPanel({ type: "show", place, id });
   const close = (id: number) => onPanel({ type: "close", place, id });
+  useEffect(() => {
+    list.current
+      ?.querySelector<HTMLElement>(`[data-tab="${active.id}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active.id]);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
@@ -161,8 +204,7 @@ function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStri
         ref={list}
         role="tablist"
         aria-label="Side panel"
-        className="flex min-w-0 flex-1 gap-0.5"
-        style={{ maxWidth: strip.tabs.reduce((sum, tab) => sum + widthOf(tab) + 2, 0) }}
+        className="panel-tablist flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
         onKeyDown={onKeyDown}
       >
         {strip.tabs.map((tab) => {
@@ -173,7 +215,7 @@ function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStri
               key={tab.id}
               role="presentation"
               className="panel-tab group"
-              style={{ flexBasis: widthOf(tab) }}
+              style={{ maxWidth: tab.kind === "file" || tab.kind === "page" ? 176 : 132 }}
               data-active={tab === active || undefined}
               title={tab.kind === "file" ? tab.path : tab.kind === "page" ? tab.url : undefined}
               draggable

@@ -2,6 +2,7 @@ pub mod backend;
 pub mod commands;
 pub mod environment;
 pub mod pages;
+pub mod terminal;
 
 use backend::approvals::{
     ApprovalRequestPayload, InteractionClosedPayload, InteractionEmitter, QuestionRequestPayload,
@@ -16,6 +17,7 @@ use backend::{EmbeddedKestrelBackend, SessionSnapshot};
 use commands::AppState;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use terminal::TerminalManager;
 
 struct TauriBridge {
     app: AppHandle,
@@ -60,7 +62,9 @@ impl EventForwarder for TauriBridge {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let running: Arc<OnceLock<Arc<EmbeddedKestrelBackend>>> = Arc::default();
+    let terminals = Arc::new(TerminalManager::default());
     let at_exit = running.clone();
+    let terminals_exit = terminals.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -72,7 +76,7 @@ pub fn run() {
             });
             let backend = EmbeddedKestrelBackend::new(bridge.clone(), bridge);
             let _ = running.set(backend.clone());
-            app.manage(AppState { backend });
+            app.manage(AppState { backend, terminals });
             Ok(())
         })
         .invoke_handler(pages::only_for_the_app(tauri::generate_handler![
@@ -110,7 +114,12 @@ pub fn run() {
             commands::get_inspector,
             commands::list_models,
             commands::list_workspace_files,
+            commands::list_directory,
             commands::read_file,
+            commands::terminal_shells,
+            commands::terminal_run,
+            commands::terminal_input,
+            commands::terminal_kill,
             pages::open_page,
             pages::place_page,
             pages::steer_page,
@@ -142,8 +151,11 @@ pub fn run() {
         .expect("Kestrel Desktop could not be started")
         // However the app ends: its window, its menu, or the computer shutting down.
         .run(move |_, event| {
-            if let (RunEvent::Exit, Some(backend)) = (event, at_exit.get()) {
-                backend.shutdown();
+            if let RunEvent::Exit = event {
+                terminals_exit.shutdown();
+                if let Some(backend) = at_exit.get() {
+                    backend.shutdown();
+                }
             }
         });
 }

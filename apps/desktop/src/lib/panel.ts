@@ -3,7 +3,7 @@
  */
 
 /** Things of which there is one each. */
-export type View = "changes" | "tasks" | "new";
+export type View = "changes" | "files" | "terminal" | "backgrounds" | "new";
 export type Content =
   | { kind: View }
   | { kind: "file"; path: string }
@@ -37,7 +37,15 @@ export type PanelAction =
 export const EMPTY_PANEL: PanelState = { strips: {}, nextId: 1 };
 
 /** What a project starts with. */
-const FIRST: Strip = { tabs: [{ id: -1, kind: "changes" }], activeId: -1 };
+const FIRST: Strip = {
+  tabs: [
+    { id: -1, kind: "changes" },
+    { id: -2, kind: "files" },
+    { id: -3, kind: "terminal" },
+    { id: -4, kind: "backgrounds" },
+  ],
+  activeId: -1,
+};
 
 export function stripOf(state: PanelState, place: string | null | undefined): Strip {
   return (place && state.strips[place]) || FIRST;
@@ -109,7 +117,9 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
 
 const NAMES: Record<View, string> = {
   changes: "Changes",
-  tasks: "Tasks",
+  files: "Files",
+  terminal: "Terminal",
+  backgrounds: "Backgrounds",
   new: "New tab",
 };
 

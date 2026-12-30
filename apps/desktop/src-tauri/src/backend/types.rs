@@ -133,6 +133,16 @@ pub struct HydratedTool {
     pub status: String,
 }
 
+/// An entry in a project directory, for the file explorer tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntry {
+    pub name: String,
+    /// Path relative to the workspace root, always using `/` separators.
+    pub path: String,
+    pub is_dir: bool,
+}
+
 /// A file of the project, as it can be shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

@@ -1,10 +1,25 @@
-import { Button, DiffView, IconButton } from "@kestrel-code/ui/react";
-import { ArrowLeft, FileDiff, Globe, Square, SquareTerminal, Undo2 } from "lucide-react";
+import { Badge, Button, DiffView, IconButton } from "@kestrel-code/ui/react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  FileDiff,
+  Globe,
+  Layers,
+  Loader2,
+  Square,
+  SquareTerminal,
+  Undo2,
+  Users,
+  XCircle,
+} from "lucide-react";
 import React, { useLayoutEffect, useRef } from "react";
-import type { SessionView } from "../lib/desk";
-import { taskNote, taskState } from "../lib/names";
+import type { HelperItem, SessionView } from "../lib/desk";
+import { modelName, taskNote, taskState } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import type { BackgroundTask, InspectorSnapshot } from "../types";
+import { AnsiOutput } from "./AnsiOutput";
+import { CodeBlock } from "./CodeBlock";
+import { MarkdownView } from "./MarkdownView";
 
 export interface InspectorProps {
   view: SessionView;
@@ -52,67 +67,164 @@ export function Changes({
   );
 }
 
-export interface TasksProps extends Pick<InspectorProps, "tasks" | "onStopTask"> {
-  /** The one that is open, if any. */
-  taskId: string | null;
-  onTask: (id: string | null) => void;
+export type SelectedBackground =
+  | { kind: "task"; id: string }
+  | { kind: "helper"; id: number }
+  | null;
+
+export interface BackgroundsProps extends Pick<InspectorProps, "tasks" | "onStopTask"> {
+  helpers: HelperItem[];
+  selected: SelectedBackground;
+  onSelect: (next: SelectedBackground) => void;
   onOpenPage: (url: string) => void;
 }
 
-/** The commands in the background, or one of them with all that it runs and writes. */
-export function Tasks({ tasks, taskId, onTask, onStopTask, onOpenPage }: TasksProps) {
-  const task = tasks.find(({ id }) => id === taskId);
-  // Where the focus belongs once the list is back.
+/** Sub-agent processes (with input and output) and background shell commands. */
+export function Backgrounds({
+  tasks,
+  helpers,
+  selected,
+  onSelect,
+  onStopTask,
+  onOpenPage,
+}: BackgroundsProps) {
   const left = useRef<string | null>(null);
-  if (task) {
-    return (
-      <Task
-        key={task.id}
-        task={task}
-        onBack={() => {
-          left.current = task.id;
-          onTask(null);
-        }}
-        onStop={() => onStopTask(task.id)}
-        onOpenPage={onOpenPage}
-      />
-    );
+
+  if (selected?.kind === "task") {
+    const task = tasks.find(({ id }) => id === selected.id);
+    if (task) {
+      return (
+        <TaskDetail
+          key={task.id}
+          task={task}
+          onBack={() => {
+            left.current = `task:${task.id}`;
+            onSelect(null);
+          }}
+          onStop={() => onStopTask(task.id)}
+          onOpenPage={onOpenPage}
+        />
+      );
+    }
   }
-  if (tasks.length === 0) {
+
+  if (selected?.kind === "helper") {
+    const helper = helpers.find(({ helperId }) => helperId === selected.id);
+    if (helper) {
+      return (
+        <HelperDetail
+          key={helper.helperId}
+          helper={helper}
+          onBack={() => {
+            left.current = `helper:${helper.helperId}`;
+            onSelect(null);
+          }}
+        />
+      );
+    }
+  }
+
+  if (tasks.length === 0 && helpers.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <div className="flex h-full flex-col items-center justify-center p-6 text-center">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-k-border bg-k-surface-subtle text-k-subtle">
-          <SquareTerminal size={18} />
+          <Layers size={18} />
         </div>
-        <p className="max-w-[28ch] text-k-ui text-k-muted">Nothing runs in the background.</p>
       </div>
     );
   }
+
+  type BgEntry =
+    | { kind: "helper"; helper: HelperItem }
+    | { kind: "task"; task: BackgroundTask };
+
+  const active: BgEntry[] = [
+    ...helpers.filter((h) => !h.done).map((helper): BgEntry => ({ kind: "helper", helper })),
+    ...tasks.filter((t) => t.state === "running").map((task): BgEntry => ({ kind: "task", task })),
+  ];
+  const finished: BgEntry[] = [
+    ...helpers.filter((h) => h.done).map((helper): BgEntry => ({ kind: "helper", helper })),
+    ...tasks.filter((t) => t.state !== "running").map((task): BgEntry => ({ kind: "task", task })),
+  ];
+
   const groups = [
-    { name: "Running", tasks: tasks.filter((task) => task.state === "running") },
-    { name: "Finished", tasks: tasks.filter((task) => task.state !== "running") },
-  ].filter((group) => group.tasks.length > 0);
+    { name: "Active", items: active },
+    { name: "Finished", items: finished },
+  ].filter((group) => group.items.length > 0);
+
   return (
     <div className="k-scroll flex h-full flex-col gap-5 overflow-y-auto px-[8px] py-[14px]">
       {groups.map((group) => (
         <section key={group.name} aria-label={group.name}>
-          <h2 className="px-[9px] pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-            {group.name}
+          <h2 className="flex items-center gap-2 px-[9px] pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            <span>{group.name}</span>
+            <span className="rounded-full bg-k-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-k-muted tabular-nums">
+              {group.items.length}
+            </span>
           </h2>
           <ul>
-            {group.tasks.map((task) => {
+            {group.items.map((entry) => {
+              if (entry.kind === "helper") {
+                const { helper } = entry;
+                const key = `helper:${helper.helperId}`;
+                return (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      className="k-row"
+                      autoFocus={key === left.current}
+                      title={helper.input || helper.role}
+                      onClick={() => onSelect({ kind: "helper", id: helper.helperId })}
+                    >
+                      {!helper.done ? (
+                        <Loader2 size={14} className="shrink-0 animate-spin text-k-accent" />
+                      ) : helper.failed ? (
+                        <XCircle size={14} className="shrink-0 text-k-bad" />
+                      ) : (
+                        <CheckCircle2 size={14} className="shrink-0 text-k-muted" />
+                      )}
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="truncate font-medium">{helper.role || "Sub-agent"}</div>
+                        {helper.input && (
+                          <div className="truncate text-k-small text-k-muted">{helper.input}</div>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 text-k-small ${
+                          helper.failed
+                            ? "text-k-bad"
+                            : !helper.done
+                              ? "text-k-accent"
+                              : "text-k-muted"
+                        }`}
+                      >
+                        {!helper.done ? "Active" : helper.failed ? "Failed" : "Done"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              }
+
+              const { task } = entry;
               const isRunning = task.state === "running";
               const name = task.label ?? task.command;
+              const key = `task:${task.id}`;
               return (
-                <li key={task.id} className="group relative">
+                <li key={key} className="group relative">
                   <button
                     type="button"
                     className="k-row"
-                    autoFocus={task.id === left.current}
+                    autoFocus={key === left.current}
                     title={task.command}
-                    onClick={() => onTask(task.id)}
+                    onClick={() => onSelect({ kind: "task", id: task.id })}
                   >
-                    <span className={`min-w-0 flex-1 truncate ${task.label ? "" : "font-mono text-k-small"}`}>
+                    <SquareTerminal
+                      size={14}
+                      className={`shrink-0 ${isRunning ? "text-k-accent" : "text-k-muted"}`}
+                    />
+                    <span
+                      className={`min-w-0 flex-1 truncate ${task.label ? "" : "font-mono text-k-small"}`}
+                    >
                       {name}
                     </span>
                     <span
@@ -140,20 +252,78 @@ export function Tasks({ tasks, taskId, onTask, onStopTask, onOpenPage }: TasksPr
   );
 }
 
-interface TaskProps {
+function HelperDetail({ helper, onBack }: { helper: HelperItem; onBack: () => void }) {
+  const outputText = helper.output.trim() || helper.steps.join("\n").trim();
+  return (
+    <div className="flex h-full flex-col">
+      <div className="k-pane-head px-2!">
+        <IconButton label="All backgrounds" autoFocus onClick={onBack}>
+          <ArrowLeft size={15} />
+        </IconButton>
+        <Users size={14} className="shrink-0 text-k-muted" />
+        <h2 className="k-file-path">{helper.role || "Sub-agent"}</h2>
+        {helper.model && (
+          <span className="hidden max-w-[140px] truncate text-k-small text-k-subtle sm:inline">
+            {modelName(helper.model)}
+          </span>
+        )}
+        <Badge tone={helper.failed ? "bad" : helper.done ? "good" : "slate"}>
+          {helper.failed ? "Failed" : helper.done ? "Done" : "Active"}
+        </Badge>
+      </div>
+
+      <div className="k-scroll can-select flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3.5">
+        {helper.input && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              Input
+            </h3>
+            <div className="rounded-k-md border border-k-border bg-k-surface-subtle/60 px-3 py-2 text-k-ui">
+              <MarkdownView text={helper.input} />
+            </div>
+          </section>
+        )}
+
+        {helper.thinking.trim() && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              Thinking
+            </h3>
+            <div className="rounded-k-md border border-k-border bg-k-code/50 px-3 py-2 text-k-ui text-k-muted">
+              <MarkdownView text={helper.thinking.trim()} streaming={!helper.done} />
+            </div>
+          </section>
+        )}
+
+        {outputText && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              Output
+            </h3>
+            <div className="rounded-k-md border border-k-border bg-k-surface px-3.5 py-2.5">
+              <MarkdownView text={outputText} streaming={!helper.done} />
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface TaskDetailProps {
   task: BackgroundTask;
   onBack: () => void;
   onStop: () => void;
   onOpenPage: (url: string) => void;
 }
 
-function Task({ task, onBack, onStop, onOpenPage }: TaskProps) {
+function TaskDetail({ task, onBack, onStop, onOpenPage }: TaskDetailProps) {
   const isRunning = task.state === "running";
   const served = isRunning ? localPages(task.output) : [];
   return (
     <div className="flex h-full flex-col">
       <div className="k-pane-head px-2!">
-        <IconButton label="All background commands" autoFocus onClick={onBack}>
+        <IconButton label="All backgrounds" autoFocus onClick={onBack}>
           <ArrowLeft size={15} />
         </IconButton>
         <h2 className="k-file-path">{task.label ?? "Command"}</h2>
@@ -166,13 +336,9 @@ function Task({ task, onBack, onStop, onOpenPage }: TaskProps) {
           </Button>
         )}
       </div>
-      <pre
-        aria-label="Script"
-        tabIndex={0}
-        className="can-select k-scroll max-h-[40%] shrink-0 overflow-y-auto border-b border-k-border bg-k-code px-[16px] py-3 text-k-small whitespace-pre-wrap wrap-anywhere"
-      >
-        {task.command}
-      </pre>
+      <div className="shrink-0 border-b border-k-border p-3">
+        <CodeBlock code={task.command} lang="bash" label="Input" />
+      </div>
       {served.length > 0 && (
         <div className="flex flex-wrap gap-2 border-b border-k-border px-[16px] py-2.5">
           {served.map((url) => (
@@ -186,7 +352,7 @@ function Task({ task, onBack, onStop, onOpenPage }: TaskProps) {
       {task.output ? (
         <Output text={task.output} />
       ) : (
-        <p className="px-[16px] py-3 text-k-muted">{isRunning ? "No output yet." : "It wrote nothing."}</p>
+        <p className="px-[16px] py-3 text-k-muted">{isRunning ? "Running…" : "No output."}</p>
       )}
     </div>
   );
@@ -204,13 +370,13 @@ function Output({ text }: { text: string }) {
       ref={ref}
       aria-label="Output"
       tabIndex={0}
-      className="can-select k-scroll min-h-0 flex-1 overflow-y-auto px-[16px] py-3 text-k-small whitespace-pre-wrap wrap-anywhere"
+      className="can-select k-scroll min-h-0 flex-1 overflow-y-auto px-[16px] py-3 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap wrap-anywhere"
       onScroll={(e) => {
         const box = e.currentTarget;
         follows.current = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
       }}
     >
-      {text}
+      <AnsiOutput text={text} />
     </pre>
   );
 }

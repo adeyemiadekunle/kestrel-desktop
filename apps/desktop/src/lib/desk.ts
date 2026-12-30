@@ -16,6 +16,32 @@ import type {
   SessionSnapshot,
 } from "../types";
 
+export interface HelperToolTrace {
+  callId: string;
+  name: string;
+  title: string;
+  args: Record<string, unknown>;
+  status: "running" | "ok" | "error";
+  output: string;
+  durationMs?: number;
+}
+
+export type HelperItem = {
+  id: number;
+  kind: "helper";
+  helperId: number;
+  role: string;
+  input?: string;
+  model?: string;
+  steps: string[];
+  traces: HelperToolTrace[];
+  thinking: string;
+  output: string;
+  costUsd?: number;
+  done: boolean;
+  failed?: boolean;
+};
+
 export type ChatItem = { id: number } & (
   | {
       kind: "user";
@@ -36,7 +62,7 @@ export type ChatItem = { id: number } & (
       output: string;
       durationMs?: number;
     }
-  | { kind: "helper"; helperId: number; role: string; steps: string[]; done: boolean }
+  | Omit<HelperItem, "id">
   | { kind: "note" | "error"; text: string }
 );
 type NewItem = ChatItem extends infer Item ? (Item extends ChatItem ? Omit<Item, "id"> : never) : never;
@@ -404,12 +430,28 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
       );
       const item = chat.items[at];
       if (item?.kind !== "step") break;
+      const preview = String(event.preview ?? "");
       chat.put(at, {
         ...item,
         status: event.is_error ? "error" : "ok",
-        output: String(event.preview ?? ""),
+        output: preview,
         durationMs: Number(event.duration_ms ?? 0),
       });
+      // Backfill sub-agent output from the completed parent tool call if none was streamed.
+      if (item.name === "subagent" && preview) {
+        const helperIdx = chat.items.findLastIndex(
+          (entry) => entry.kind === "helper" && !entry.output,
+        );
+        const helper = helperIdx >= 0 ? chat.items[helperIdx] : null;
+        if (helper?.kind === "helper") {
+          chat.put(helperIdx, {
+            ...helper,
+            output: preview,
+            done: true,
+            failed: Boolean(event.is_error) || helper.failed,
+          });
+        }
+      }
       break;
     }
     case "subagent":
@@ -484,24 +526,107 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
   }
 }
 
+function findSubagentInput(chat: Chat, role: string): string | undefined {
+  for (let i = chat.items.length - 1; i >= 0; i--) {
+    const entry = chat.items[i];
+    if (entry.kind !== "step") continue;
+    if (entry.name === "subagent") {
+      const prompt = entry.args.prompt ?? entry.args.task ?? entry.args.instruction;
+      if (typeof prompt === "string" && prompt.trim()) return prompt.trim();
+    } else if (entry.name === "subagents_parallel" && Array.isArray(entry.args.tasks)) {
+      const match = entry.args.tasks.find((t) => {
+        const rec = asRecord(t);
+        return String(rec.role ?? rec.agent ?? "").toLowerCase() === role.toLowerCase();
+      });
+      const rec = asRecord(match);
+      const prompt = rec.prompt ?? rec.task ?? rec.instruction;
+      if (typeof prompt === "string" && prompt.trim()) return prompt.trim();
+    }
+  }
+  return undefined;
+}
+
 function takeHelperEvent(chat: Chat, event: HarnessEvent) {
   const inner = asRecord(event.event);
   const helperId = Number(event.id ?? 0);
+  const role = String(event.role ?? "");
   let at = chat.items.findIndex((item) => item.kind === "helper" && item.helperId === helperId);
   if (at < 0) {
     chat.closeText();
-    chat.add({ kind: "helper", helperId, role: String(event.role ?? ""), steps: [], done: false });
+    const explicitInput =
+      typeof event.task === "string"
+        ? event.task
+        : typeof event.prompt === "string"
+          ? event.prompt
+          : findSubagentInput(chat, role);
+    chat.add({
+      kind: "helper",
+      helperId,
+      role,
+      input: explicitInput,
+      steps: [],
+      traces: [],
+      thinking: "",
+      output: "",
+      done: false,
+    });
     at = chat.items.length - 1;
   }
   const helper = chat.items[at];
   if (helper.kind !== "helper") return;
-  if (inner.type === "tool_call_requested") {
-    const step = describeStep(String(inner.name ?? ""), asRecord(inner.arguments), "running");
-    chat.put(at, { ...helper, steps: [...helper.steps, `${step.verb} ${step.target}`.trim()] });
+  if (inner.type === "step_started") {
+    const model = String(inner.model ?? "");
+    if (model) chat.put(at, { ...helper, model });
+  } else if (inner.type === "thinking_delta") {
+    const delta = String(inner.text ?? "");
+    if (delta) chat.put(at, { ...helper, thinking: helper.thinking + delta });
+  } else if (inner.type === "text_delta") {
+    const delta = String(inner.text ?? "");
+    if (delta) chat.put(at, { ...helper, output: helper.output + delta });
+  } else if (inner.type === "tool_call_requested") {
+    const name = String(inner.name ?? "");
+    const args = asRecord(inner.arguments);
+    const step = describeStep(name, args, "running");
+    const title = `${step.verb} ${step.target}`.trim();
+    const trace: HelperToolTrace = {
+      callId: String(inner.id ?? `${helper.traces.length + 1}`),
+      name,
+      title,
+      args,
+      status: "running",
+      output: "",
+    };
+    chat.put(at, {
+      ...helper,
+      steps: [...helper.steps, title],
+      traces: [...helper.traces, trace],
+    });
   } else if (inner.type === "tool_call_completed") {
     chat.view.steps += 1;
+    const callId = String(inner.id ?? "");
+    const nextStatus = inner.is_error ? "error" : "ok";
+    const traces = helper.traces.map((trace) => {
+      if (trace.status !== "running") return trace;
+      if (callId && trace.callId !== callId) return trace;
+      const doneWords = describeStep(trace.name, trace.args, nextStatus);
+      return {
+        ...trace,
+        title: `${doneWords.verb} ${doneWords.target}`.trim(),
+        status: nextStatus as "ok" | "error",
+        output: String(inner.preview ?? ""),
+        durationMs: Number(inner.duration_ms ?? 0),
+      };
+    });
+    chat.put(at, { ...helper, traces });
   } else if (inner.type === "turn_finished") {
-    chat.put(at, { ...helper, done: true });
+    const costUsd = typeof inner.cost_usd === "number" ? inner.cost_usd : helper.costUsd;
+    const outcome = String(inner.outcome ?? "");
+    chat.put(at, {
+      ...helper,
+      done: true,
+      costUsd,
+      failed: outcome === "error" || outcome === "checks_failed",
+    });
   }
 }
 

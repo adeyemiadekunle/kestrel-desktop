@@ -7,10 +7,12 @@ use crate::backend::approvals::{ApprovalChoice, OpenInteractions};
 use crate::backend::github::{GitHubCode, GitHubStatus};
 use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
-    BackgroundTask, Delivery, EarlierMessage, EngineBackend, FoundInSession, InspectorSnapshot,
-    ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus, SessionListItem,
-    SessionSnapshot, ShownFile, UndoneTurn, WentBack, WorkspaceSummary, WorktreeMergeResult,
+    BackgroundTask, Delivery, DirEntry, EarlierMessage, EngineBackend, FoundInSession,
+    InspectorSnapshot, ModelCatalogItem, OpenedSession, PromptImageInput, ProviderAuthStatus,
+    SessionListItem, SessionSnapshot, ShownFile, UndoneTurn, WentBack, WorkspaceSummary,
+    WorktreeMergeResult,
 };
+use crate::terminal::{TerminalManager, TerminalRunResult, TerminalShell};
 use kestrel_sdk::{PermissionMode, ThinkingLevel, UsageReport};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,6 +21,7 @@ use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub backend: Arc<dyn EngineBackend>,
+    pub terminals: Arc<TerminalManager>,
 }
 
 type Reply<T> = Result<T, String>;
@@ -342,6 +345,15 @@ pub async fn list_workspace_files(
 }
 
 #[tauri::command]
+pub async fn list_directory(
+    state: State<'_, AppState>,
+    workspace: PathBuf,
+    dir: String,
+) -> Reply<Vec<DirEntry>> {
+    run(state, move |b| b.list_directory(&workspace, &dir)).await
+}
+
+#[tauri::command]
 pub async fn read_file(
     state: State<'_, AppState>,
     workspace: PathBuf,
@@ -521,4 +533,49 @@ pub async fn try_server(
     server: String,
 ) -> Reply<Vec<String>> {
     run(state, move |b| b.try_server(&workspace, &server)).await
+}
+
+#[tauri::command]
+pub async fn terminal_shells() -> Reply<Vec<TerminalShell>> {
+    Ok(TerminalManager::available_shells())
+}
+
+#[tauri::command]
+pub async fn terminal_run(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    terminal_id: String,
+    workspace: PathBuf,
+    cwd: Option<PathBuf>,
+    command: String,
+    shell: Option<String>,
+) -> Reply<TerminalRunResult> {
+    let terminals = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        terminals.run(app, terminal_id, workspace, cwd, command, shell)
+    })
+    .await
+    .map_err(|_| "Kestrel ran into a mistake of its own".to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn terminal_input(
+    state: State<'_, AppState>,
+    terminal_id: String,
+    text: String,
+) -> Reply<bool> {
+    let terminals = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.write_input(&terminal_id, &text))
+        .await
+        .map_err(|_| "Kestrel ran into a mistake of its own".to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn terminal_kill(state: State<'_, AppState>, terminal_id: String) -> Reply<bool> {
+    let terminals = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.kill(&terminal_id))
+        .await
+        .map_err(|_| "Kestrel ran into a mistake of its own".to_string())
 }

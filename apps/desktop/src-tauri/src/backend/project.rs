@@ -3,7 +3,7 @@
 //! A project's own Git settings can name programs that Git starts, even for `git diff`. A project
 //! may come from a stranger, so none of them run here.
 
-use super::types::{HydratedImage, ShownFile};
+use super::types::{DirEntry, HydratedImage, ShownFile};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use std::collections::HashMap;
@@ -332,6 +332,65 @@ pub fn find_files(dir: &Path, query: &str, limit: usize) -> Vec<String> {
     found.into_iter().map(|(_, _, file)| file).collect()
 }
 
+/// Lists direct children of `relative` (or the workspace root when empty) for the file explorer.
+pub fn list_directory(dir: &Path, relative: &str) -> Result<Vec<DirEntry>> {
+    let root = kestrel::paths::PathExt::canonical(dir)
+        .with_context(|| format!("{} is not there any more", dir.display()))?;
+    let trimmed = relative.trim().trim_start_matches(['/', '\\']);
+    let raw_target = if trimmed.is_empty() {
+        root.clone()
+    } else {
+        root.join(trimmed)
+    };
+    let target = kestrel::paths::PathExt::canonical(raw_target.as_path())
+        .with_context(|| format!("{relative} is not there any more"))?;
+    ensure!(
+        target.starts_with(&root),
+        "{relative} is not in the folder of this project"
+    );
+    ensure!(target.is_dir(), "{relative} is not a folder");
+
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&target)
+        .with_context(|| format!("{} cannot be read", target.display()))?
+    {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".git" {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        // Follow symlinks only if they stay inside the project root.
+        let is_dir = if kind.is_symlink() {
+            let Ok(linked) = kestrel::paths::PathExt::canonical(entry.path().as_path()) else {
+                continue;
+            };
+            if !linked.starts_with(&root) {
+                continue;
+            }
+            linked.is_dir()
+        } else {
+            kind.is_dir()
+        };
+        let Ok(rel) = entry.path().strip_prefix(&root) else {
+            continue;
+        };
+        let path = rel.to_string_lossy().replace('\\', "/");
+        entries.push(DirEntry { name, path, is_dir });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
 /// The largest file that is shown.
 const SHOWN_LIMIT: u64 = 2_000_000;
 
@@ -625,5 +684,33 @@ mod tests {
         }
         let found = find_files(dir.path(), "app", 9);
         assert_eq!(found, ["main/app.rs", "docs/my-app.md", "app/main.rs"]);
+    }
+
+    #[test]
+    fn lists_directories_first_and_stays_inside_workspace() {
+        let outer = tempfile::tempdir().unwrap();
+        let dir = outer.path().join("project");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("README.md"), "hi").unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "").unwrap();
+
+        let root = list_directory(&dir, "").unwrap();
+        let names: Vec<_> = root.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+        assert_eq!(
+            names,
+            [
+                ("docs", true),
+                ("src", true),
+                ("Cargo.toml", false),
+                ("README.md", false),
+            ]
+        );
+        let nested = list_directory(&dir, "src").unwrap();
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0].path, "src/main.rs");
+        assert!(list_directory(&dir, "..").is_err());
     }
 }
