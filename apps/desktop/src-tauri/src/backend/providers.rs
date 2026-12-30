@@ -4,7 +4,9 @@ use super::{ModelCatalogItem, ProviderAuthStatus, ProviderPlace};
 use anyhow::{bail, ensure, Context, Result};
 use kestrel::config::NO_MODEL;
 use kestrel::credentials;
-use kestrel::llm::capabilities::{builtin_model_catalog, ModelCapabilities, ModelSpec, ProviderKind};
+use kestrel::llm::capabilities::{
+    builtin_model_catalog, ModelCapabilities, ModelSpec, ProviderKind,
+};
 use kestrel::llm::transport::{DefaultHttpTransport, HttpTransport};
 use kestrel::llm::{
     check_api_key, effective_base_url, get_env_var, key_source, list_provider_models,
