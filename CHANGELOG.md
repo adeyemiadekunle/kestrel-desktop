@@ -4,6 +4,23 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+- **Built-in interactive terminal (`TerminalView`)**: added an integrated PTY terminal defaulting to Bash with live cursor tracking, ANSI output rendering, and clean minimal chrome.
+- **Project Files explorer & `Backgrounds` inspector**: added right-panel file tree browsing (`FilesView` / `FileView`) with clickable `file:line` / `file:start-end` links (supporting Next.js/SvelteKit brackets and Windows paths), and renamed Tasks to **Backgrounds** showing Active and Finished sub-agent / background process inputs and outputs.
+- **Reusable `@kestrel-code/ui` components & 40+ language syntax highlighting**: built shared `MarkdownView`, `CodeBlock`, `AnsiOutput`, `TraceView`, `Select`, `ChoicePromptCard`, `PlanCard`, `TurnChangesCard`, `QueuedMessagesCard`, and `WorkspaceSwitcher` components with syntax highlighting across 40+ languages.
+- **Workspace switcher & collapsible Queued Messages stack**: upgraded the project switcher with hover-swap `✓`/`×` indicators, parent path disambiguation, and branch context; added a collapsible `Queued Messages` stack above the composer with send-now (steer), edit, and remove controls.
+- **Automatic OpenRouter default model selection**: connecting OpenRouter automatically selects and renders a default model in the model picker.
+
+### Changed
+- **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:
+  - Right-aligned user prompt bubbles and left-aligned assistant replies with the animated Kestrel bird logo on live thinking/working states.
+  - Collapsed tool/edit/plan execution traces into quiet `Worked for … ›` rows interleaved between assistant summaries, paired with an inline `N/M steps` step-list toggle (removing duplicate plan cards).
+  - Compact collapsed `TurnChangesCard` (`N files changed +A -R ›`) with a pill-rounded **Review** button, icon-only turn footer, and arrow-only scroll-to-bottom button.
+  - Unified `QuestionCard` and `ApprovalCard` on `ChoicePromptCard` with numbered rows, `↑`/`↓`/`1`–`9`/`Enter`/`Esc` keyboard controls, `(Recommended)` badges, sequential multi-question support, and clean Q&A summaries (`AnsweredQuestionsCard`).
+
+### Security
+- **Patched `zbus` / `zvariant` advisories**: updated `zbus` (`5.19.2`), `zvariant` (`5.15.2`), and `zvariant_utils` (`4.2.1`) in `Cargo.lock` to resolve `RUSTSEC-2026-0740` and `RUSTSEC-2026-0741`.
+
 ## [0.3.0] - 2026-12-29
 
 Built on [Kestrel 0.13.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.13.0).
