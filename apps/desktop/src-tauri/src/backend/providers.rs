@@ -4,7 +4,7 @@ use super::{ModelCatalogItem, ProviderAuthStatus, ProviderPlace};
 use anyhow::{bail, ensure, Context, Result};
 use kestrel::config::NO_MODEL;
 use kestrel::credentials;
-use kestrel::llm::capabilities::{ModelCapabilities, ModelSpec, ProviderKind};
+use kestrel::llm::capabilities::{builtin_model_catalog, ModelCapabilities, ModelSpec, ProviderKind};
 use kestrel::llm::transport::{DefaultHttpTransport, HttpTransport};
 use kestrel::llm::{
     check_api_key, effective_base_url, get_env_var, key_source, list_provider_models,
@@ -44,8 +44,8 @@ pub fn default_model_for(provider: ProviderKind) -> Option<String> {
     if provider == ProviderKind::OpenRouter {
         return Some(OPENROUTER_DEFAULT_MODEL.to_string());
     }
-    if let Some(entry) = kestrel::llm::builtin_model_catalog()
-        .iter()
+    if let Some(entry) = builtin_model_catalog()
+        .into_iter()
         .find(|entry| entry.provider == provider)
     {
         return Some(entry.spec.to_string());

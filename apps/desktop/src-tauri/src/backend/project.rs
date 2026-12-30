@@ -364,9 +364,10 @@ pub fn list_directory(dir: &Path, relative: &str) -> Result<Vec<DirEntry>> {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        let entry_path = entry.path();
         // Follow symlinks only if they stay inside the project root.
         let is_dir = if kind.is_symlink() {
-            let Ok(linked) = kestrel::paths::PathExt::canonical(entry.path().as_path()) else {
+            let Ok(linked) = kestrel::paths::PathExt::canonical(entry_path.as_path()) else {
                 continue;
             };
             if !linked.starts_with(&root) {
@@ -376,7 +377,7 @@ pub fn list_directory(dir: &Path, relative: &str) -> Result<Vec<DirEntry>> {
         } else {
             kind.is_dir()
         };
-        let Ok(rel) = entry.path().strip_prefix(&root) else {
+        let Ok(rel) = entry_path.strip_prefix(&root) else {
             continue;
         };
         let path = rel.to_string_lossy().replace('\\', "/");

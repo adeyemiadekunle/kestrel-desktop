@@ -20,6 +20,7 @@ use approvals::{
 };
 use events::EventForwarder;
 use github::GitHub;
+use kestrel::config::NO_MODEL;
 use kestrel::plugins::TrustedPluginsStore;
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
 use kestrel_sdk::{
@@ -307,12 +308,12 @@ impl EmbeddedKestrelBackend {
 
         let of_session = earlier.as_ref();
         let of_session = of_session.and_then(|s| config.model_of_session(&s.model_spec));
-        let mut model = of_session.unwrap_or_else(|| config.default_model.clone());
-        if model == NO_MODEL {
-            if let Some(auto_model) = providers::first_ready_default_model() {
-                model = auto_model;
-            }
-        }
+        let model = of_session.unwrap_or_else(|| config.default_model.clone());
+        let model = if model == NO_MODEL {
+            providers::first_ready_default_model().unwrap_or(model)
+        } else {
+            model
+        };
         let mut mode = self.first_mode(workspace, &config);
         // The file of a session can come with the project, so it can only make this stricter.
         if let Some(earlier) = earlier.as_ref().and_then(|s| s.mode) {
