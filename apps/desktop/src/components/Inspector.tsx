@@ -1,25 +1,22 @@
-import { Badge, Button, DiffView, IconButton } from "@kestrel-code/ui/react";
+import { formatUsd } from "@kestrel-code/ui/core";
+import { Button, DiffView, IconButton, KestrelMark } from "@kestrel-code/ui/react";
 import {
-  ArrowLeft,
-  CheckCircle2,
+  ChevronRight,
   FileDiff,
   Globe,
   Layers,
-  Loader2,
   Square,
-  SquareTerminal,
   Undo2,
-  Users,
-  XCircle,
 } from "lucide-react";
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type HelperItem, type HelperRow, helperTrees, type SessionView } from "../lib/desk";
 import { modelName, taskNote, taskState } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import type { BackgroundTask, InspectorSnapshot } from "../types";
 import { AnsiOutput } from "./AnsiOutput";
-import { CodeBlock } from "./CodeBlock";
 import { MarkdownView } from "./MarkdownView";
+import { Tail, TimeTail, useNow } from "./Tail";
+import { StepTitle, TraceList } from "./TraceView";
 
 export interface InspectorProps {
   view: SessionView;
@@ -53,8 +50,8 @@ export function Changes({
   if (!data.diff.trim()) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-k-border bg-k-surface-subtle text-k-subtle">
-          <FileDiff size={18} />
+        <div className="text-k-subtle">
+          <FileDiff size={22} strokeWidth={1.5} />
         </div>
         <p className="max-w-[28ch] text-k-ui text-k-muted">{data.diffNote || "No changes yet."}</p>
         {undo}
@@ -86,6 +83,9 @@ export interface BackgroundsProps extends Pick<InspectorProps, "tasks" | "onStop
   selected: SelectedBackground;
   onSelect: (next: SelectedBackground) => void;
   onOpenPage: (url: string) => void;
+  onOpenFile?: (path: string) => void;
+  /** The folder of the project, which paths leave out. */
+  root?: string;
 }
 
 /** Sub-agent processes (with input and output) and background shell commands. */
@@ -96,334 +96,338 @@ export function Backgrounds({
   onSelect,
   onStopTask,
   onOpenPage,
+  onOpenFile,
+  root,
 }: BackgroundsProps) {
-  const left = useRef<string | null>(null);
-
-  if (selected?.kind === "task") {
-    const task = tasks.find(({ id }) => id === selected.id);
-    if (task) {
-      return (
-        <TaskDetail
-          key={task.id}
-          task={task}
-          onBack={() => {
-            left.current = `task:${task.id}`;
-            onSelect(null);
-          }}
-          onStop={() => onStopTask(task.id)}
-          onOpenPage={onOpenPage}
-        />
-      );
-    }
-  }
-
-  if (selected?.kind === "helper") {
-    const helper = helpers.find(({ helperId }) => helperId === selected.id);
-    if (helper) {
-      return (
-        <HelperDetail
-          key={helper.helperId}
-          helper={helper}
-          startedBy={helpers.find(({ helperId }) => helperId === helper.parent)}
-          started={helpers.filter(({ parent }) => parent === helper.helperId)}
-          onOpen={(id) => onSelect({ kind: "helper", id })}
-          onBack={() => {
-            left.current = `helper:${helper.helperId}`;
-            onSelect(null);
-          }}
-        />
-      );
-    }
-  }
+  const [showsFinished, setShowsFinished] = useState(false);
 
   if (tasks.length === 0 && helpers.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-k-border bg-k-surface-subtle text-k-subtle">
-          <Layers size={18} />
+        <div className="text-k-subtle">
+          <Layers size={22} strokeWidth={1.5} />
         </div>
+        <p className="mt-3 max-w-[28ch] text-k-ui text-k-muted">
+          Nothing runs in the background. Sub-agents and long commands appear here.
+        </p>
       </div>
     );
   }
 
-  type BgEntry =
-    | ({ kind: "helper" } & HelperRow)
-    | { kind: "task"; task: BackgroundTask };
-
   // One that is done stays below the one that started it for as long as that one works.
   const trees = helperTrees(helpers);
   const isActive = (tree: HelperRow[]) => tree.some(({ helper }) => !helper.done);
-  const rows = (some: HelperRow[][]) =>
-    some.flat().map((row): BgEntry => ({ kind: "helper", ...row }));
+  const running = tasks.filter((task) => task.state === "running");
+  const ended = tasks.filter((task) => task.state !== "running");
+  const activeHelpers = trees.filter(isActive).flat();
+  const endedHelpers = trees.filter((tree) => !isActive(tree)).flat();
+  const active = activeHelpers.filter(({ helper }) => !helper.done).length + running.length;
+  const finished = endedHelpers.length + ended.length;
+  const failed =
+    endedHelpers.filter(({ helper }) => helper.failed).length +
+    ended.filter((task) => task.state === "ended" && task.exitCode).length;
+  const isOpen = (task: BackgroundTask) => selected?.kind === "task" && selected.id === task.id;
+  const isHelperOpen = (helper: HelperItem) =>
+    selected?.kind === "helper" && selected.id === helper.helperId;
+  const isFinishedOpen =
+    ended.some(isOpen) || endedHelpers.some(({ helper }) => isHelperOpen(helper));
+  // With nothing else to see, or one of them asked for, they are not hidden.
+  const isFinishedShown = showsFinished || active === 0 || isFinishedOpen;
 
-  const active: BgEntry[] = [
-    ...rows(trees.filter(isActive)),
-    ...tasks.filter((t) => t.state === "running").map((task): BgEntry => ({ kind: "task", task })),
-  ];
-  const finished: BgEntry[] = [
-    ...rows(trees.filter((tree) => !isActive(tree))),
-    ...tasks.filter((t) => t.state !== "running").map((task): BgEntry => ({ kind: "task", task })),
-  ];
-
-  const groups = [
-    {
-      name: "Active",
-      items: active,
-      count: active.filter((entry) => entry.kind === "task" || !entry.helper.done).length,
-    },
-    { name: "Finished", items: finished, count: finished.length },
-  ].filter((group) => group.items.length > 0);
+  const helperRow = ({ helper, depth }: HelperRow) => (
+    <HelperLine
+      key={`helper:${helper.helperId}`}
+      helper={helper}
+      depth={depth}
+      root={root}
+      isOpen={isHelperOpen(helper)}
+      onToggle={() =>
+        onSelect(isHelperOpen(helper) ? null : { kind: "helper", id: helper.helperId })
+      }
+      onOpenFile={onOpenFile}
+    />
+  );
+  const taskRow = (task: BackgroundTask) => (
+    <TaskLine
+      key={`task:${task.id}`}
+      task={task}
+      isOpen={isOpen(task)}
+      onToggle={() => onSelect(isOpen(task) ? null : { kind: "task", id: task.id })}
+      onStop={() => onStopTask(task.id)}
+      onOpenPage={onOpenPage}
+    />
+  );
 
   return (
-    <div className="k-scroll flex h-full flex-col gap-5 overflow-y-auto px-[8px] py-[14px]">
-      {groups.map((group) => (
-        <section key={group.name} aria-label={group.name}>
-          <h2 className="flex items-center gap-2 px-[9px] pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-            <span>{group.name}</span>
-            <span className="rounded-full bg-k-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-k-muted tabular-nums">
-              {group.count}
-            </span>
-          </h2>
-          <ul>
-            {group.items.map((entry) => {
-              if (entry.kind === "helper") {
-                const { helper, depth } = entry;
-                const key = `helper:${helper.helperId}`;
-                return (
-                  <li key={key}>
-                    <button
-                      type="button"
-                      className="k-row"
-                      autoFocus={key === left.current}
-                      style={depth > 0 ? { paddingLeft: `${9 + depth * 20}px` } : undefined}
-                      title={helper.input || helper.role}
-                      onClick={() => onSelect({ kind: "helper", id: helper.helperId })}
-                    >
-                      {!helper.done ? (
-                        <Loader2 size={14} className="shrink-0 animate-spin text-k-accent" />
-                      ) : helper.failed ? (
-                        <XCircle size={14} className="shrink-0 text-k-bad" />
-                      ) : (
-                        <CheckCircle2 size={14} className="shrink-0 text-k-muted" />
-                      )}
-                      <div className="min-w-0 flex-1 text-left">
-                        <div className="truncate font-medium">
-                          {depth > 0 && <span className="sr-only">Nested sub-agent: </span>}
-                          {helper.role || "Sub-agent"}
-                        </div>
-                        {helper.input && (
-                          <div className="truncate text-k-small text-k-muted">{helper.input}</div>
-                        )}
-                      </div>
-                      <span
-                        className={`shrink-0 text-k-small ${
-                          helper.failed
-                            ? "text-k-bad"
-                            : !helper.done
-                              ? "text-k-accent"
-                              : "text-k-muted"
-                        }`}
-                      >
-                        {!helper.done ? "Active" : helper.failed ? "Failed" : "Done"}
-                      </span>
-                    </button>
-                  </li>
-                );
-              }
-
-              const { task } = entry;
-              const isRunning = task.state === "running";
-              const name = task.label ?? task.command;
-              const key = `task:${task.id}`;
-              return (
-                <li key={key} className="group relative">
-                  <button
-                    type="button"
-                    className="k-row"
-                    autoFocus={key === left.current}
-                    title={task.command}
-                    onClick={() => onSelect({ kind: "task", id: task.id })}
-                  >
-                    <SquareTerminal
-                      size={14}
-                      className={`shrink-0 ${isRunning ? "text-k-accent" : "text-k-muted"}`}
-                    />
-                    <span
-                      className={`min-w-0 flex-1 truncate ${task.label ? "" : "font-mono text-k-small"}`}
-                    >
-                      {name}
-                    </span>
-                    <span
-                      className={`shrink-0 text-k-small tabular-nums ${task.exitCode ? "text-k-bad" : "text-k-muted"} ${isRunning ? "group-focus-within:opacity-0 group-hover:opacity-0" : ""}`}
-                    >
-                      {taskNote(task)}
-                    </span>
-                  </button>
-                  {isRunning && (
-                    <IconButton
-                      label={`Stop ${name}`}
-                      className="absolute! top-1/2 right-1 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-                      onClick={() => onStopTask(task.id)}
-                    >
-                      <Square size={11} fill="currentColor" />
-                    </IconButton>
-                  )}
-                </li>
-              );
-            })}
+    <div className="k-scroll flex h-full flex-col gap-6 overflow-y-auto p-3">
+      {active > 0 && (
+        <section aria-label="Running">
+          <div className="flex min-h-7 items-center justify-between pb-1.5">
+            <h2 className="k-group-head pb-0!">Running {active}</h2>
+            {running.length > 1 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => running.forEach((task) => onStopTask(task.id))}
+              >
+                Stop all commands
+              </Button>
+            )}
+          </div>
+          <ul className="flex flex-col gap-2">
+            {activeHelpers.map(helperRow)}
+            {running.map(taskRow)}
           </ul>
         </section>
-      ))}
+      )}
+      {finished > 0 && (
+        <section aria-label="Finished">
+          <h2>
+            <button
+              type="button"
+              className="k-group-head cursor-pointer rounded-k-sm hover:text-k-text"
+              aria-expanded={isFinishedShown}
+              disabled={active === 0}
+              onClick={() => {
+                if (isFinishedShown && isFinishedOpen) onSelect(null);
+                setShowsFinished(!isFinishedShown);
+              }}
+            >
+              Finished {finished}
+              {failed > 0 && <span className="pl-1.5 text-k-bad">{failed} failed</span>}
+              {active > 0 && <Chevron isOpen={isFinishedShown} />}
+            </button>
+          </h2>
+          {isFinishedShown && (
+            <ul className="flex flex-col gap-0.5">
+              {endedHelpers.map(helperRow)}
+              {ended.map(taskRow)}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }
 
-interface HelperDetailProps {
-  helper: HelperItem;
-  startedBy?: HelperItem;
-  /** Those that this one started itself. */
-  started: HelperItem[];
-  onOpen: (helperId: number) => void;
-  onBack: () => void;
+/** At the end of what opens in its place. */
+function Chevron({ isOpen }: { isOpen: boolean }) {
+  return (
+    <ChevronRight
+      size={14}
+      aria-hidden="true"
+      className={`shrink-0 text-k-subtle transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`}
+    />
+  );
 }
 
-function HelperDetail({ helper, startedBy, started, onOpen, onBack }: HelperDetailProps) {
-  const outputText = helper.output.trim() || helper.steps.join("\n").trim();
-  return (
-    <div className="flex h-full flex-col">
-      <div className="k-pane-head px-2!">
-        <IconButton label="All backgrounds" autoFocus onClick={onBack}>
-          <ArrowLeft size={15} />
-        </IconButton>
-        <Users size={14} className="shrink-0 text-k-muted" />
-        <h2 className="k-file-path">{helper.role || "Sub-agent"}</h2>
-        {helper.model && (
-          <span className="hidden max-w-[140px] truncate text-k-small text-k-subtle sm:inline">
-            {modelName(helper.model)}
-          </span>
-        )}
-        <Badge tone={helper.failed ? "bad" : helper.done ? "good" : "slate"}>
-          {helper.failed ? "Failed" : helper.done ? "Done" : "Active"}
-        </Badge>
-      </div>
+/** What was opened from somewhere else, such as the conversation, comes into view. */
+function useInView(isOpen: boolean) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isOpen) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [isOpen]);
+  return ref;
+}
 
-      <div className="k-scroll can-select flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3.5">
-        {startedBy && (
-          <p className="text-k-small text-k-muted">
-            Started by{" "}
-            <button type="button" className="k-link" onClick={() => onOpen(startedBy.helperId)}>
-              {startedBy.role || "Sub-agent"}
-            </button>
-          </p>
-        )}
-        {helper.input && (
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-              Input
-            </h3>
-            <div className="rounded-k-md border border-k-border bg-k-surface-subtle/60 px-3 py-2 text-k-ui">
+interface HelperLineProps {
+  helper: HelperItem;
+  depth: number;
+  root?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  onOpenFile?: (path: string) => void;
+}
+
+/** A sub-agent. The bird is with it, and beats its wings while the sub-agent works. */
+function HelperLine({ helper, depth, root, isOpen, onToggle, onOpenFile }: HelperLineProps) {
+  const isRunning = !helper.done;
+  const ref = useInView(isOpen);
+  const count = helper.traces.length || helper.steps.length;
+  const steps = `${count} ${count === 1 ? "step" : "steps"}`;
+  const now = isRunning ? helper.traces.findLast((trace) => trace.status === "running") : undefined;
+  const bird = isRunning ? "text-k-accent" : helper.failed ? "text-k-bad" : "text-k-subtle";
+  const details = [
+    helper.model && modelName(helper.model),
+    helper.costUsd ? formatUsd(helper.costUsd) : "",
+  ].filter(Boolean);
+  return (
+    <li
+      className="background"
+      data-running={isRunning || undefined}
+      data-open={isOpen || undefined}
+      style={depth > 0 ? { marginLeft: `${depth * 20}px` } : undefined}
+    >
+      <div className="flex items-center">
+        <button
+          ref={ref}
+          type="button"
+          className="background-head"
+          aria-expanded={isOpen}
+          title={isOpen ? undefined : helper.input || helper.role}
+          onClick={onToggle}
+        >
+          <KestrelMark size={16} working={isRunning} className={bird} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate">
+                {depth > 0 && <span className="sr-only">Nested sub-agent: </span>}
+                {helper.role || "Sub-agent"}
+              </span>
+              <Chevron isOpen={isOpen} />
+            </span>
+            {!isOpen && (now || helper.input) && (
+              <span className="mt-0.5 block truncate text-k-small text-k-muted">
+                {now ? <StepTitle name={now.name} args={now.args} status="running" root={root} /> : helper.input?.replaceAll("`", "")}
+              </span>
+            )}
+          </span>
+          <span
+            className={`shrink-0 text-k-small tabular-nums ${helper.failed ? "text-k-bad" : "text-k-muted"}`}
+          >
+            {isRunning ? (count > 0 ? steps : "Starting") : helper.failed ? "Failed" : "Done"}
+          </span>
+        </button>
+      </div>
+      {isRunning && (
+        <div className="pl-[26px]">
+          <Tail
+            bars={helper.traces.filter((trace) => trace.status !== "running").length}
+            title="One bar for each step"
+          />
+        </div>
+      )}
+      {isOpen && (
+        <div className="can-select flex flex-col gap-3 pr-3.5 pb-4 pl-10">
+          {helper.input && (
+            <div className="text-k-muted">
               <MarkdownView text={helper.input} />
             </div>
-          </section>
-        )}
-
-        {helper.thinking.trim() && (
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-              Thinking
-            </h3>
-            <div className="rounded-k-md border border-k-border bg-k-code/50 px-3 py-2 text-k-ui text-k-muted">
-              <MarkdownView text={helper.thinking.trim()} streaming={!helper.done} />
+          )}
+          {helper.thinking.trim() && (
+            <Fold label="Thinking">
+              <div className="text-k-muted">
+                <MarkdownView text={helper.thinking.trim()} streaming={isRunning} />
+              </div>
+            </Fold>
+          )}
+          {count > 0 && (
+            <Fold label={steps}>
+              {helper.traces.length > 0 ? (
+                <TraceList
+                  traces={helper.traces}
+                  root={root}
+                  onOpenFile={onOpenFile && ((path) => onOpenFile(path))}
+                />
+              ) : (
+                <p className="text-k-muted whitespace-pre-wrap">{helper.steps.join("\n")}</p>
+              )}
+            </Fold>
+          )}
+          {helper.output.trim() && (
+            <div className="border-t border-k-border pt-3">
+              <MarkdownView text={helper.output.trim()} streaming={isRunning} />
             </div>
-          </section>
-        )}
+          )}
+          {details.length > 0 && (
+            <p className="text-k-small text-k-muted">{details.join(", ")}</p>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
 
-        {outputText && (
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-              Output
-            </h3>
-            <div className="rounded-k-md border border-k-border bg-k-surface px-3.5 py-2.5">
-              <MarkdownView text={outputText} streaming={!helper.done} />
-            </div>
-          </section>
-        )}
-
-        {started.length > 0 && (
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-              Sub-agents
-            </h3>
-            <ul>
-              {started.map((other) => (
-                <li key={other.helperId}>
-                  <button
-                    type="button"
-                    className="k-row"
-                    title={other.input || other.role}
-                    onClick={() => onOpen(other.helperId)}
-                  >
-                    <Users size={14} className="shrink-0 text-k-muted" />
-                    <span className="min-w-0 flex-1 truncate">{other.role || "Sub-agent"}</span>
-                    <span className={`shrink-0 text-k-small ${other.failed ? "text-k-bad" : "text-k-muted"}`}>
-                      {!other.done ? "Active" : other.failed ? "Failed" : "Done"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
+/** More of the same thing, which is there for whoever wants to know. */
+function Fold({ label, children }: { label: string; children: React.ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        className="flex cursor-pointer items-center gap-1 rounded-k-sm text-k-muted hover:text-k-text"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        {label}
+        <Chevron isOpen={isOpen} />
+      </button>
+      {isOpen && <div className="pt-1.5">{children}</div>}
     </div>
   );
 }
 
-interface TaskDetailProps {
+interface TaskLineProps {
   task: BackgroundTask;
-  onBack: () => void;
+  isOpen: boolean;
+  onToggle: () => void;
   onStop: () => void;
   onOpenPage: (url: string) => void;
 }
 
-function TaskDetail({ task, onBack, onStop, onOpenPage }: TaskDetailProps) {
+/** A command in the background. It opens in its place, with all that it wrote. */
+function TaskLine({ task, isOpen, onToggle, onStop, onOpenPage }: TaskLineProps) {
   const isRunning = task.state === "running";
-  const served = isRunning ? localPages(task.output) : [];
+  const now = useNow(isRunning);
+  const ref = useInView(isOpen);
+  const name = task.label ?? task.command;
+  const served = isRunning && isOpen ? localPages(task.output) : [];
   return (
-    <div className="flex h-full flex-col">
-      <div className="k-pane-head px-2!">
-        <IconButton label="All backgrounds" autoFocus onClick={onBack}>
-          <ArrowLeft size={15} />
-        </IconButton>
-        <h2 className="k-file-path">{task.label ?? "Command"}</h2>
-        <span className={`shrink-0 text-k-small ${task.exitCode ? "text-k-bad" : "text-k-muted"}`}>
-          {taskState(task)}
-        </span>
+    <li className="background" data-running={isRunning || undefined} data-open={isOpen || undefined}>
+      <div className="flex items-center">
+        <button
+          ref={ref}
+          type="button"
+          className="background-head"
+          aria-expanded={isOpen}
+          title={task.command}
+          onClick={onToggle}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className={`truncate ${task.label ? "" : "font-mono text-[0.92em]"}`}>{name}</span>
+            <Chevron isOpen={isOpen} />
+          </span>
+          <span
+            className={`shrink-0 text-k-small tabular-nums ${task.exitCode ? "text-k-bad" : "text-k-muted"}`}
+          >
+            {isOpen && !isRunning ? taskState(task, now) : taskNote(task, now)}
+          </span>
+        </button>
         {isRunning && (
-          <Button size="sm" aria-label={`Stop ${task.label ?? task.command}`} onClick={onStop}>
-            Stop
-          </Button>
+          <IconButton label={`Stop ${name}`} className="mr-2" onClick={onStop}>
+            <Square size={12} fill="currentColor" />
+          </IconButton>
         )}
       </div>
-      <div className="shrink-0 border-b border-k-border p-3">
-        <CodeBlock code={task.command} lang="bash" label="Input" />
-      </div>
-      {served.length > 0 && (
-        <div className="flex flex-wrap gap-2 border-b border-k-border px-[16px] py-2.5">
-          {served.map((url) => (
-            <Button key={url} size="sm" onClick={() => onOpenPage(url)}>
-              <Globe size={13} />
-              Open {hostOf(url)}
-            </Button>
-          ))}
+      {isRunning && <TimeTail ms={now - task.startedAt * 1000} />}
+      {isOpen && (
+        <div className="px-3.5 pb-3.5">
+          <p className="can-select font-mono text-[12px] leading-[1.6] text-k-muted whitespace-pre-wrap wrap-anywhere">
+            <span aria-hidden="true" className="text-k-subtle select-none">$ </span>
+            {task.command}
+          </p>
+          {served.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2.5">
+              {served.map((url) => (
+                <Button key={url} size="sm" onClick={() => onOpenPage(url)}>
+                  <Globe size={13} />
+                  Open {hostOf(url)}
+                </Button>
+              ))}
+            </div>
+          )}
+          <div className="mt-3 border-t border-k-border pt-3">
+            {task.output ? (
+              <Output text={task.output} />
+            ) : (
+              <p className="text-k-small text-k-muted">
+                {isRunning ? "It has not written anything yet." : "No output."}
+              </p>
+            )}
+          </div>
         </div>
       )}
-      {task.output ? (
-        <Output text={task.output} />
-      ) : (
-        <p className="px-[16px] py-3 text-k-muted">{isRunning ? "Running…" : "No output."}</p>
-      )}
-    </div>
+    </li>
   );
 }
 
@@ -439,7 +443,7 @@ function Output({ text }: { text: string }) {
       ref={ref}
       aria-label="Output"
       tabIndex={0}
-      className="can-select k-scroll min-h-0 flex-1 overflow-y-auto px-[16px] py-3 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap wrap-anywhere"
+      className="can-select k-scroll max-h-[min(420px,52vh)] overflow-y-auto font-mono text-[12px] leading-[1.6] whitespace-pre-wrap wrap-anywhere"
       onScroll={(e) => {
         const box = e.currentTarget;
         follows.current = box.scrollHeight - box.scrollTop - box.clientHeight < 20;

@@ -90,11 +90,22 @@ impl SessionEventSink {
 
 impl EventSink for SessionEventSink {
     fn on_event(&self, event: &HarnessEvent) {
-        if let Ok(value) = serde_json::to_value(event) {
+        if let Ok(value) = with_output(event) {
             self.forwarder.emit_harness_event(SessionHarnessEvent {
                 session_id: self.session_id.clone(),
                 event: value,
             });
         }
     }
+}
+
+/// The JSON of an event, in which Kestrel has only the start of what a tool returned, with all of it.
+fn with_output(event: &HarnessEvent) -> serde_json::Result<Value> {
+    let mut value = serde_json::to_value(event)?;
+    match event {
+        HarnessEvent::ToolCallCompleted { output, .. } => value["output"] = output.as_str().into(),
+        HarnessEvent::Subagent { event, .. } => value["event"] = with_output(event)?,
+        _ => {}
+    }
+    Ok(value)
 }

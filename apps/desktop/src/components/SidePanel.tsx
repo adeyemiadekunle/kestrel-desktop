@@ -119,6 +119,8 @@ export function SidePanel(props: SidePanelProps) {
             onSelect={props.onSelectBackground}
             onStopTask={props.onStopTask}
             onOpenPage={(url) => open(pageAt(url))}
+            onOpenFile={(path) => open({ kind: "file", path })}
+            root={place}
           />
         )}
         {active.kind === "new" && (
@@ -130,10 +132,6 @@ export function SidePanel(props: SidePanelProps) {
             tasks={tasks}
             onLookupFiles={props.onLookupFiles}
             onOpen={(what) => open(what, active.id)}
-            onOpenBackground={(selected) => {
-              props.onSelectBackground(selected);
-              open({ kind: "backgrounds" }, active.id);
-            }}
           />
         )}
         {active.kind === "file" && (
@@ -227,7 +225,7 @@ function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStri
               key={tab.id}
               role="presentation"
               className="panel-tab group"
-              style={{ maxWidth: tab.kind === "file" || tab.kind === "page" ? 176 : 132 }}
+              style={{ maxWidth: tab.kind === "file" || tab.kind === "page" ? 188 : 148 }}
               data-active={tab === active || undefined}
               title={tab.kind === "file" ? tab.path : tab.kind === "page" ? tab.url : undefined}
               draggable
@@ -268,7 +266,7 @@ function TabStrip({ base, place, strip, active, onPanel, onClosePanel }: TabStri
                 tabIndex={tab === active ? 0 : -1}
                 onClick={() => show(tab.id)}
               >
-                <Icon size={13} className="shrink-0" />
+                <Icon size={14} className="shrink-0" />
                 <span className="truncate">{name}</span>
               </button>
               <IconButton

@@ -74,6 +74,7 @@ describe("isUsageLimit", () => {
     expect(isUsageLimit("HTTP 429 Too Many Requests")).toBe(true);
     expect(isUsageLimit("insufficient_quota: check billing")).toBe(true);
     expect(isUsageLimit("Your account at openai has no credit left.")).toBe(true);
+    expect(isUsageLimit("Not enough credit at openrouter for this request.")).toBe(true);
     expect(isUsageLimit("HTTP 529 overloaded_error")).toBe(true);
   });
 

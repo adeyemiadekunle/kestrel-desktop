@@ -1,13 +1,14 @@
 # @kestrel-code/ui
 
-The design system of [Kestrel Desktop](https://github.com/kunemi-group/kestrel-desktop). Its colors are those of a kestrel, and of the sky it hovers in.
+The design system of [Kestrel Desktop](https://github.com/kunemi-group/kestrel-desktop). Its surfaces are quiet and neutral, and its colors are those of a kestrel.
 
 | Color | Its one job |
 |---|---|
-| `sky` | What is beside the work: the list of sessions, and that of the settings |
+| `sky` | What is beside the work: the list of sessions |
 | `surface` | What the work is on |
+| `raised`, `popover` | The part of a control that is chosen, and what opens above the rest |
 | `accent`, the rufous back | The one thing to do next, and the bird |
-| `slate`, the blue-grey head | What is chosen, and links |
+| `slate`, the blue-grey head | Links and the focus, and as `on` a switch that is on |
 | `signal`, the yellow ring of the eye | Kestrel waits for the user. Nothing else is yellow |
 | `good`, `warn`, `bad` | How something went |
 

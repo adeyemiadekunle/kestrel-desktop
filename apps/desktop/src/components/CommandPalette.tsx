@@ -289,7 +289,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[12vh]"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
@@ -326,7 +326,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               return (
                 <React.Fragment key={item.id}>
                   {showGroup && (
-                    <div className="px-2.5 pt-2 pb-1 text-[10.5px] font-semibold tracking-[0.04em] text-k-subtle uppercase first:pt-1">
+                    <div className="px-2.5 pt-2 pb-1 text-k-small font-medium text-k-muted first:pt-1">
                       {item.group}
                     </div>
                   )}

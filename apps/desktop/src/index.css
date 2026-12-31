@@ -78,7 +78,6 @@
   height: 44px;
   padding: 0 8px;
   border-bottom: 1px solid var(--k-border);
-  background: color-mix(in srgb, var(--k-sky) 42%, var(--k-surface));
 }
 .panel-tablist {
   scrollbar-width: none;
@@ -92,30 +91,26 @@
   align-items: center;
   min-width: 0;
   height: 30px;
-  border: 1px solid transparent;
-  border-radius: var(--k-radius-md);
+  border-radius: 8px;
   color: var(--k-text-muted);
-  transition: background var(--k-fast) var(--k-ease), border-color var(--k-fast) var(--k-ease), color var(--k-fast) var(--k-ease);
+  transition: background var(--k-fast) var(--k-ease), color var(--k-fast) var(--k-ease);
 }
 .panel-tab:hover {
   color: var(--k-text);
-  background: color-mix(in srgb, var(--k-slate) 8%, transparent);
+  background: color-mix(in srgb, var(--k-text) 6%, transparent);
 }
 .panel-tab[data-active] {
-  border-color: var(--k-border);
-  background: var(--k-surface);
+  background: color-mix(in srgb, var(--k-text) 9%, transparent);
   color: var(--k-text);
-  box-shadow: var(--k-shadow-sm);
-  font-weight: 500;
 }
 .panel-tab > [role="tab"] {
   display: flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   min-width: 0;
   height: 100%;
-  padding: 0 2px 0 8px;
+  padding: 0 4px 0 10px;
   border-radius: inherit;
 }
 .panel-tab > [role="tab"]:focus-visible {
@@ -127,31 +122,77 @@
   min-height: 0;
   width: 18px;
   height: 18px;
-  margin-right: 4px;
+  margin-right: 5px;
   opacity: 0;
 }
 .panel-tab:is([data-active], :hover) > .panel-tab-close {
   opacity: 1;
 }
 
-/* The box for the message floats gently and gets a calm warm halo when focused. */
-.message-box {
-  box-shadow: var(--k-shadow-md);
-  transition: border-color var(--k-fast) var(--k-ease), box-shadow var(--k-med) var(--k-ease);
+/* What runs in the background is a card. What is over is a line, until it is opened. */
+.background {
+  border-radius: 12px;
+  transition: background var(--k-fast) var(--k-ease);
 }
-.message-box:focus-within {
-  border-color: color-mix(in srgb, var(--k-accent) 42%, var(--k-border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-accent) 12%, transparent), var(--k-shadow-md);
+.background:is([data-running], [data-open]) {
+  background: color-mix(in srgb, var(--k-text) 5%, transparent);
+}
+.background:hover {
+  background: color-mix(in srgb, var(--k-text) 7%, transparent);
+}
+.background-head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.background[data-running] > div > .background-head,
+.background-head[data-running] {
+  min-height: 46px;
+}
+.background-head:focus-visible {
+  outline: 2px solid var(--k-slate);
+  outline-offset: -2px;
+}
+/* The tail of a kestrel: a thin bar for each minute, and the wide band at its end is now. */
+.tail {
+  display: flex;
+  gap: 4px;
+  height: 7px;
+  margin: -4px 14px 12px;
+  overflow: hidden;
+}
+.tail > i {
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--k-text) 34%, transparent);
+}
+.tail > b {
+  flex: none;
+  border-radius: 2px;
+  background: var(--k-accent);
 }
 
-/* Soft daylight sky-horizon backdrop for Welcome & empty-session canvases. */
-.k-welcome-canvas {
-  background:
-    radial-gradient(960px 480px at 50% -110px, color-mix(in srgb, var(--k-sky) 88%, var(--k-surface)), transparent 74%),
-    var(--k-bg);
+/* The box for the message. Its caret has the colour of the bird. */
+.message-box {
+  background: var(--k-popover);
+  caret-color: var(--k-accent);
+  transition: border-color var(--k-fast) var(--k-ease);
 }
-.k-empty-canvas {
-  background: radial-gradient(760px 320px at 50% 0%, color-mix(in srgb, var(--k-sky) 46%, transparent), transparent 72%);
+.message-box:focus-within {
+  border-color: color-mix(in srgb, var(--k-border-strong) 70%, transparent);
+}
+
+.k-welcome-canvas {
+  background: var(--k-bg);
 }
 .k-idea-card {
   display: flex;
@@ -159,19 +200,15 @@
   align-items: flex-start;
   gap: 2px;
   padding: 10px 14px;
-  border: 1px solid var(--k-border);
   border-radius: var(--k-radius-md);
-  background: var(--k-surface);
+  background: color-mix(in srgb, var(--k-text) 5%, transparent);
   color: var(--k-text);
   text-align: left;
-  box-shadow: var(--k-shadow-sm);
   cursor: pointer;
-  transition: border-color var(--k-fast) var(--k-ease), transform var(--k-fast) var(--k-ease), box-shadow var(--k-fast) var(--k-ease);
+  transition: background var(--k-fast) var(--k-ease);
 }
 .k-idea-card:hover {
-  border-color: color-mix(in srgb, var(--k-accent) 48%, var(--k-border));
-  transform: translateY(-1px);
-  box-shadow: var(--k-shadow-md);
+  background: color-mix(in srgb, var(--k-text) 9%, transparent);
 }
 .k-idea-card:focus-visible {
   outline: 2px solid var(--k-slate);
@@ -210,6 +247,44 @@ pre:hover > .code-copy,
 .setting + .setting,
 .setting + ul > .setting:first-child {
   border-top: 1px solid var(--k-border);
+}
+/* The three themes, as pictures of the window */
+.theme-choice {
+  display: grid;
+  gap: 8px;
+  color: var(--k-text-muted);
+  text-align: center;
+  cursor: pointer;
+}
+.theme-choice:is(:hover, :has(:checked)) {
+  color: var(--k-text);
+}
+.theme-picture {
+  position: relative;
+  display: block;
+  width: 144px;
+  height: 90px;
+  overflow: hidden;
+  border-radius: 10px;
+  outline: 1px solid var(--k-border);
+  transition: outline-color var(--k-fast) var(--k-ease);
+}
+.theme-choice:hover .theme-picture {
+  outline-color: var(--k-border-strong);
+}
+.theme-choice:has(:checked) .theme-picture {
+  outline: 2px solid var(--k-accent);
+  outline-offset: 2px;
+}
+.theme-choice:has(:focus-visible) .theme-picture {
+  outline: 2px solid var(--k-slate);
+  outline-offset: 2px;
+}
+.theme-picture > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 /* Its arrow ends where fields and switches end. */
 .setting-choice {
@@ -285,6 +360,20 @@ pre:hover > .code-copy,
   --k-tok-attr: #fcd34d;
   --k-tok-tag: #fda4af;
   --k-tok-heading: #93c5fd;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --k-tok-kw: #c084fc;
+    --k-tok-str: #86efac;
+    --k-tok-num: #fdba74;
+    --k-tok-cmt: #7c8ca3;
+    --k-tok-fn: #60a5fa;
+    --k-tok-type: #5eead4;
+    --k-tok-prop: #7dd3fc;
+    --k-tok-attr: #fcd34d;
+    --k-tok-tag: #fda4af;
+    --k-tok-heading: #93c5fd;
+  }
 }
 
 .k-tok-kw { color: var(--k-tok-kw); font-weight: 500; }

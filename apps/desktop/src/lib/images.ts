@@ -9,6 +9,15 @@ export interface ReadImages {
   problems: string[];
 }
 
+/**
+ * The files to attach for what is pasted. Excel and Word put a picture of the text beside it, which
+ * is not what the user copied.
+ */
+export function filesPasted(data: Pick<DataTransfer, "files" | "getData">): File[] {
+  const isFormattedText = data.getData("text/html") !== "" && data.getData("text/plain").trim() !== "";
+  return isFormattedText ? [] : [...data.files];
+}
+
 export async function readImages(files: File[]): Promise<ReadImages> {
   const read: ReadImages = { images: [], problems: [] };
   for (const file of files) {

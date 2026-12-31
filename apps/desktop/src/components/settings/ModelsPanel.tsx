@@ -6,7 +6,7 @@ import { systemOf } from "../../lib/places";
 import { providerDefaultModel, providerOf } from "../../lib/providers";
 import { api } from "../../lib/tauri";
 import type { ModelCatalogItem, ProviderAuthStatus } from "../../types";
-import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from "./parts";
+import { AddForm, Group, type PanelProps, Row, Rows, TextField } from "./parts";
 
 export interface ModelsPanelProps {
   providers: ProviderAuthStatus[];
@@ -32,27 +32,36 @@ export function ModelsPanel({ providers, models, keysAt, onConnected, panel }: M
           These are the keys and sign-ins in {system}. Projects in other systems do not use them.
         </p>
       )}
-      <ul className="mb-8 flex flex-col">
-        {providers.map((provider) => (
-          <Provider
-            key={provider.provider}
-            provider={provider}
-            keysAt={keysAt}
-            defaultModel={providerDefaultModel(models, provider.provider)}
-            isOpen={open === provider.provider}
-            onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
-            onConnected={onConnected}
+      {panel && (
+        <Group>
+          <TextField
+            {...panel}
+            name="default_model"
+            label="Model for new sessions"
+            about="You can change it in each session."
+            usual="Not chosen"
+            suggestions={specs}
           />
-        ))}
-      </ul>
+        </Group>
+      )}
+      <Group title="Providers">
+        <ul className="flex flex-col">
+          {providers.map((provider) => (
+            <Provider
+              key={provider.provider}
+              provider={provider}
+              keysAt={keysAt}
+              defaultModel={providerDefaultModel(models, provider.provider)}
+              isOpen={open === provider.provider}
+              onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
+              onConnected={onConnected}
+            />
+          ))}
+        </ul>
+      </Group>
       {panel && (
         <>
-          <Group title="Used for">
-            <TextField {...panel} name="default_model" label="New sessions" usual="Not chosen" suggestions={specs} />
-            <TextField {...panel} name="router.fast_model" label="Small tasks" usual="Same model" suggestions={specs} />
-            <ListField {...panel} name="router.fallback_models" label="Fallbacks" example="gemini/some-model" />
-          </Group>
-          <Group title="Custom models">
+          <Group title={own.length > 0 ? "Your own models" : undefined}>
             <Rows>
               {own.map((model) => (
                 <Row
@@ -86,7 +95,7 @@ export function ModelsPanel({ providers, models, keysAt, onConnected, panel }: M
               ))}
             </Rows>
             <AddForm
-              label="Add model"
+              label="Add your own model"
               isBusy={panel.isBusy}
               fields={[
                 { name: "alias", label: "Name", example: "my-model" },
@@ -123,17 +132,12 @@ interface ProviderProps {
 }
 
 function Provider(props: ProviderProps) {
-  const { provider, defaultModel, isOpen, onToggle } = props;
+  const { provider, isOpen, onToggle } = props;
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   return (
     <li className="setting py-1">
-      <button type="button" className="k-row -mx-[8px] min-h-9! w-[calc(100%+16px)]!" aria-expanded={isOpen} onClick={onToggle}>
+      <button type="button" className="k-row -mx-[10px] w-[calc(100%+20px)]!" aria-expanded={isOpen} onClick={onToggle}>
         <span className="flex-1">{providerOf(provider.provider).name}</span>
-        {provider.hasCredentials && defaultModel && (
-          <span className="hidden max-w-[200px] truncate text-k-small text-k-muted sm:inline" title={defaultModel.spec}>
-            {modelName(defaultModel.spec)}
-          </span>
-        )}
         {provider.hasCredentials && <Badge tone="good">Connected</Badge>}
         <Chevron size={14} className="shrink-0 text-k-muted" />
       </button>

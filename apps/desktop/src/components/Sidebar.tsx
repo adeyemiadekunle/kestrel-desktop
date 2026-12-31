@@ -144,7 +144,7 @@ export function Sidebar(props: SidebarProps) {
               type="search"
               aria-label="Find a session"
               placeholder="Find a session"
-              className="k-field k-field-quiet min-w-0 border-k-border/70! bg-k-surface/75 pl-7! focus-visible:bg-k-surface"
+              className="k-field k-field-quiet min-w-0 pl-7!"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -160,7 +160,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {active && concurrentHere >= 2 && (
-        <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-k-md border border-k-border bg-k-surface/80 px-2.5 py-2 text-k-small text-k-muted shadow-k-sm">
+        <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-k-md bg-k-text/5 px-3 py-2.5 text-k-small text-k-muted">
           <p>
             {concurrentHere} sessions are running in this folder. Use an isolated worktree to avoid conflicting edits.
           </p>
@@ -175,7 +175,7 @@ export function Sidebar(props: SidebarProps) {
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            <h3 className="k-group-head pt-4!">
               {group.label}
             </h3>
             {group.rows.map((row) => {
@@ -223,7 +223,7 @@ export function Sidebar(props: SidebarProps) {
         ))}
         {bySaid.length > 0 && (
           <section aria-label="Said in the session">
-            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            <h3 className="k-group-head pt-4!">
               Said in the session
             </h3>
             {bySaid.map((session) => (
@@ -249,7 +249,7 @@ export function Sidebar(props: SidebarProps) {
           <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in it.</p>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-k-border/70 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-t border-k-border px-3 py-2">
         <Button variant="ghost" size="sm" className="-ml-[2px]" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
           <Settings size={14} />
           Settings

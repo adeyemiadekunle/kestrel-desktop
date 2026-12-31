@@ -1101,6 +1101,27 @@ fn evicted_idle_session_reloads_transparently_for_fork_and_export() {
 }
 
 #[test]
+fn the_interface_gets_all_that_a_tool_returned() {
+    let desk = desk("", |request| {
+        if last_message(request)["role"] == "tool" {
+            return say("done");
+        }
+        call("read_file", json!({ "path": "long.txt" }))
+    });
+    let lines: String = (0..100).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(desk.project.path().join("long.txt"), lines).unwrap();
+    let session = desk.new_session();
+    desk.send(&session, "read it");
+    let event = desk.wait("tool_call_completed")["event"].take();
+    assert!(!event["preview"].as_str().unwrap().contains("line 99"));
+    assert!(
+        event["output"].as_str().unwrap().contains("line 99"),
+        "{event}"
+    );
+    desk.wait("idle");
+}
+
+#[test]
 fn deny_with_note_delivers_user_instruction_to_model() {
     let desk = desk("", |request| {
         if last_message(request)["role"] == "tool" {

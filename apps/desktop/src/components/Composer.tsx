@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, SessionView } from "../lib/desk";
-import { readImages } from "../lib/images";
+import { filesPasted, readImages } from "../lib/images";
 import { contextLeft, MOD, MODE_DESCRIPTIONS, modeNamed, modelName, modesWith } from "../lib/names";
 import { type OwnCommand, ownCommand } from "../lib/ownCommands";
 import { complete, rank, startTyping, typingAt } from "../lib/suggest";
@@ -182,6 +182,12 @@ export function Composer(props: ComposerProps) {
       onDraft((prev) => ({ ...prev, images: [...prev.images, ...images] }));
     }
   };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const files = filesPasted(e.clipboardData);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void attach(files);
+  };
   const hasContent = draft.text.trim() !== "" || draft.images.length > 0;
   const canSend = !needsModel && hasContent;
   const own = ownCommand(draft.text);
@@ -310,7 +316,7 @@ export function Composer(props: ComposerProps) {
                   <IconButton
                     label={`Remove image ${index + 1}`}
                     variant="secondary"
-                    className="absolute -top-2 -right-2 h-5! min-h-0! w-5! rounded-full!"
+                    className="absolute -top-2 -right-2 h-5! min-h-0! w-5! rounded-full! bg-k-raised! shadow-k-sm"
                     onClick={() =>
                       onDraft({ ...draft, images: draft.images.filter((_, at) => at !== index) })
                     }
@@ -360,11 +366,7 @@ export function Composer(props: ComposerProps) {
                   }}
                   onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                   onKeyDown={onKeyDown}
-                  onPaste={(e) => {
-                    if (e.clipboardData.files.length === 0) return;
-                    e.preventDefault();
-                    void attach(e.clipboardData.files);
-                  }}
+                  onPaste={onPaste}
                 />
                 <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-2.5">
                   <div className="flex items-center gap-0.5">
@@ -502,11 +504,7 @@ export function Composer(props: ComposerProps) {
                   }}
                   onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                   onKeyDown={onKeyDown}
-                  onPaste={(e) => {
-                    if (e.clipboardData.files.length === 0) return;
-                    e.preventDefault();
-                    void attach(e.clipboardData.files);
-                  }}
+                  onPaste={onPaste}
                 />
                 {/* Keep Stop accessible whenever a turn is running, including while an approval card is open. */}
                 {running ? (
@@ -552,8 +550,7 @@ export function Composer(props: ComposerProps) {
               title="Commands in the background"
               onClick={props.onShowTasks}
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-k-accent" aria-hidden="true" />
-              <SquareTerminal size={13} />
+              <span className="h-3 w-1 rounded-full bg-k-accent" aria-hidden="true" />
               {props.runningTasks} running
             </Button>
           )}

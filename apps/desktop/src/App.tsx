@@ -154,7 +154,10 @@ export function App() {
   const project = projects.find((p) => p.path === activePath) ?? null;
   const snapshot = view?.snapshot ?? null;
 
-  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    applyTheme(theme);
+    void api.setWindowTheme(theme === "system" ? null : theme).catch(() => {});
+  }, [theme]);
   useEffect(() => {
     // The one in use comes first, so that the app opens with it the next time.
     const paths = projects.map((p) => p.path);
@@ -751,11 +754,11 @@ export function App() {
     void readInspector(activeId);
   };
   const answerApproval = (requestId: number, choice: ApprovalChoice, note?: string) => {
-    dispatch({ type: "answered", requestId });
+    dispatch({ type: "answered", requestId, at: Date.now() });
     void attempt(api.answerApproval(requestId, choice, note));
   };
   const answerQuestion = (requestId: number, answer: string | null) => {
-    dispatch({ type: "answered", requestId });
+    dispatch({ type: "answered", requestId, at: Date.now() });
     void attempt(api.answerQuestion(requestId, answer));
   };
 
@@ -990,6 +993,7 @@ export function App() {
                   <ChatView
                     key={activeId}
                     view={view}
+                    isAsking={Boolean(approval || question)}
                     onOpenKeys={openModels}
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
@@ -1094,7 +1098,7 @@ export function App() {
             <>
               {isNarrow && (
                 <div
-                  className="absolute inset-0 z-10 bg-black/55 backdrop-blur-[1.5px]"
+                  className="absolute inset-0 z-10 bg-black/50"
                   aria-hidden="true"
                   onClick={() => setPanelOpen(false)}
                 />

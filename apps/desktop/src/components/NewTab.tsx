@@ -1,23 +1,19 @@
 import { FilePath } from "@kestrel-code/ui/react";
 import {
-  CheckCircle2,
   FileDiff,
   FileText,
   FolderTree,
   Globe,
   Layers,
-  Loader2,
   type LucideIcon,
   Search,
-  SquareTerminal,
   Terminal,
-  XCircle,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import type { HelperItem } from "../lib/desk";
+import { MOD } from "../lib/names";
 import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
 import type { BackgroundTask } from "../types";
-import type { SelectedBackground } from "./Inspector";
 
 export interface NewTabProps {
   /** Pages that commands in the background say they serve. */
@@ -26,7 +22,6 @@ export interface NewTabProps {
   tasks: BackgroundTask[];
   onLookupFiles: (query: string) => Promise<string[]>;
   onOpen: (what: Content) => void;
-  onOpenBackground: (selected: SelectedBackground) => void;
   /** Whether the user asked for this tab. Otherwise they may be writing a message. */
   takesFocus: boolean;
 }
@@ -35,12 +30,14 @@ interface Choice {
   label: string;
   icon: LucideIcon;
   what: Content;
+  /** At the end of its line: the shortcut, or how much of it there is. */
+  note?: string;
 }
 
 const VIEWS: Choice[] = [
   { label: "Changes", icon: FileDiff, what: { kind: "changes" } },
   { label: "Files", icon: FolderTree, what: { kind: "files" } },
-  { label: "Terminal", icon: Terminal, what: { kind: "terminal" } },
+  { label: "Terminal", icon: Terminal, what: { kind: "terminal" }, note: `${MOD}\`` },
   { label: "Backgrounds", icon: Layers, what: { kind: "backgrounds" } },
 ];
 
@@ -50,7 +47,6 @@ export function NewTab({
   tasks,
   onLookupFiles,
   onOpen,
-  onOpenBackground,
   takesFocus,
 }: NewTabProps) {
   const [typed, setTyped] = useState("");
@@ -80,11 +76,17 @@ export function NewTab({
     icon: FileText,
     what: { kind: "file", path },
   }));
-  const views = VIEWS.filter((view) => view.label.toLowerCase().startsWith(query.toLowerCase()));
+  const running =
+    helpers.filter((helper) => !helper.done).length +
+    tasks.filter((task) => task.state === "running").length;
+  const all = VIEWS.map((view) =>
+    view.what.kind === "backgrounds" && running > 0 ? { ...view, note: `${running} running` } : view,
+  );
+  const views = all.filter((view) => view.label.toLowerCase().startsWith(query.toLowerCase()));
   // `main.rs` is a file, and could be an address too.
   const isSure = address !== null && (isLocal(address) || /^https?:/i.test(query));
   const choices = !query
-    ? [...served.map(page), ...VIEWS]
+    ? [...served.map(page), ...all]
     : [
         ...(address && isSure ? [page(address)] : []),
         ...views,
@@ -92,15 +94,6 @@ export function NewTab({
         ...(address && !isSure ? [page(address)] : []),
       ];
   const at = Math.min(chosen, choices.length - 1);
-
-  const orderedHelpers = [
-    ...helpers.filter((h) => !h.done),
-    ...helpers.filter((h) => h.done),
-  ];
-  const orderedTasks = [
-    ...tasks.filter((t) => t.state === "running"),
-    ...tasks.filter((t) => t.state !== "running"),
-  ];
 
   return (
     <div className="flex h-full flex-col">
@@ -138,23 +131,23 @@ export function NewTab({
       </div>
 
       {choices.length > 0 ? (
-        <div className="k-scroll min-h-0 flex-1 overflow-y-auto p-2">
-          <div id="new-tab-choices" role="listbox" aria-label="What to open">
-            {choices.map(({ label, icon: Icon, what }, index) => (
+        <div className="k-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+          {/* What was found is a list. The views alone are in the middle, a little above it. */}
+          <div
+            id="new-tab-choices"
+            role="listbox"
+            aria-label="What to open"
+            className={query ? "" : "mx-auto my-auto w-full max-w-[300px] pb-[12vh]"}
+          >
+            {choices.map(({ label, icon: Icon, what, note }, index) => (
               <React.Fragment key={`${what.kind} ${label}`}>
                 {!query && served.length > 0 && index === 0 && (
-                  <p
-                    role="presentation"
-                    className="px-[9px] pt-1 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
-                  >
+                  <p role="presentation" className="k-group-head">
                     Running servers
                   </p>
                 )}
                 {!query && served.length > 0 && index === served.length && (
-                  <p
-                    role="presentation"
-                    className="px-[9px] pt-3 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
-                  >
+                  <p role="presentation" className="k-group-head pt-4!">
                     Views
                   </p>
                 )}
@@ -162,81 +155,20 @@ export function NewTab({
                   id={`new-tab-${index}`}
                   role="option"
                   aria-selected={index === at}
-                  className="k-row"
+                  className={`k-row ${query ? "" : "min-h-10! gap-3!"}`}
                   onClick={() => onOpen(what)}
                 >
-                  <Icon size={14} className="shrink-0 text-k-muted" />
+                  <Icon size={16} className="shrink-0 text-k-muted" />
                   {what.kind === "file" ? (
                     <FilePath path={what.path} />
                   ) : (
-                    <span className="truncate">{label}</span>
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
                   )}
+                  {note && <span className="shrink-0 text-k-small text-k-muted">{note}</span>}
                 </div>
               </React.Fragment>
             ))}
           </div>
-
-          {!query && orderedHelpers.length > 0 && (
-            <section className="mt-4" aria-label="Subagents">
-              <p className="flex items-center gap-2 px-[9px] pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-                <span>Subagents</span>
-                <span className="rounded-full bg-k-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-k-muted tabular-nums">
-                  {orderedHelpers.length}
-                </span>
-              </p>
-              {orderedHelpers.slice(0, 5).map((helper) => (
-                <button
-                  key={helper.helperId}
-                  type="button"
-                  className="k-row"
-                  onClick={() => onOpenBackground({ kind: "helper", id: helper.helperId })}
-                >
-                  {!helper.done ? (
-                    <Loader2 size={14} className="shrink-0 animate-spin text-k-accent" />
-                  ) : helper.failed ? (
-                    <XCircle size={14} className="shrink-0 text-k-bad" />
-                  ) : (
-                    <CheckCircle2 size={14} className="shrink-0 text-k-muted" />
-                  )}
-                  <span className="truncate">{helper.role || "Sub-agent"}</span>
-                </button>
-              ))}
-            </section>
-          )}
-
-          {!query && orderedTasks.length > 0 && (
-            <section className="mt-4" aria-label="Backgrounds">
-              <p className="flex items-center gap-2 px-[9px] pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
-                <span>Backgrounds</span>
-                <span className="rounded-full bg-k-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-k-muted tabular-nums">
-                  {orderedTasks.length}
-                </span>
-              </p>
-              {orderedTasks.slice(0, 5).map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  className="k-row"
-                  onClick={() => onOpenBackground({ kind: "task", id: task.id })}
-                >
-                  <SquareTerminal
-                    size={14}
-                    className={`shrink-0 ${task.state === "running" ? "text-k-accent" : "text-k-muted"}`}
-                  />
-                  <span className="truncate">{task.label ?? task.command}</span>
-                </button>
-              ))}
-              {orderedTasks.length > 1 && (
-                <button
-                  type="button"
-                  className="px-[9px] pt-1 text-k-small text-k-muted hover:text-k-text"
-                  onClick={() => onOpenBackground(null)}
-                >
-                  See all
-                </button>
-              )}
-            </section>
-          )}
         </div>
       ) : (
         <p className="p-[16px] text-k-muted">Nothing found.</p>

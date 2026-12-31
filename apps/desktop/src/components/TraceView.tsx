@@ -112,7 +112,7 @@ export const TraceStep = memo(function TraceStep({
         <>
           {isEdit && !args.replace_all && <LineCount {...countEdit(before, after)} />}
           {durationMs !== undefined && durationMs > 0 && status !== "error" && (
-            <span className="text-k-small text-k-subtle tabular-nums">
+            <span className="shrink-0 text-k-small whitespace-nowrap text-k-subtle tabular-nums">
               {formatDuration(durationMs)}
             </span>
           )}

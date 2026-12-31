@@ -17,9 +17,9 @@ export interface PanelProps {
 /** Settings that belong together. Without a title, only the space around it says so. */
 export function Group({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
-    <section className="mb-8 flex flex-col last:mb-0">
+    <section className="mb-10 flex flex-col last:mb-0">
       {title && (
-        <h3 className="mb-2 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+        <h3 className="mb-2 text-k-read font-semibold">
           {title}
         </h3>
       )}
@@ -37,11 +37,11 @@ export function Line({ label, about, isWide, children }: {
 }) {
   return (
     <label
-      className={`setting flex min-h-12 gap-x-6 gap-y-2 py-2 ${isWide ? "flex-col" : "items-center"}`}
+      className={`setting flex min-h-14 gap-x-8 gap-y-2.5 py-3 ${isWide ? "flex-col" : "items-center"}`}
     >
       <span className="min-w-0 flex-1">
         <span className="block">{label}</span>
-        {about && <span className="can-select block text-k-small text-k-muted wrap-anywhere">{about}</span>}
+        {about && <span className="can-select mt-0.5 block max-w-[62ch] text-k-small text-k-muted wrap-anywhere">{about}</span>}
       </span>
       {children}
     </label>
@@ -51,6 +51,8 @@ export function Line({ label, about, isWide, children }: {
 interface FieldProps extends Pick<PanelProps, "view" | "change"> {
   name: string;
   label: string;
+  /** What it does, if its name does not say so. */
+  about?: React.ReactNode;
 }
 
 const EMPTY_VALUE = { own: null, usual: null, now: null } as const;
@@ -75,7 +77,19 @@ function Field(
     </span>
   );
   return (
-    <Line label={props.label} about={note} isWide={props.isWide}>
+    <Line
+      label={props.label}
+      about={
+        note && props.about ? (
+          <>
+            {props.about} <br /> {note}
+          </>
+        ) : (
+          note || props.about
+        )
+      }
+      isWide={props.isWide}
+    >
       {props.children}
     </Line>
   );
@@ -139,7 +153,7 @@ export function TextField(
       <Field {...props}>
         <SuggestField
           label={label}
-          className="w-[230px] shrink-0"
+          className="w-[330px] shrink-0"
           placeholder={usual}
           suggestions={suggestions}
           value={text}
@@ -214,7 +228,7 @@ export function Row(props: {
   const removing = props.removing ?? "Remove";
   const [asks, setAsks] = useState(false);
   return (
-    <li className="setting flex flex-col justify-center gap-1 py-2">
+    <li className="setting flex min-h-13 flex-col justify-center gap-1 py-2.5">
       <div className="flex min-h-7 items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="wrap-anywhere">{props.title}</p>
@@ -281,7 +295,7 @@ export function AddForm(props: {
   };
   return (
     <form
-      className="mt-3 grid grid-cols-2 gap-3 rounded-k-md border border-k-border bg-k-surface-subtle/60 p-3.5"
+      className="mt-3 grid grid-cols-2 gap-3 rounded-k-md bg-k-text/5 p-4"
       onSubmit={async (e) => {
         e.preventDefault();
         const all = props.fields.map((field) => [field.name, valueOf(field.name)]);

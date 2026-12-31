@@ -56,7 +56,7 @@ export function isAboutKeys(error: string): boolean {
 
 /** Whether the turn stopped due to a provider usage, rate, or quota limit. */
 export function isUsageLimit(error: string): boolean {
-  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
+  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|not enough credit|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
     error,
   );
 }
