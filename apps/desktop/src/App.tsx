@@ -1130,6 +1130,7 @@ export function App() {
           onSection={(section) => setOverlay({ kind: "settings", section })}
           workspace={openError ? null : activePath}
           keysAt={keysAt}
+          projects={projects}
           projectName={project ? projectName(project) : ""}
           theme={theme}
           onTheme={setTheme}

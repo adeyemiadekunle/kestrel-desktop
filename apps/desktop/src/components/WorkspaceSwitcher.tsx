@@ -36,7 +36,7 @@ function parentDir(full: string): string {
 }
 
 /** Says which Linux a project is in, if it is not simply on this computer. */
-function System({ path }: { path?: string }) {
+export function System({ path }: { path?: string }) {
   const system = systemOf(path);
   if (!system) return null;
   return (

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
-import { api, pickFolderFor } from "../../lib/tauri";
+import { api } from "../../lib/tauri";
 import { type UpdaterController, updaterSummary } from "../../lib/updater";
 import type { RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
@@ -175,10 +175,6 @@ export function Permissions(props: PanelProps) {
   const [action, setAction] = useState<RuleAction>("allow");
   const [everywhere, setEverywhere] = useState(false);
   const [network, setNetwork] = useState(false);
-  const addFolder = async () => {
-    const folder = await props.work(() => pickFolderFor(props.workspace, "Add a folder"));
-    if (folder) await change({ type: "addFolder", folder });
-  };
   return (
     <>
       <Group title="Commands">
@@ -236,23 +232,6 @@ export function Permissions(props: PanelProps) {
             {action === "allow" && <Check label="Network" checked={network} onChange={setNetwork} />}
           </div>
         </form>
-      </Group>
-      <Group title="Folders">
-        <Rows>
-          {view.folders.map(({ path, everywhere, isOwn }) => (
-            <Row
-              key={`${path} ${everywhere}`}
-              title={path}
-              about={everywhere ? "All projects" : projectName}
-              onRemove={
-                isOwn ? () => change({ type: "removeFolder", folder: path, everywhere }) : undefined
-              }
-            />
-          ))}
-        </Rows>
-        <Button className="mt-2 self-start" disabled={isBusy} onClick={() => void addFolder()}>
-          Add folder
-        </Button>
       </Group>
       <Group title="Sandbox">
         <ChoiceField

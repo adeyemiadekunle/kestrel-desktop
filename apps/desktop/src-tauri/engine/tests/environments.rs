@@ -297,6 +297,19 @@ fn folders_get_the_name_that_the_other_side_has() {
     let error = computer.refuse("add_folder", add(r"D:\data"));
     assert!(error.contains(r"cannot reach D:\data"), "{error}");
 
+    // In the settings, a project can get a folder while another one is open.
+    let debian = computer.project("Debian");
+    std::fs::create_dir_all(computer.home("Debian").join("shared")).unwrap();
+    let shared = computer.home("Debian").join("shared").display().to_string();
+    let change = json!({ "type": "addFolder", "folder": shared });
+    let change = json!({ "workspace": debian, "change": change });
+    let view = computer.ask("change_settings", change);
+    assert_eq!(view["folders"][0]["path"], *shared);
+    let of_debian = computer.new_session(&debian);
+    assert_eq!(of_debian["folders"][0]["path"], *shared);
+    let of_ubuntu = computer.ask("get_settings", json!({ "workspace": project }));
+    assert_eq!(of_ubuntu["folders"], json!([]));
+
     // A project on a drive of Windows can run in a Linux too.
     let on_drive = json!({ "path": r"C:\data", "distro": "Ubuntu" });
     let place = computer.ask("place_in_environment", on_drive);
