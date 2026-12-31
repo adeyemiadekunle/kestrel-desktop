@@ -119,20 +119,26 @@ pub fn send_output_to_errors() -> std::io::Result<()> {
 pub mod pages {
     use super::{Output, EVENT_OPEN_PAGE};
     use crate::Outlet;
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
     use std::os::unix::fs::{symlink, DirBuilderExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, OnceLock};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     const NAME: &str = "xdg-open";
+    const FOLDERS: &str = "kestrel-desktop-";
     const SOCKET: &str = "pages";
     static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
     /// Puts the other name on the `PATH`. Call this before other threads start.
     pub fn prepare() -> std::io::Result<()> {
-        let folder = std::env::temp_dir().join(format!("kestrel-desktop-{}", std::process::id()));
+        remove_left_behind();
+        // A Linux that starts again gives out the same numbers again, so the time is in it too.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |time| time.as_nanos());
+        let name = format!("{FOLDERS}{}-{now}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         // Only for this user, or others could have pages opened.
         std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
         symlink(std::env::current_exe()?, folder.join(NAME))?;
@@ -143,6 +149,24 @@ pub mod pages {
         }
         let _ = FOLDER.set(folder);
         Ok(())
+    }
+
+    /// Removes the folders of helpers that were ended from outside, as by `wsl --shutdown`.
+    fn remove_left_behind() {
+        let Ok(files) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for file in files.flatten() {
+            let is_one = file.file_name().to_string_lossy().starts_with(FOLDERS);
+            // One that is just starting has no socket yet, and stays.
+            let is_over = || {
+                let socket = UnixStream::connect(file.path().join(SOCKET));
+                socket.is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused)
+            };
+            if is_one && is_over() {
+                let _ = std::fs::remove_dir_all(file.path());
+            }
+        }
     }
 
     /// If this program was started as `xdg-open`, passes the page on. Returns the exit code.

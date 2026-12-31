@@ -71,6 +71,7 @@ fn computer(model: impl Fn(&Value) -> Value + Send + Sync + 'static) -> Computer
         std::fs::create_dir_all(home.join(".config/kestrel")).unwrap();
         std::fs::create_dir_all(home.join("bin")).unwrap();
         std::fs::create_dir_all(home.join("project")).unwrap();
+        std::fs::create_dir_all(home.join("tmp")).unwrap();
         std::fs::write(home.join(".config/kestrel/kestrel.toml"), &settings).unwrap();
         // Where the drives are is for each Linux to say.
         write_program(
@@ -85,7 +86,7 @@ fn computer(model: impl Fn(&Value) -> Value + Send + Sync + 'static) -> Computer
              if [ \"$1\" = --list ]; then printf 'Ubuntu\\ndocker-desktop\\nDebian\\n'; exit; fi\n\
              [ \"$1\" = -d ] && [ \"$3\" = --exec ] && [ -d \"$root/$2\" ] || \
              {{ echo 'There is no distribution with the supplied name.'; exit 255; }}\n\
-             export HOME=\"$root/$2\" SHELL=/bin/sh TERM=xterm PATH=\"$root/$2/bin:$PATH\"\n\
+             export HOME=\"$root/$2\" SHELL=/bin/sh TERM=xterm TMPDIR=\"$root/$2/tmp\" PATH=\"$root/$2/bin:$PATH\"\n\
              shift 3\nexec \"$@\"\n",
             root.display()
         ),
@@ -178,6 +179,14 @@ impl Computer {
                 _ => {}
             }
         }
+    }
+
+    /// What helpers have in the folder for temporary files.
+    fn left(&self, distro: &str) -> Vec<PathBuf> {
+        let files = std::fs::read_dir(self.home(distro).join("tmp")).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let is_own = |file: &PathBuf| file.to_string_lossy().contains("/kestrel-desktop-");
+        files.filter(is_own).collect()
     }
 
     fn helpers(&self, distro: &str) -> Vec<String> {
@@ -369,6 +378,8 @@ fn a_helper_that_ends_leaves_nothing_waiting() {
     let session = computer.new_session(&project);
     computer.send(&session, "write it");
     let asked = computer.wait("approval-request", |_| true);
+    let before = computer.left("Ubuntu");
+    assert_eq!(before.len(), 1);
     // As when somebody runs `wsl --shutdown`.
     let name = computer.helpers("Ubuntu").remove(0);
     let folder = computer.home("Ubuntu").join(".local/share/kestrel-desktop");
@@ -387,6 +398,8 @@ fn a_helper_that_ends_leaves_nothing_waiting() {
     let id = &session["sessionId"];
     let open = json!({ "workspace": project, "sessionId": id });
     let open = computer.ask("open_session", open);
+    let after = computer.left("Ubuntu");
+    assert!(after.len() == 1 && after != before, "{after:?}");
     let revision = |snapshot: &Value| snapshot["revision"].as_u64().unwrap();
     assert!(revision(&open["snapshot"]) > revision(&last));
     assert_eq!(open["snapshot"]["workspace"], *project);
@@ -418,6 +431,9 @@ fn the_helper_is_put_there_once_and_replaces_older_ones() {
     assert_eq!(files.len(), 2, "{files:?}");
     assert!(files[0].starts_with("helper-") && files[0] != "helper-0000000000000000");
     assert_eq!(files[1], "mine.txt");
+    assert_eq!(computer.left("Ubuntu").len(), 1);
+    computer.environments.shutdown();
+    assert!(computer.left("Ubuntu").is_empty());
     let calls = || std::fs::read_to_string(computer.folder.path().join("calls")).unwrap();
     let started = calls().matches("-d Ubuntu").count();
     assert_eq!(started, 3, "it looks, puts it there, and starts it");
