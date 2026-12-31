@@ -112,7 +112,8 @@ export function App() {
     };
   }, []);
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia("(max-width: 1119px)").matches);
-  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia("(max-width: 1119px)").matches);
+  /** Closed until the user opens it, or something in it. */
+  const [panelOpen, setPanelOpen] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 1119px)");
     const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);

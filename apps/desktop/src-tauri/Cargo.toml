@@ -20,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 anyhow = "1"
 kestrel-desktop-engine = { path = "engine" }
-kestrel-sdk = "0.13.0"
+kestrel-sdk = "0.14.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # "unstable" is what Tauri calls several web views in one window, for the pages in the side panel.
@@ -29,3 +29,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+
+# Kestrel 0.14.0 is not on crates.io yet. It starts programs without opening a terminal window on
+# Windows. Once it is published, this goes away and `cargo update -p kestrel-code` takes it.
+[patch.crates-io]
+kestrel-code = { git = "https://github.com/kunemi-group/kestrel", rev = "41d37936b8f02ca7f90ecb64f72e6b668c5a654e" }
+kestrel-sdk = { git = "https://github.com/kunemi-group/kestrel", rev = "41d37936b8f02ca7f90ecb64f72e6b668c5a654e" }
