@@ -22,6 +22,12 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 ### Fixed
 - **Worktree sessions stay in their worktree**: after a restart, a fork, or going back to an earlier message, a session continued in the project folder without saying so. Now it stays in its worktree, and a fork gets one of its own, with the same files. If the worktree is gone, the session says so and goes on in the project.
 - **Worktree sessions and changed settings**: adding an MCP server or a folder no longer stops an open worktree session from sending, or saves its history in the wrong place.
+- **Changed MCP servers** reach sessions that are open, also if only an argument, a header or the key is another one.
+- **Edit and resend** puts your text back into the message field if it cannot be sent.
+- **Stop and Quit** no longer hang after pasting a lot into a program in the terminal that does not read it.
+- **After merging a worktree**, the message no longer recommends `/undo`, which does nothing there, or `git checkout`, which can also discard your own changes.
+- **Long replies with many `*` or `_`** no longer freeze the chat for seconds.
+- **`SHA256SUMS.txt`** lists only file names, so that `sha256sum --check` finds the downloads.
 - **Merge and Discard** no longer take a worktree away from another session that works in it, and afterwards its sessions open in the project.
 
 ### Security

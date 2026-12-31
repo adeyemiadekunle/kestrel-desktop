@@ -691,6 +691,32 @@ fn a_changed_setting_reaches_sessions_that_are_open() {
     assert_eq!(desk.words(&used), ["hi", "slow"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn changed_server_arguments_reach_an_open_session() {
+    let desk = desk("", |_| say("ok"));
+    let session = desk.new_session();
+    desk.talk(&session, "hi");
+    let started = desk.project.path().join("started");
+    // It is no server, but it notes how it was started.
+    let add = |word: &str| {
+        let target = format!("sh -c 'echo {word} >> {}'", started.display());
+        change(
+            &desk,
+            json!({ "type": "addServer", "name": "own", "target": target }),
+        )
+        .unwrap();
+        desk.backend.renew_session(&session.session_id).unwrap();
+        desk.talk(&session, word);
+    };
+    add("first");
+    let remove = json!({ "type": "removeServer", "name": "own" });
+    change(&desk, remove).unwrap();
+    add("second");
+    let started = std::fs::read_to_string(&started).unwrap();
+    assert!(started.contains("second"), "{started}");
+}
+
 #[test]
 fn servers_rules_models_and_memories_can_be_changed() {
     let desk = desk("", |_| say("ok"));
@@ -1250,6 +1276,17 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         .merge_worktree(&snap.session_id, false)
         .unwrap();
     assert!(merged.merged, "expected clean merge: {}", merged.summary);
+    // It only offers what works here.
+    for wrong in ["/undo", "git checkout"] {
+        assert!(!merged.summary.contains(wrong), "{}", merged.summary);
+    }
+    assert!(
+        merged
+            .summary
+            .contains("(uncommitted in your working tree)"),
+        "{}",
+        merged.summary
+    );
     assert_eq!(
         std::fs::read_to_string(project.join("hello.txt"))
             .unwrap()

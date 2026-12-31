@@ -59,6 +59,17 @@ struct RunningCommand {
     stopped: Arc<AtomicBool>,
 }
 
+impl RunningCommand {
+    fn stop(self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        // First the program: while it does not read, whoever writes to it holds its input.
+        kill_process_tree(self.pid);
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            *stdin = None;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct TerminalManager {
     running: Arc<Mutex<HashMap<String, RunningCommand>>>,
@@ -262,11 +273,7 @@ impl TerminalManager {
         let Some(entry) = entry else {
             return false;
         };
-        entry.stopped.store(true, Ordering::Relaxed);
-        if let Ok(mut guard) = entry.stdin.lock() {
-            *guard = None;
-        }
-        kill_process_tree(entry.pid);
+        entry.stop();
         true
     }
 
@@ -276,11 +283,7 @@ impl TerminalManager {
             map.drain().map(|(_, entry)| entry).collect()
         };
         for entry in entries {
-            entry.stopped.store(true, Ordering::Relaxed);
-            if let Ok(mut guard) = entry.stdin.lock() {
-                *guard = None;
-            }
-            kill_process_tree(entry.pid);
+            entry.stop();
         }
     }
 }
@@ -541,5 +544,37 @@ mod tests {
         assert_eq!(resolve_cd_target(&root, &sub_canon, "..").unwrap(), root);
         assert_eq!(resolve_cd_target(&root, &sub_canon, "").unwrap(), root);
         assert!(resolve_cd_target(&root, &root, "missing-folder").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_read_can_be_stopped() {
+        let mut command = Command::new("sleep");
+        command.arg("60").stdin(Stdio::piped());
+        configure_command(&mut command);
+        let mut child = command.spawn().unwrap();
+        let entry = RunningCommand {
+            run_id: 1,
+            pid: child.id(),
+            stdin: Arc::new(Mutex::new(child.stdin.take())),
+            stopped: Arc::default(),
+        };
+        let terminals = Arc::new(TerminalManager::default());
+        terminals.running.lock().unwrap().insert("t".into(), entry);
+        let writer = {
+            let terminals = terminals.clone();
+            std::thread::spawn(move || terminals.write_input("t", &"x".repeat(1_000_000)))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writer.is_finished());
+        let (done, is_done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(terminals.kill("t")));
+        let stopped = is_done.recv_timeout(std::time::Duration::from_secs(5));
+        if stopped.is_err() {
+            kill_process_tree(child.id());
+        }
+        assert_eq!(stopped, Ok(true));
+        assert!(writer.join().unwrap().is_err());
+        child.wait().unwrap();
     }
 }

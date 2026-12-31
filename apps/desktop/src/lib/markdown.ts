@@ -211,11 +211,35 @@ function inline(raw: string): string {
   return text;
 }
 
+/** What starts and what ends each emphasis. They are places in the text, so they can overlap. */
+const EMPHASIS: [mark: string, tag: string, starts: RegExp, ends: RegExp][] = [
+  ["**", "strong", /(?=\*\*\S)/g, /(?<=\S)(?=\*\*)/g],
+  ["__", "strong", /(?<![\p{L}\p{N}_])(?=__\S)/gu, /(?<=\S)(?=__(?![\p{L}\p{N}_]))/gu],
+  ["*", "em", /(?<![\p{L}\p{N}*])(?=\*[^\s*])/gu, /(?<=[^\s*])(?=\*(?![\p{L}\p{N}*]))/gu],
+  ["_", "em", /(?<![\p{L}\p{N}_])(?=_[^\s_])/gu, /(?<=[^\s_])(?=_(?![\p{L}\p{N}_]))/gu],
+  ["~~", "del", /(?=~~\S)/g, /(?<=\S)(?=~~)/g],
+];
+
+/**
+ * Each mark goes with the next one that can end it. One pattern for both would read the rest of
+ * the text again for every mark without an end.
+ */
 function emphasis(text: string): string {
-  return text
-    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
-    .replace(/(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "<strong>$1</strong>")
-    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])/gu, "<em>$1</em>")
-    .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\p{L}\p{N}_])/gu, "<em>$1</em>")
-    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "<del>$1</del>");
+  for (const [mark, tag, starts, ends] of EMPHASIS) {
+    if (!text.includes(mark)) continue;
+    const places = [...text.matchAll(ends)].map(({ index }) => index);
+    let out = "";
+    let at = 0;
+    let next = 0;
+    for (const { index: start } of text.matchAll(starts)) {
+      if (start < at) continue;
+      const inside = start + mark.length;
+      while (next < places.length && places[next] <= inside) next++;
+      if (next === places.length) break;
+      out += `${text.slice(at, start)}<${tag}>${text.slice(inside, places[next])}</${tag}>`;
+      at = places[next] + mark.length;
+    }
+    text = out + text.slice(at);
+  }
+  return text;
 }

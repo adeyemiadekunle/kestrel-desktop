@@ -595,7 +595,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(WorktreeMergeResult {
             merged: outcome.merged,
             cleaned_up: outcome.cleaned_up,
-            summary: outcome.summary,
+            // Neither works here. The first knows only of what this session wrote, and the second
+            // would also take what the user had changed in these files.
+            summary: outcome
+                .summary
+                .replace("; use `/undo` or `git checkout` to revert", ""),
             conflicts: outcome.conflicts,
         })
     }
@@ -1094,12 +1098,9 @@ impl EmbeddedKestrelBackend {
             &session.workspace,
             &trust,
         ) {
-            let same_mcp = fresh.mcp_servers.len() == current.mcp_servers.len()
-                && fresh
-                    .mcp_servers
-                    .iter()
-                    .zip(&current.mcp_servers)
-                    .all(|(a, b)| a.name == b.name && a.command == b.command && a.url == b.url);
+            // All of it: another argument, header or key makes another server.
+            let same_mcp = serde_json::to_value(&fresh.mcp_servers).ok()
+                == serde_json::to_value(&current.mcp_servers).ok();
             let same_folders = fresh.folders == current.folders
                 && fresh.project_folders.len() == current.project_folders.len()
                 && fresh
