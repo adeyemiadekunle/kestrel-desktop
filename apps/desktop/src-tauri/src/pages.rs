@@ -17,6 +17,16 @@ use tauri::{
 const EVENT_PAGE: &str = "kestrel://page";
 const PREFIX: &str = "page-";
 
+/// All other commands are for the engine.
+pub const COMMANDS: [&str; 6] = [
+    "open_page",
+    "place_page",
+    "steer_page",
+    "page_address",
+    "close_page",
+    "close_pages",
+];
+
 type Reply<T> = Result<T, String>;
 
 /// Where a page is in the window, in the pixels of the interface.

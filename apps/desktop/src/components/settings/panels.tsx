@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
-import { api, pickFolder } from "../../lib/tauri";
+import { api, pickFolderFor } from "../../lib/tauri";
 import { type UpdaterController, updaterSummary } from "../../lib/updater";
 import type { RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
@@ -176,7 +176,7 @@ export function Permissions(props: PanelProps) {
   const [everywhere, setEverywhere] = useState(false);
   const [network, setNetwork] = useState(false);
   const addFolder = async () => {
-    const folder = await props.work(() => pickFolder("Add a folder"));
+    const folder = await props.work(() => pickFolderFor(props.workspace, "Add a folder"));
     if (folder) await change({ type: "addFolder", folder });
   };
   return (

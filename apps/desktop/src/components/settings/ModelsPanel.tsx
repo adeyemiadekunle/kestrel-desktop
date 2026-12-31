@@ -2,6 +2,7 @@ import { Badge, Button } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { errorText, modelName } from "../../lib/names";
+import { systemOf } from "../../lib/places";
 import { providerDefaultModel, providerOf } from "../../lib/providers";
 import { api } from "../../lib/tauri";
 import type { ModelCatalogItem, ProviderAuthStatus } from "../../types";
@@ -10,24 +11,33 @@ import { AddForm, Group, ListField, type PanelProps, Row, Rows, TextField } from
 export interface ModelsPanelProps {
   providers: ProviderAuthStatus[];
   models: ModelCatalogItem[];
+  /** A folder in the system that has the keys. */
+  keysAt: string | null;
   /** Reads providers and models again; receives the provider just connected if any. */
   onConnected: (provider?: string) => Promise<void>;
   /** Missing while no project is open, as settings depend on it. */
   panel: PanelProps | null;
 }
 
-export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPanelProps) {
+export function ModelsPanel({ providers, models, keysAt, onConnected, panel }: ModelsPanelProps) {
   const [open, setOpen] = useState<string | null>(null);
   const chosen = String(panel?.view.values.default_model.own ?? "");
   const own = panel?.view.models ?? [];
+  const system = systemOf(keysAt);
   const specs = models.filter((model) => model.hasCredentials).map((model) => model.choice);
   return (
     <>
+      {system && (
+        <p className="mb-4 text-k-muted">
+          These are the keys and sign-ins in {system}. Projects in other systems do not use them.
+        </p>
+      )}
       <ul className="mb-8 flex flex-col">
         {providers.map((provider) => (
           <Provider
             key={provider.provider}
             provider={provider}
+            keysAt={keysAt}
             defaultModel={providerDefaultModel(models, provider.provider)}
             isOpen={open === provider.provider}
             onToggle={() => setOpen(open === provider.provider ? null : provider.provider)}
@@ -105,6 +115,7 @@ export function ModelsPanel({ providers, models, onConnected, panel }: ModelsPan
 
 interface ProviderProps {
   provider: ProviderAuthStatus;
+  keysAt: string | null;
   defaultModel: ModelCatalogItem | null;
   isOpen: boolean;
   onToggle: () => void;
@@ -136,7 +147,7 @@ function Provider(props: ProviderProps) {
 }
 
 /** How the user gets access to a provider, or what they have now. */
-function Access({ provider, defaultModel, onConnected }: ProviderProps) {
+function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) {
   const { provider: id, source, isSaved, place, hasCredentials } = provider;
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
@@ -163,10 +174,10 @@ function Access({ provider, defaultModel, onConnected }: ProviderProps) {
       if (mine === latest.current) setBusy(null);
     }
   };
-  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check), id);
+  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check, keysAt), id);
   const savePlace = () => {
     const typed = where.trim();
-    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed), id);
+    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed, keysAt), id);
   };
   const takesKey = id !== "ollama";
   const knowsPlace = !place || !takesKey || place.value !== null;
@@ -203,7 +214,7 @@ function Access({ provider, defaultModel, onConnected }: ProviderProps) {
                   size="sm"
                   autoFocus
                   disabled={busy !== null}
-                  onClick={() => void work("removal", () => api.authRemove(id))}
+                  onClick={() => void work("removal", () => api.authRemove(id, keysAt))}
                 >
                   Remove key
                 </Button>
@@ -242,7 +253,7 @@ function Access({ provider, defaultModel, onConnected }: ProviderProps) {
           {(id === "openrouter" || id === "openai") && (
             <Button
               disabled={busy !== null}
-              onClick={() => void work("sign-in", () => api.providerSignIn(id), id)}
+              onClick={() => void work("sign-in", () => api.providerSignIn(id, keysAt), id)}
             >
               {busy === "sign-in"
                 ? "Waiting for your browser"

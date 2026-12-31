@@ -47,6 +47,8 @@ export const CONTINUE_AFTER_LIMIT_MESSAGE =
 
 export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
 /** The key that shortcuts start with. */
+export const isWindows = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+
 export const MOD = isMac ? "⌘" : "Ctrl+";
 
 export function errorText(error: unknown): string {

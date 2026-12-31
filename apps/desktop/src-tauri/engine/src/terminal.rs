@@ -5,6 +5,7 @@
 //! On Windows, every child process is started with `CREATE_NO_WINDOW` so no external console window
 //! ever pops up over the desktop app.
 
+use crate::{show, Outlet};
 use anyhow::{anyhow, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -13,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
 
 pub const EVENT_TERMINAL_OUTPUT: &str = "kestrel://terminal-output";
 pub const EVENT_TERMINAL_EXIT: &str = "kestrel://terminal-exit";
@@ -114,7 +114,7 @@ impl TerminalManager {
 
     pub fn run(
         &self,
-        app: AppHandle,
+        outlet: Arc<dyn Outlet>,
         terminal_id: String,
         workspace: PathBuf,
         cwd: Option<PathBuf>,
@@ -135,7 +135,8 @@ impl TerminalManager {
             let (exit_code, final_dir) = match next_dir {
                 Ok(dir) => (Some(0), dir),
                 Err(msg) => {
-                    let _ = app.emit(
+                    show(
+                        &*outlet,
                         EVENT_TERMINAL_OUTPUT,
                         TerminalOutputEvent {
                             terminal_id: terminal_id.clone(),
@@ -148,7 +149,8 @@ impl TerminalManager {
                 }
             };
             let cwd_text = final_dir.to_string_lossy().into_owned();
-            let _ = app.emit(
+            show(
+                &*outlet,
                 EVENT_TERMINAL_EXIT,
                 TerminalExitEvent {
                     terminal_id,
@@ -200,10 +202,20 @@ impl TerminalManager {
             );
         }
 
-        let out_handle =
-            spawn_pipe_reader(stdout, app.clone(), terminal_id.clone(), run_id, "stdout");
-        let err_handle =
-            spawn_pipe_reader(stderr, app.clone(), terminal_id.clone(), run_id, "stderr");
+        let out_handle = spawn_pipe_reader(
+            stdout,
+            outlet.clone(),
+            terminal_id.clone(),
+            run_id,
+            "stdout",
+        );
+        let err_handle = spawn_pipe_reader(
+            stderr,
+            outlet.clone(),
+            terminal_id.clone(),
+            run_id,
+            "stderr",
+        );
 
         let running_map = self.running.clone();
         let cwd_text = current_dir.to_string_lossy().into_owned();
@@ -227,7 +239,8 @@ impl TerminalManager {
                     map.remove(&tid_done);
                 }
             }
-            let _ = app.emit(
+            show(
+                &*outlet,
                 EVENT_TERMINAL_EXIT,
                 TerminalExitEvent {
                     terminal_id: tid_done,
@@ -290,7 +303,7 @@ impl TerminalManager {
 
 fn spawn_pipe_reader<R: Read + Send + 'static>(
     pipe: Option<R>,
-    app: AppHandle,
+    outlet: Arc<dyn Outlet>,
     terminal_id: String,
     run_id: u64,
     stream: &'static str,
@@ -303,7 +316,8 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(
             if text.is_empty() {
                 return;
             }
-            let _ = app.emit(
+            show(
+                &*outlet,
                 EVENT_TERMINAL_OUTPUT,
                 TerminalOutputEvent {
                     terminal_id: terminal_id.clone(),
@@ -461,6 +475,20 @@ fn kill_process_tree(pid: u32) {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+/// Ends a single program, which has started no others.
+pub(crate) fn kill_process(pid: u32) {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SAFETY: the caller still waits for this program, so the number is still its own.
+        unsafe { kill(pid as i32, 9) };
+    }
+    #[cfg(windows)]
+    kill_process_tree(pid);
 }
 
 fn find_on_path(binary: &str) -> Option<PathBuf> {
