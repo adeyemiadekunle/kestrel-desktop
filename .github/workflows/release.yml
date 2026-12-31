@@ -89,7 +89,7 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           args: ${{ matrix.args }}
       # Upload installers as artifacts for dry-run inspection and tag checksum/attestation generation.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
