@@ -10,7 +10,9 @@ import {
   helperTrees,
   reduceDesk,
   resend,
+  runningStep,
   waitingSessions,
+  workingSince,
 } from "./desk";
 
 let revision = 0;
@@ -186,6 +188,71 @@ describe("a turn", () => {
     expect(items(state).some((item) => "open" in item && item.open)).toBe(false);
     expect(state.sessions.a.steps).toBe(2);
     expect(new Set(items(state).map((item) => item.id)).size).toBe(6);
+  });
+
+  it("shows all that a tool returned, and not only the start", () => {
+    const long = "line\n".repeat(200);
+    const done = { is_error: false, preview: long.slice(0, 180), output: long };
+    const state = run(
+      opened("a"),
+      event("tool_call_requested", { id: "1", name: "bash", arguments: { command: "x" } }),
+      event("tool_call_completed", { id: "1", ...done }),
+      event("subagent", { id: 1, event: { type: "tool_call_requested", id: "2", name: "bash" } }),
+      event("subagent", { id: 1, event: { type: "tool_call_completed", id: "2", ...done } }),
+    );
+    expect(items(state)).toMatchObject([{ output: long }, { traces: [{ output: long }] }]);
+  });
+
+  it("names the command that runs, and counts only its own time", () => {
+    const at = (time: number, type: string, more: object): DeskAction =>
+      ({ ...event(type, more), at: time }) as DeskAction;
+    const asks = (id: string, command: string) =>
+      event("tool_call_requested", { id, name: "bash", arguments: { command } });
+    const runs = (time: number) => at(time, "status", { activity: "running_tool", detail: "x" });
+    const now = (state: DeskState) => runningStep(state.sessions.a)?.args.command;
+    const start = [opened("a", { running: true }), asks("1", "first"), asks("2", "second"), runs(100)];
+    const state = run(...start);
+    expect([now(state), state.sessions.a.stepSince]).toEqual(["first", 100]);
+
+    const next = run(...start, event("tool_call_completed", { id: "1", is_error: false }), runs(200));
+    expect([now(next), next.sessions.a.stepSince]).toEqual(["second", 200]);
+
+    // A command that needs an approval starts with the answer.
+    const answered = run(
+      ...start,
+      { type: "asked", approvals: [approval(1, "a")], questions: [] },
+      { type: "answered", requestId: 1, at: 900 },
+    );
+    expect([now(answered), answered.sessions.a.stepSince]).toEqual(["first", 900]);
+
+    const preparing = { activity: "preparing_sandbox", detail: "Preparing" };
+    const waits = run(...start, event("status", preparing));
+    expect([now(waits), waits.sessions.a.status]).toEqual([undefined, "Preparing"]);
+    expect(now(run(...start, event("status", preparing), runs(300)))).toBe("first");
+  });
+
+  it("counts from the start of what it names, and else from that of the turn", () => {
+    const status = (time: number, activity: string, detail: string) =>
+      ({ ...event("status", { activity, detail }), at: time }) as DeskAction;
+    const since = (...actions: DeskAction[]) => workingSince(run(...start, ...actions).sessions.a);
+    const start: DeskAction[] = [
+      opened("a", { running: true }),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 100 },
+    ];
+    expect(since()).toBe(100);
+    expect(since(status(200, "answering", ""))).toBe(100);
+
+    const asks = event("tool_call_requested", { id: "1", name: "subagent" });
+    const preparing = (time: number) => status(time, "preparing_sandbox", "Preparing");
+    expect(since(asks, status(200, "running_tool", "x"), preparing(900))).toBe(900);
+    // The same said again is no new start.
+    expect(since(asks, preparing(900), preparing(950))).toBe(900);
+
+    // A note below the step, such as that a command ended, changes nothing.
+    const works = [asks, status(800, "running_tool", "A subagent is working")];
+    const ended: DeskAction = { type: "note", sessionId: "a", text: "A command ended." };
+    expect([since(...works), since(...works, ended)]).toEqual([800, 800]);
+    expect(since(...works, ended, status(990, "thinking", ""))).toBe(100);
   });
 
   it("drops only the reply that starts again", () => {

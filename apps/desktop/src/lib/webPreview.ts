@@ -43,7 +43,13 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/** When the page was opened, so that the times go on. */
+const DEMO_START = Date.now();
+
 export const DEMO_WORKSPACE = "/workspace/kestrel-demo";
+
+/** What the preview adds, as a page cannot ask for a folder. */
+export const DEMO_FOLDER = "/workspace/shared-library";
 
 const DEMO_FILES: Record<string, string> = {
   "README.md": `# Kestrel Demo Project\n\nA sample TypeScript + Rust project for previewing Kestrel Desktop on the web.\n\n## Features\n- Local-first coding agent\n- Interactive Terminal & File Explorer\n- OpenRouter default model auto-selection\n`,
@@ -77,6 +83,7 @@ interface PendingPreviewQuestion {
 }
 
 interface PreviewState {
+  folders: SettingsView["folders"];
   connectedProviders: Set<string>;
   defaultModel: string;
   sessions: Record<string, OpenedSession>;
@@ -91,6 +98,7 @@ interface PreviewState {
 }
 
 const preview: PreviewState = {
+  folders: [],
   connectedProviders: new Set(["openrouter"]),
   defaultModel: OPENROUTER_DEFAULT_MODEL,
   sessions: {},
@@ -354,7 +362,7 @@ export const webPreviewApi = {
       images,
     });
     emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
-    window.setTimeout(() => {
+    window.setTimeout(async () => {
       emitDesk({
         type: "harness",
         sessionId,
@@ -528,6 +536,23 @@ export const webPreviewApi = {
           event: { type: "turn_finished", steps: 1, cost_usd: 0, outcome: "completed" },
         } as HarnessEvent,
       });
+      const reviewer = (event: Record<string, unknown>) =>
+        emitDesk({
+          type: "harness",
+          sessionId,
+          event: { type: "subagent", id: 2, role: "Reviewer", event } as HarnessEvent,
+        });
+      reviewer({ type: "step_started", step: 1, max_steps: 10, model: s.snapshot.model });
+      for (const [index, path] of ["src/index.ts", "src/server.ts", "package.json"].entries()) {
+        const call = { id: `review-${index}`, name: "read_file" };
+        reviewer({ type: "tool_call_requested", ...call, arguments: { path } });
+        // Long enough to see it work.
+        if (index === 2) await new Promise((resolve) => window.setTimeout(resolve, 4000));
+        const preview = DEMO_FILES[path] ?? "";
+        reviewer({ type: "tool_call_completed", ...call, is_error: false, duration_ms: 12, preview });
+      }
+      reviewer({ type: "text_delta", text: "Both files are small and clear. Nothing to change." });
+      reviewer({ type: "turn_finished", steps: 1, cost_usd: 0, outcome: "completed" });
       emitDesk({
         type: "harness",
         sessionId,
@@ -704,6 +729,7 @@ export const webPreviewApi = {
     files: [],
     notes: [],
   }),
+  setWindowTheme: async (): Promise<void> => {},
   backgroundTasks: async (): Promise<BackgroundTask[]> => [
     {
       id: "bg-dev-server",
@@ -711,9 +737,39 @@ export const webPreviewApi = {
       command: "pnpm --filter kestrel-desktop dev",
       state: "running",
       exitCode: null,
-      startedAt: Math.floor(Date.now() / 1000) - 42,
+      startedAt: Math.floor(DEMO_START / 1000) - 42,
       finishedAt: null,
       output: "\x1b[32mVITE v8.4.6\x1b[0m  ready in 320 ms\n  ➜  Local:   http://localhost:1420/\n",
+    },
+    {
+      id: "bg-tests",
+      label: "Run the whole test suite and write a coverage report",
+      command: "pnpm -r test -- --coverage",
+      state: "running",
+      exitCode: null,
+      startedAt: Math.floor(DEMO_START / 1000) - 17 * 60 - 25,
+      finishedAt: null,
+      output: "RUN  v5.1.2\n \x1b[32m✓\x1b[0m src/server.test.ts (8 tests)\n \x1b[32m✓\x1b[0m src/index.test.ts (3 tests)\n",
+    },
+    {
+      id: "bg-build",
+      label: "Build the app",
+      command: "pnpm build",
+      state: "ended",
+      exitCode: 0,
+      startedAt: Math.floor(DEMO_START / 1000) - 600,
+      finishedAt: Math.floor(DEMO_START / 1000) - 570,
+      output: "✓ built in 1.92s\n",
+    },
+    {
+      id: "bg-lint",
+      label: null,
+      command: "pnpm lint --max-warnings 0",
+      state: "ended",
+      exitCode: 1,
+      startedAt: Math.floor(DEMO_START / 1000) - 500,
+      finishedAt: Math.floor(DEMO_START / 1000) - 490,
+      output: "src/server.ts\n  2:3  \x1b[31merror\x1b[0m  Unexpected console statement\n",
     },
   ],
   stopTask: async (): Promise<BackgroundTask[]> => [],
@@ -932,7 +988,7 @@ export const webPreviewApi = {
     },
     servers: [],
     rules: [],
-    folders: [],
+    folders: preview.folders,
     skills: [],
     plugins: [],
     memories: [...preview.memories],
@@ -956,6 +1012,13 @@ export const webPreviewApi = {
       }
     } else if (change.type === "removeMemory") {
       preview.memories = preview.memories.filter((m) => m.id !== change.id);
+    } else if (change.type === "addFolder") {
+      const { folder } = change;
+      if (!preview.folders.some(({ path }) => path === folder)) {
+        preview.folders = [...preview.folders, { path: folder, everywhere: false, isOwn: true }];
+      }
+    } else if (change.type === "removeFolder") {
+      preview.folders = preview.folders.filter(({ path }) => path !== change.folder);
     }
     return webPreviewApi.getSettings();
   },

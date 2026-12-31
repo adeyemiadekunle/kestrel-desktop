@@ -80,7 +80,7 @@ export function Welcome({
 /** Over the message box of a session in which nothing was said yet. */
 export function FirstMessage({ project }: { project: string }) {
   return (
-    <div className="k-empty-canvas flex min-h-0 flex-1 flex-col items-center justify-end gap-3 px-6 pb-7 text-center">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-end gap-3 px-6 pb-7 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-k-border bg-k-surface shadow-k-sm">
         <KestrelMark size={28} className="text-k-accent" />
       </div>

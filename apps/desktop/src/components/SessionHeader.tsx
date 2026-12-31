@@ -55,7 +55,7 @@ export function SessionHeader(props: SessionHeaderProps) {
       data-tauri-drag-region
       className={`flex h-[44px] shrink-0 items-center gap-1.5 border-b border-k-border pr-2 ${start}`}
     >
-      <h1 data-tauri-drag-region className="min-w-0 truncate font-semibold tracking-[-0.01em]">
+      <h1 data-tauri-drag-region className="min-w-0 truncate font-medium">
         {titleOf(view)}
       </h1>
       {inWorktree && (
@@ -92,7 +92,7 @@ export function SessionHeader(props: SessionHeaderProps) {
       <div data-tauri-drag-region className="flex-1 self-stretch" />
       {costLabel && (
         <span
-          className="rounded-full border border-k-border/80 bg-k-surface-subtle px-2 py-0.5 font-mono text-[11px] text-k-muted tabular-nums"
+          className="px-1.5 text-k-small text-k-muted tabular-nums"
           title={`Session spend: $${snapshot.totalCostUsd.toFixed(4)}`}
         >
           {costLabel}

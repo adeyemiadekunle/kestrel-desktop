@@ -441,6 +441,8 @@ fn the_mode_is_the_users_choice_and_stays_strict() {
     assert_eq!(read_only.new_session().permission_mode, "read-only");
     let free = desk("default_mode = \"workspace-write\"", |_| say("ok"));
     assert_eq!(free.new_session().permission_mode, "workspace-write");
+    let edits = desk("default_mode = \"accept-edits\"", |_| say("ok"));
+    assert_eq!(edits.new_session().permission_mode, "accept-edits");
 
     let desk = desk("", |_| say("ok"));
     let session = desk.new_session();
@@ -454,6 +456,47 @@ fn the_mode_is_the_users_choice_and_stays_strict() {
     desk.backend.shutdown();
     let again = desk.backend.open_session(desk.project.path(), id).unwrap();
     assert_eq!(again.snapshot.permission_mode, "read-only");
+}
+
+#[test]
+fn no_changed_setting_makes_a_session_less_careful() {
+    let set = |desk: &Desk, name: &str, value: Value| {
+        let wanted = json!({ "type": "set", "name": name, "value": value });
+        change(desk, wanted).unwrap()
+    };
+    // Nobody has chosen a mode, so a session asks first.
+    let careful = desk("", |_| say("ok"));
+    let session = careful.new_session();
+    let mode = || {
+        let now = careful.backend.renew_session(&session.session_id);
+        now.unwrap().snapshot.permission_mode
+    };
+    set(&careful, "max_steps", json!(3));
+    assert_eq!(mode(), "interactive");
+    let other = tempfile::TempDir::new().unwrap();
+    let other = kestrel::paths::PathExt::canonical(other.path()).unwrap();
+    let add = json!({ "type": "addFolder", "folder": other });
+    let remove = json!({ "type": "removeFolder", "folder": other, "everywhere": false });
+    for wanted in [add, remove] {
+        change(&careful, wanted).unwrap();
+        assert_eq!(mode(), "interactive");
+    }
+    set(&careful, "max_steps", json!(4));
+    assert_eq!(mode(), "interactive");
+
+    // One that was made stricter stays so, also after a restart.
+    let free = desk("default_mode = \"workspace-write\"", |_| say("ok"));
+    let session = free.new_session();
+    let id = &session.session_id;
+    let strict = PermissionMode::Interactive;
+    free.backend.set_permission_mode(id, strict).unwrap();
+    free.wait("idle");
+    free.talk(&session, "look");
+    free.backend.shutdown();
+    free.backend.open_session(free.project.path(), id).unwrap();
+    set(&free, "max_steps", json!(3));
+    let now = free.backend.renew_session(id).unwrap();
+    assert_eq!(now.snapshot.permission_mode, "interactive");
 }
 
 #[test]
@@ -1096,6 +1139,27 @@ fn evicted_idle_session_reloads_transparently_for_fork_and_export() {
 
     let exported = desk.backend.session_text(&first_id).unwrap();
     assert!(exported.contains("remember me"), "{exported}");
+}
+
+#[test]
+fn the_interface_gets_all_that_a_tool_returned() {
+    let desk = desk("", |request| {
+        if last_message(request)["role"] == "tool" {
+            return say("done");
+        }
+        call("read_file", json!({ "path": "long.txt" }))
+    });
+    let lines: String = (0..100).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(desk.project.path().join("long.txt"), lines).unwrap();
+    let session = desk.new_session();
+    desk.send(&session, "read it");
+    let event = desk.wait("tool_call_completed")["event"].take();
+    assert!(!event["preview"].as_str().unwrap().contains("line 99"));
+    assert!(
+        event["output"].as_str().unwrap().contains("line 99"),
+        "{event}"
+    );
+    desk.wait("idle");
 }
 
 #[test]

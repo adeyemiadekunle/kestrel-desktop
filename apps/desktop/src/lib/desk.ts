@@ -37,7 +37,6 @@ export type HelperItem = {
   call?: string;
   role: string;
   input?: string;
-  model?: string;
   steps: string[];
   traces: HelperToolTrace[];
   thinking: string;
@@ -77,6 +76,10 @@ export interface SessionView {
   items: ChatItem[];
   /** What Kestrel does right now, in its own words. */
   status: string;
+  /** The kind of that, such as `running_tool`. */
+  activity: string;
+  /** When what `status` names began, in milliseconds since 1970. 0 if that is not known. */
+  stepSince: number;
   /** When the turn began, in milliseconds since 1970. 0 if that is not known. */
   since: number;
   /** Whether what was said earlier has been loaded. */
@@ -127,7 +130,7 @@ export type DeskAction =
   | { type: "snapshot"; snapshot: SessionSnapshot }
   | { type: "started"; sessionId: string; text: string; images: PromptImage[]; at: number }
   | { type: "delivered"; sessionId: string; text: string; delivery: Delivery }
-  | { type: "harness"; sessionId: string; event: { type: string } }
+  | { type: "harness"; sessionId: string; event: { type: string }; at?: number }
   | { type: "turnError"; sessionId: string; error: string }
   | {
       type: "returned";
@@ -138,7 +141,7 @@ export type DeskAction =
   | { type: "wentBack"; opened: OpenedSession; message: Draft; note: string }
   | { type: "note"; sessionId: string; text: string }
   | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
-  | { type: "answered"; requestId: number }
+  | { type: "answered"; requestId: number; at?: number }
   | { type: "draft"; sessionId: string; draft: Draft }
   | { type: "draftUpdate"; sessionId: string; update: (prev: Draft) => Draft }
   | { type: "failed"; text: string }
@@ -166,6 +169,7 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         chat.add({ kind: "user", text: action.text, images: action.images });
         chat.view.status = "";
         chat.view.since = action.at;
+        chat.view.stepSince = 0;
       });
     case "delivered":
       if (action.delivery !== "steered") return state;
@@ -177,7 +181,9 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         if (!seen) chat.add({ kind: "user", text: action.text, images: [], steer: "waiting" });
       });
     case "harness":
-      return change(state, action.sessionId, (chat) => takeEvent(chat, action.event as HarnessEvent));
+      return change(state, action.sessionId, (chat) =>
+        takeEvent(chat, action.event as HarnessEvent, action.at),
+      );
     case "turnError":
       return change(state, action.sessionId, (chat) => {
         chat.close();
@@ -208,12 +214,20 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         questions: [...state.questions, ...action.questions.filter(isNew(state.questions))],
       };
     }
-    case "answered":
-      return {
+    case "answered": {
+      const isIt = (ask: { requestId: number }) => ask.requestId === action.requestId;
+      const answered = [...state.approvals, ...state.questions].find(isIt);
+      if (!answered) return state;
+      const next = {
         ...state,
-        approvals: state.approvals.filter((ask) => ask.requestId !== action.requestId),
-        questions: state.questions.filter((ask) => ask.requestId !== action.requestId),
+        approvals: state.approvals.filter((ask) => !isIt(ask)),
+        questions: state.questions.filter((ask) => !isIt(ask)),
       };
+      // The tool only starts now.
+      return change(next, answered.sessionId, (chat) => {
+        chat.view.stepSince = action.at ?? 0;
+      });
+    }
     case "draft":
       return { ...state, drafts: { ...state.drafts, [action.sessionId]: action.draft } };
     case "draftUpdate": {
@@ -308,7 +322,33 @@ function change(state: DeskState, sessionId: string, act: (chat: Chat) => void):
 }
 
 function newView(snapshot: SessionSnapshot): SessionView {
-  return { snapshot, items: [], status: "", since: 0, loaded: false, partial: false, steps: 0 };
+  return {
+    snapshot,
+    items: [],
+    status: "",
+    activity: "",
+    stepSince: 0,
+    since: 0,
+    loaded: false,
+    partial: false,
+    steps: 0,
+  };
+}
+
+/**
+ * The step that runs now. The model can ask for several at once, which then run one after the other,
+ * so that is the first which is not done. `null` if the status says it better.
+ */
+export function runningStep({ items, activity }: SessionView): (ChatItem & { kind: "step" }) | null {
+  const isRunning = (item?: ChatItem): item is ChatItem & { kind: "step" } =>
+    item?.kind === "step" && item.status === "running";
+  if (activity === "preparing_sandbox" || !isRunning(items.at(-1))) return null;
+  return items.find(isRunning) ?? null;
+}
+
+/** The start of what the line below the chat names, or that of the turn if it names nothing. */
+export function workingSince(view: SessionView): number {
+  return runningStep(view) || view.status ? view.stepSince : view.since;
 }
 
 function takeSnapshot(state: DeskState, snapshot: SessionSnapshot): DeskState {
@@ -392,16 +432,25 @@ const OUTCOMES: Record<string, string> = {
   checks_failed: "Kestrel ended while the checks of the project still fail.",
 };
 
-function takeEvent(chat: Chat, event: HarnessEvent) {
+/** What a tool returned. The web preview has only the start of it. */
+const outputOf = (event: Record<string, unknown>) => String(event.output ?? event.preview ?? "");
+
+function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
   const text = String(event.text ?? "");
   const note = (words: string) => {
     chat.closeText();
     chat.add({ kind: "note", text: words });
   };
   switch (event.type) {
-    case "status":
-      chat.view.status = String(event.detail ?? "");
+    case "status": {
+      const [status, activity] = [String(event.detail ?? ""), String(event.activity ?? "")];
+      const isSame = status === chat.view.status && activity === chat.view.activity;
+      // Two tools in a row can have the same words.
+      if (!isSame || activity === "running_tool") chat.view.stepSince = at;
+      chat.view.status = status;
+      chat.view.activity = activity;
       break;
+    }
     case "text_delta":
       chat.write("text", text);
       break;
@@ -435,14 +484,14 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
       );
       const item = chat.items[at];
       if (item?.kind !== "step") break;
-      const preview = String(event.preview ?? "");
+      const output = outputOf(event);
       chat.put(at, {
         ...item,
         status: event.is_error ? "error" : "ok",
-        output: preview,
+        output,
         durationMs: Number(event.duration_ms ?? 0),
       });
-      takeReports(chat, `${item.id}`, item.name, preview, Boolean(event.is_error));
+      takeReports(chat, `${item.id}`, item.name, output, Boolean(event.is_error));
       break;
     }
     case "subagent":
@@ -480,6 +529,7 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
     case "retry_scheduled": {
       const seconds = Math.ceil(Number(event.wait_ms ?? 0) / 1000);
       chat.view.status = `Trying again in ${seconds} s: ${String(event.reason ?? "")}`;
+      chat.view.stepSince = at;
       break;
     }
     case "model_failover":
@@ -570,14 +620,14 @@ function findHelperTask(chat: Chat, role: string, parent: unknown): HelperTask |
 }
 
 /** Gives the sub-agents of a call that has ended what they reported. */
-function takeReports(chat: Chat, site: string, name: string, preview: string, isError: boolean) {
+function takeReports(chat: Chat, site: string, name: string, output: string, isError: boolean) {
   if (name !== "subagent" && name !== "subagents_parallel") return;
   let reports: unknown = null;
   if (name === "subagents_parallel") {
     try {
-      reports = JSON.parse(preview);
+      reports = JSON.parse(output);
     } catch {
-      // Too long to be here as a whole.
+      // It was too long, so the end is missing.
     }
   }
   for (const [at, item] of chat.items.entries()) {
@@ -585,7 +635,7 @@ function takeReports(chat: Chat, site: string, name: string, preview: string, is
     const report = Array.isArray(reports)
       ? asRecord(reports[Number(item.call.slice(site.length + 1))])
       : null;
-    const said = name === "subagent" ? preview : String(report?.output ?? report?.error ?? "");
+    const said = name === "subagent" ? output : String(report?.output ?? report?.error ?? "");
     const failed = name === "subagent" ? isError : report?.ok === false;
     chat.put(at, {
       ...item,
@@ -641,10 +691,7 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
   }
   const helper = chat.items[at];
   if (helper.kind !== "helper") return;
-  if (inner.type === "step_started") {
-    const model = String(inner.model ?? "");
-    if (model) chat.put(at, { ...helper, model });
-  } else if (inner.type === "thinking_delta") {
+  if (inner.type === "thinking_delta") {
     const delta = String(inner.text ?? "");
     if (delta) chat.put(at, { ...helper, thinking: helper.thinking + delta });
   } else if (inner.type === "text_delta") {
@@ -680,7 +727,7 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
         ...trace,
         title: `${doneWords.verb} ${doneWords.target}`.trim(),
         status: nextStatus as "ok" | "error",
-        output: String(inner.preview ?? ""),
+        output: outputOf(inner),
         durationMs: Number(inner.duration_ms ?? 0),
       };
     });
@@ -688,7 +735,7 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
     for (const [n, trace] of helper.traces.entries()) {
       if (trace.status !== "running" || (callId && trace.callId !== callId)) continue;
       const site = `${helperId}/${n}`;
-      takeReports(chat, site, trace.name, String(inner.preview ?? ""), Boolean(inner.is_error));
+      takeReports(chat, site, trace.name, outputOf(inner), Boolean(inner.is_error));
     }
   } else if (inner.type === "turn_finished") {
     const costUsd = typeof inner.cost_usd === "number" ? inner.cost_usd : helper.costUsd;

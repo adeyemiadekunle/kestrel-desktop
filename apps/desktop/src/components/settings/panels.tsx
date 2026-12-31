@@ -1,12 +1,12 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
-import { Badge, Button, Select, Switch, ThemeToggle } from "@kestrel-code/ui/react";
+import { Badge, Button, Select, Switch } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
+import { MODE_DESCRIPTIONS, modesWith } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
 import { api } from "../../lib/tauri";
 import { type UpdaterController, updaterSummary } from "../../lib/updater";
-import type { RuleAction, SessionListItem, SettingsView } from "../../types";
+import type { PermissionMode, RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
   asText,
   ChoiceField,
@@ -19,9 +19,10 @@ import {
   SwitchField,
   TextField,
 } from "./parts";
+import { ThemeChoice } from "./ThemeChoice";
 
 const LEVELS = [
-  { value: "", label: "Automatic" },
+  { value: "", label: "Default" },
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
@@ -41,21 +42,20 @@ export function General(
   const [confirmInstall, setConfirmInstall] = useState(false);
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   const { updater, isAnySessionRunning } = props;
+  const firstMode = String(props.view.values.default_mode.now ?? "interactive") as PermissionMode;
   const isUpdating =
     updater.state.status === "checking" ||
     updater.state.status === "downloading" ||
     updater.state.status === "installing";
   return (
     <>
-      <Group>
-        <Line label="Theme">
-          <ThemeToggle mode={props.theme} onChange={props.onTheme} />
-        </Line>
+      <Group title="Theme">
+        <ThemeChoice mode={props.theme} onChange={props.onTheme} />
       </Group>
       <Group title="Updates">
         <Line
           label="Check for updates automatically"
-          about="Checks signed releases on GitHub without sending telemetry."
+          about="No telemetry is sent."
         >
           <Switch checked={updater.autoCheck} onChange={updater.setAutoCheck} />
         </Line>
@@ -106,7 +106,7 @@ export function General(
           )}
         </Line>
         {updater.state.status === "available" && updater.state.notes && (
-          <div className="mt-2 max-h-36 overflow-y-auto rounded-md border border-k-border bg-k-surface px-3 py-2 text-k-small text-k-muted whitespace-pre-wrap can-select">
+          <div className="mt-2 max-h-36 overflow-y-auto rounded-k-md bg-k-text/5 px-3.5 py-2.5 text-k-small text-k-muted whitespace-pre-wrap can-select">
             {updater.state.notes}
           </div>
         )}
@@ -121,17 +121,22 @@ export function General(
           </div>
         )}
       </Group>
-      <Group>
-        <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />
-        <p className="-mt-1 mb-2 text-k-small text-k-muted">
-          {MODE_DESCRIPTIONS[String(props.view.values.default_mode.now ?? "interactive") as keyof typeof MODE_DESCRIPTIONS] ?? ""}
-        </p>
+      <Group title="New sessions">
+        <ChoiceField
+          {...props}
+          name="default_mode"
+          label="Permissions"
+          about={MODE_DESCRIPTIONS[firstMode]}
+          options={modesWith(firstMode)}
+        />
         <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
-        <TextField {...props} name="max_cost_usd" label="Cost limit per session ($)" usual="None" isNumber />
-        <TextField {...props} name="max_cost_usd_per_day" label="Daily cost limit ($)" usual="None" isNumber />
-        <TextField {...props} name="max_cost_usd_per_month" label="Monthly cost limit ($)" usual="None" isNumber />
       </Group>
-      <Group>
+      <Group title="Cost limits">
+        <TextField {...props} name="max_cost_usd" label="Per session ($)" usual="None" isNumber />
+        <TextField {...props} name="max_cost_usd_per_day" label="Per day ($)" usual="None" isNumber />
+        <TextField {...props} name="max_cost_usd_per_month" label="Per month ($)" usual="None" isNumber />
+      </Group>
+      <Group title="Checks">
         <SwitchField {...props} name="verify" label="Check edited code" />
         <TextField {...props} name="verify_command" label="Check command" usual="Automatic" />
       </Group>

@@ -25,9 +25,9 @@ function contrast(a: string, b: string): number {
 
 /** Which text is used on which surface. */
 const TEXT: Array<[string, string[]]> = [
-  ["text", ["sky", "bg", "surface", "surface-subtle", "surface-hover", "code-bg", "slate-soft"]],
-  ["text-muted", ["sky", "surface", "surface-subtle", "surface-hover", "code-bg"]],
-  ["text-subtle", ["surface", "surface-subtle", "code-bg"]],
+  ["text", ["sky", "bg", "surface", "surface-subtle", "surface-hover", "raised", "popover", "code-bg", "slate-soft"]],
+  ["text-muted", ["sky", "surface", "surface-subtle", "surface-hover", "popover", "code-bg"]],
+  ["text-subtle", ["surface", "surface-subtle", "popover", "code-bg"]],
   ["accent", ["surface", "surface-subtle", "accent-soft"]],
   ["accent-ink", ["accent", "accent-hover"]],
   ["slate", ["surface", "surface-subtle", "slate-soft"]],
@@ -53,6 +53,10 @@ describe.each([
     expect(poor).toEqual([]);
     // The edge of a field has to be seen as well.
     expect(contrast(tokens["border-strong"], tokens.surface)).toBeGreaterThanOrEqual(3);
+    // So has a switch, and its white knob.
+    expect(contrast(tokens.on, tokens.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(tokens.on, "#ffffff")).toBeGreaterThanOrEqual(3);
+    expect(contrast(tokens["border-strong"], "#ffffff")).toBeGreaterThanOrEqual(3);
   });
 
   it("are the same in TypeScript", () => {

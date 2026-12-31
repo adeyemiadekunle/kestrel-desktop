@@ -2,7 +2,7 @@ import { formatDuration } from "@kestrel-code/ui/core";
 import { Button, IconButton, Working } from "@kestrel-code/ui/react";
 import { ArrowDown, Check, Copy, GitFork, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChatItem, SessionView } from "../lib/desk";
+import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
 import { answeredQuestions, latestPlan, partsOf, turnFileChanges } from "../lib/steps";
 import type { PromptImage } from "../types";
@@ -30,6 +30,8 @@ function groupRuns(items: ChatItem[], running: boolean): Run[] {
 
 export interface ChatViewProps {
   view: SessionView;
+  /** Whether Kestrel waits for an approval or an answer. */
+  isAsking?: boolean;
   onOpenKeys: () => void;
   onContinue: () => void;
   onGoBack: (item: Own) => void;
@@ -45,6 +47,7 @@ export interface ChatViewProps {
 
 export function ChatView({
   view,
+  isAsking = false,
   onOpenKeys,
   onContinue,
   onGoBack,
@@ -57,23 +60,24 @@ export function ChatView({
   onUndo,
   onUndoFile,
 }: ChatViewProps) {
-  const { items, status, since } = view;
+  const { items, status } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
   const { ref, isAway, toEnd } = useStickyEnd(items, running);
-  const last = items.at(-1);
-  const step = last?.kind === "step" && last.status === "running" ? last : null;
+  const step = runningStep(view);
   const working = running && (
     <Working>
       <span className="min-w-0 truncate">
         {stopping ? (
           "Stopping"
+        ) : isAsking ? (
+          "Waiting for your answer"
         ) : step ? (
           <StepTitle name={step.name} args={step.args} status={step.status} root={workspace} />
         ) : (
           status || "Working"
         )}
-        <Elapsed since={since} />
+        {!isAsking && <Elapsed since={workingSince(view)} />}
       </span>
     </Working>
   );
@@ -84,7 +88,7 @@ export function ChatView({
         ref={ref}
         className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]"
       >
-        <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
+        <div className="can-select mx-auto flex max-w-[740px] flex-col gap-7">
           {runs.map((run, index) => {
             if (run.own) {
               return (
@@ -188,7 +192,7 @@ export function ChatView({
       {isAway && (
         <IconButton
           label="Scroll to latest"
-          className="absolute! bottom-3 left-1/2 -translate-x-1/2 rounded-full! border border-k-border bg-k-surface-hover! text-k-text! shadow-k-md hover:bg-k-surface!"
+          className="absolute! bottom-3 left-1/2 -translate-x-1/2 rounded-full! border border-k-border! bg-k-popover! text-k-text! shadow-k-md hover:bg-k-surface-hover!"
           onClick={toEnd}
         >
           <ArrowDown size={14} />
@@ -198,7 +202,7 @@ export function ChatView({
   );
 }
 
-/** How long the turn takes, once that is worth to know. */
+/** How long the turn or its current step takes, once that is worth to know. */
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -284,33 +288,8 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
   };
 
   return (
-    <section aria-label="You" className="group flex items-start justify-end gap-1 pl-12">
-      {!editing && !item.steer && (onEditAndResend || onFork || onGoBack) && (
-        <div className="mt-1.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-          {onEditAndResend && item.text && (
-            <IconButton
-              label="Edit and resend"
-              onClick={() => {
-                setDraft(item.text);
-                setEditing(true);
-              }}
-            >
-              <Pencil size={13} />
-            </IconButton>
-          )}
-          {onFork && (
-            <IconButton label="Fork session" onClick={onFork}>
-              <GitFork size={13} />
-            </IconButton>
-          )}
-          {onGoBack && (
-            <IconButton label="Go back to before this message" onClick={() => onGoBack(item)}>
-              <Undo2 size={13} />
-            </IconButton>
-          )}
-        </div>
-      )}
-      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-border bg-k-surface-subtle/85 px-4 py-2.5">
+    <section aria-label="You" className="group flex flex-col items-end gap-1 pl-12">
+      <div className="flex min-w-0 max-w-full flex-col gap-2 rounded-k-lg bg-k-text/6 px-4 py-2.5">
         <Images images={item.images} />
         {editing ? (
           <div className="flex min-w-[260px] flex-col gap-2">
@@ -319,7 +298,7 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
               rows={Math.min(6, Math.max(2, draft.split("\n").length))}
               value={draft}
               aria-label="Edit message"
-              className="w-full resize-none rounded-k-sm border border-k-border bg-k-surface px-2.5 py-1.5 text-k-read leading-[1.5] text-k-text outline-none focus:border-k-accent"
+              className="w-full resize-none rounded-k-sm border border-k-border bg-k-surface px-2.5 py-1.5 text-k-read leading-[1.5] text-k-text outline-none focus:border-k-border-strong"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
@@ -343,7 +322,7 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
           </div>
         ) : (
           item.text && (
-            <p className="text-k-read leading-[1.55] text-k-text whitespace-pre-wrap wrap-anywhere">
+            <p className="text-k-read leading-[1.6] text-k-text whitespace-pre-wrap wrap-anywhere">
               {item.text}
             </p>
           )
@@ -352,6 +331,32 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
           <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
         )}
       </div>
+      {/* It keeps its height during a turn, when it is empty, so that nothing moves. */}
+      {!editing && !item.steer && (
+        <div className="-mb-3 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          {onEditAndResend && item.text && (
+            <IconButton
+              label="Edit and resend"
+              onClick={() => {
+                setDraft(item.text);
+                setEditing(true);
+              }}
+            >
+              <Pencil size={13} />
+            </IconButton>
+          )}
+          {onFork && (
+            <IconButton label="Fork session" onClick={onFork}>
+              <GitFork size={13} />
+            </IconButton>
+          )}
+          {onGoBack && (
+            <IconButton label="Go back to before this message" onClick={() => onGoBack(item)}>
+              <Undo2 size={13} />
+            </IconButton>
+          )}
+        </div>
+      )}
     </section>
   );
 });
@@ -439,7 +444,7 @@ function TurnFooter({
   if (!copyText && !canUndo && durationMs <= 0) return null;
 
   return (
-    <div className="flex items-center gap-1 pt-0.5 text-k-subtle">
+    <div className="-ml-[7px] flex items-center gap-1 text-k-subtle">
       {copyText && (
         <IconButton label={copied ? "Copied" : "Copy reply"} onClick={() => copy(copyText)}>
           {copied ? <Check size={13} className="text-k-good" /> : <Copy size={13} />}

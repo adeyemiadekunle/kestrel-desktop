@@ -493,15 +493,25 @@ pub(crate) fn kill_process(pid: u32) {
 
 fn find_on_path(binary: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    folders_of(&path)
+        .into_iter()
         .map(|dir| dir.join(binary))
         .find(|candidate| candidate.is_file())
+}
+
+/// The folders of a `PATH`. An empty entry means the current folder, which can be anywhere, also
+/// that of the `bash.exe` that starts WSL.
+fn folders_of(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .collect()
 }
 
 #[cfg(windows)]
 fn find_windows_bash() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let on_path = std::env::split_paths(&path)
+    let on_path = folders_of(&path)
+        .into_iter()
         .map(|dir| dir.join("bash.exe"))
         .find(|file| !starts_wsl(file) && file.is_file());
     if on_path.is_some() {
@@ -622,6 +632,14 @@ mod tests {
         assert_eq!(pieces.feed(b"a\xffb"), "a\u{fffd}b");
         assert_eq!(pieces.feed(b"c\xe2\x82"), "c");
         assert_eq!(pieces.end(), "\u{fffd}");
+    }
+
+    #[test]
+    fn programs_are_only_taken_from_folders_with_a_full_path() {
+        let full = std::env::temp_dir();
+        let entries = [PathBuf::new(), PathBuf::from("bin"), full.clone()];
+        let path = std::env::join_paths(entries).unwrap();
+        assert_eq!(folders_of(&path), [full]);
     }
 
     #[test]

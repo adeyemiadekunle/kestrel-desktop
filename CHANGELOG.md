@@ -15,15 +15,31 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **Automatic OpenRouter default model selection**: connecting OpenRouter automatically selects and renders a default model in the model picker.
 
 ### Changed
+- **Clearer names for permissions**: **Work in project** is now **Auto** and **Ask first** is **Manual**. Between them is the new **Accept edits**, which edits files in the project without asking and asks before commands. **Read only** is no longer in the menu. A session that is read-only, for example while it plans, still says so. `/mode` understands these names too. How much the model thinks says **Default** instead of **Auto**, so that the two are not mixed up.
 - **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:
   - Right-aligned user prompt bubbles and left-aligned assistant replies with the animated Kestrel bird logo on live thinking/working states.
   - Collapsed tool/edit/plan execution traces into quiet `Worked for … ›` rows interleaved between assistant summaries, paired with an inline `N/M steps` step-list toggle (removing duplicate plan cards).
   - Compact collapsed `TurnChangesCard` (`N files changed +A -R ›`) with a pill-rounded **Review** button, icon-only turn footer, and arrow-only scroll-to-bottom button.
   - Unified `QuestionCard` and `ApprovalCard` on `ChoicePromptCard` with numbered rows, `↑`/`↓`/`1`–`9`/`Enter`/`Esc` keyboard controls, `(Recommended)` badges, sequential multi-question support, and clean Q&A summaries (`AnsweredQuestionsCard`).
+- **A calmer look**: the surfaces are neutral, in light and in dark, instead of blue. Labels are plain words, lists and cards have fewer lines around them, and the text is a little larger. The title bar of Windows has the theme that you choose for Kestrel.
+- **Backgrounds** shows each command as a card that opens in its place, with the command and all that it wrote. A tail as that of a kestrel says how long it runs: a thin bar for each minute, and the wide band is now. What is over is behind one line, which says how many failed. **Stop all commands** stops them together. Sub-agents are such cards too, with their task, steps and report. The bird beats its wings while one works, and its tail has a bar for each step.
+- **Projects** in Settings shows each project as a card with **Add folder** beside its name. The dialog starts next to the project, and Kestrel says so if a folder is in the list already.
+- **Settings** have a title for each group, and the theme is chosen from pictures of the window. **Models** has one choice, the model for new sessions, and the providers. **Small tasks** and **Fallbacks** are only in the settings file now, and still work.
 - **The side panel starts closed**, and without tabs. Open it when you need it, and choose Changes, Files, Terminal or Backgrounds. Links to files and **Review** still open it.
 
 ### Fixed
+- **The window fits the screen**: with a scaling such as 150%, the window opened larger than the screen, so its right side and the message field could lie outside it or behind the taskbar. Now it opens in the middle, and no larger than the space there is.
 - **No more terminal windows on Windows**: each program that Kestrel started, such as Git, curl or a command, opened a terminal window for a moment. Built on Kestrel 0.14.0, which starts them without one.
+- **The terminal of a project on Windows** started WSL if `PATH` had an empty entry and Kestrel was started from the folder of Windows. Now only folders with a full path count.
+- **Output of tools** is shown as a whole as soon as it is there. It ended after 180 characters until the session was opened again.
+- **Cells of Excel** and formatted text of Word are pasted as text, and no longer as a picture.
+- **What Kestrel does right now**: with several commands in a row, the line names the one that runs, and not the last one. Its time is that of the command, without the wait for your approval. While Kestrel waits for you, it says so, and also while the sandbox gets a large project ready for the first command.
+- **Not enough credit** is now one short sentence.
+- **Backgrounds** says what will be there while it is empty.
+- **Stop on Windows**: a model on your computer, such as with Ollama or LM Studio, sometimes worked on after you had stopped it. Now it is always told.
+- **The time next to what Kestrel does** is now that of this step, such as a sub-agent or the preparation of the sandbox. It was often that of the whole turn.
+- **Manual stays Manual**: when a setting changed, such as a folder that you added, open sessions went from **Manual** to **Auto** without saying so, unless you had chosen a mode. Also a saved session that was stricter than your default now stays so.
+- **Edit, fork and go back** are below your message, and no longer in front of it.
 - **Keys no longer approve a command by accident**: while Kestrel asked for approval, Enter allowed the command also if another button or a dialog had the focus, even on **Skip**. Now keys count only on the card itself, or if nothing has the focus, and Enter does nothing in the first half second. Esc that closes the command palette no longer denies, and the arrows stay in a message that you are writing.
 - **Discard asks first**: one click on **Discard** deleted the worktree of a session with everything that was not merged.
 - **Nested sub-agents**: a sub-agent that another one started showed the task and the report of the other. Now each has its own, and **Backgrounds** shows it below the one that started it.

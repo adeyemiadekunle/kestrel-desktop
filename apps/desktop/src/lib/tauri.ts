@@ -1,6 +1,7 @@
 import type { ApprovalChoice } from "@kestrel-code/ui/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
@@ -35,6 +36,7 @@ import type {
 import type { DeskAction } from "./desk";
 import { ownPath, systemOf } from "./places";
 import {
+  DEMO_FOLDER,
   DEMO_WORKSPACE,
   isTauriRuntime,
   subscribeWebPreview,
@@ -43,6 +45,8 @@ import {
 } from "./webPreview";
 
 const nativeApi = {
+  /** For what the system draws of the window. `null` follows the system. */
+  setWindowTheme: (theme: "light" | "dark" | null) => getCurrentWindow().setTheme(theme),
   openWorkspace: (path: string) => invoke<WorkspaceSummary>("open_workspace", { path }),
   trustWorkspace: (sessionId: string) => invoke<OpenedSession>("trust_workspace", { sessionId }),
   createSession: (workspace: string) => invoke<OpenedSession>("create_session", { workspace }),
@@ -192,8 +196,10 @@ export async function pickFolder(
 
 /** Asks for a folder that the settings of a project can name, as its own system calls it. */
 export async function pickFolderFor(workspace: string, title: string): Promise<string | null> {
+  if (!isTauriRuntime()) return DEMO_FOLDER;
   const system = systemOf(workspace);
-  if (!system) return pickFolder(title);
+  // Next to the project, as what is in it needs no adding.
+  if (!system) return pickFolder(title, workspace.replace(/[\\/][^\\/]+[\\/]?$/, "") || undefined);
   const chosen = await pickFolder(title, workspace);
   if (!chosen) return null;
   const place = await api.placeInEnvironment(chosen, system);
@@ -236,6 +242,7 @@ const EVENTS: Record<string, (payload: never) => DeskAction> = {
   "harness-event": (p: { sessionId: string; event: { type: string } }) => ({
     ...p,
     type: "harness",
+    at: Date.now(),
   }),
   "turn-error": (p: { sessionId: string; error: string }) => ({ type: "turnError", ...p }),
   "messages-returned": (p: {
@@ -255,6 +262,7 @@ const EVENTS: Record<string, (payload: never) => DeskAction> = {
   "interaction-closed": (p: { requestId: number }) => ({
     type: "answered",
     requestId: p.requestId,
+    at: Date.now(),
   }),
 };
 

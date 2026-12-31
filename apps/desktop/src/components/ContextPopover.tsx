@@ -73,7 +73,7 @@ export function ContextPopover({ snapshot, parts, onCompact, onLoadUsage }: Cont
         </p>
       </section>
       <section aria-label="Cost" className="border-t border-k-border pt-2.5">
-        <h3 className="pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">Cost</h3>
+        <h3 className="pb-1 text-k-small font-medium text-k-muted">Cost</h3>
         <dl>
           <Amount name="This session" amount={formatUsd(snapshot.totalCostUsd)} />
           {usage && typeof usage === "object" && (

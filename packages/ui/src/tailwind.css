@@ -9,6 +9,8 @@
   --color-k-surface: var(--k-surface);
   --color-k-surface-subtle: var(--k-surface-subtle);
   --color-k-surface-hover: var(--k-surface-hover);
+  --color-k-raised: var(--k-raised);
+  --color-k-popover: var(--k-popover);
   --color-k-ink: var(--k-ink);
   --color-k-text: var(--k-text);
   --color-k-muted: var(--k-text-muted);
