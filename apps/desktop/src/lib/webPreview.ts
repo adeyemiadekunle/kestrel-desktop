@@ -139,7 +139,8 @@ if (typeof window !== "undefined" && !isTauriRuntime()) {
 }
 
 function emitDesk(action: DeskAction) {
-  for (const listener of preview.deskListeners) listener(action);
+  const timed = { at: Date.now(), ...action };
+  for (const listener of preview.deskListeners) listener(timed);
 }
 
 function buildModels(): ModelCatalogItem[] {
@@ -630,6 +631,11 @@ export const webPreviewApi = {
           type: "text_delta",
           text: `Updated \`src/server.ts:2\` with a startup logging note and verified the entry flow from \`src/index.ts:3\` into \`startServer(port)\` (\`src/server.ts:1-4\`) using \`${s.snapshot.model}\`.`,
         } as HarnessEvent,
+      });
+      emitDesk({
+        type: "harness",
+        sessionId,
+        event: { type: "turn_finished", steps: 4, cost_usd: 0, outcome: "completed" } as HarnessEvent,
       });
       s.snapshot.running = false;
       s.snapshot.turnsCompleted += 1;

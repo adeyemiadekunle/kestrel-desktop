@@ -4,7 +4,15 @@ import { ArrowDown, Check, Copy, GitFork, Pencil, Undo2, X } from "lucide-react"
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
-import { answeredQuestions, latestPlan, partsOf, turnFileChanges } from "../lib/steps";
+import {
+  answeredQuestions,
+  groupRuns,
+  latestPlan,
+  partsOf,
+  timeBetween,
+  turnFileChanges,
+  workTimes,
+} from "../lib/steps";
 import type { PromptImage } from "../types";
 import { AnsweredQuestionsCard } from "./AnsweredQuestionsCard";
 import { MarkdownView } from "./MarkdownView";
@@ -12,21 +20,6 @@ import { StepTitle, TraceTimeline } from "./TraceView";
 import { TurnChangesCard } from "./TurnChangesCard";
 
 export type Own = Extract<ChatItem, { kind: "user" }>;
-/** Something the user said, or everything that Kestrel did until the user said more. */
-type Run = { id: number; own?: Own; work: ChatItem[] };
-
-function groupRuns(items: ChatItem[], running: boolean): Run[] {
-  const runs: Run[] = [];
-  for (const item of items) {
-    const last = runs.at(-1);
-    if (item.kind === "user") runs.push({ id: item.id, own: item, work: [] });
-    else if (last && !last.own) last.work.push(item);
-    else runs.push({ id: item.id, work: [item] });
-  }
-  // The bird needs a place.
-  if (running && (runs.length === 0 || runs.at(-1)?.own)) runs.push({ id: 0, work: [] });
-  return runs;
-}
 
 export interface ChatViewProps {
   view: SessionView;
@@ -106,6 +99,7 @@ export function ChatView({
               (item) => !(item.kind === "step" && item.name === "ask_user" && item.status === "ok"),
             );
             const rawParts = partsOf(streamItems);
+            const times = workTimes(rawParts, run);
             // If a trailing work block only updates `task_plan` (no other tools/thoughts), fold its
             // updated plan steps onto the last real work block so the stream stays clean.
             const trailingPlanOnly =
@@ -128,10 +122,6 @@ export function ChatView({
               .map((item) => item.text.trim())
               .filter(Boolean)
               .join("\n\n");
-            const turnDurationMs = run.work.reduce(
-              (sum, item) => sum + (item.kind === "step" && item.durationMs ? item.durationMs : 0),
-              0,
-            );
             const isTurnComplete = !(isLastRun && running) && (Boolean(turnText) || edited.length > 0);
             return (
               <div key={run.id} className="reply">
@@ -147,6 +137,7 @@ export function ChatView({
                         items={part.items}
                         root={workspace}
                         planSteps={partPlan}
+                        durationMs={times.get(part.id)}
                         onOpenHelper={onOpenHelper}
                         onOpenFile={onOpenFile}
                       />
@@ -156,9 +147,9 @@ export function ChatView({
                     <Entry
                       key={part.id}
                       item={part}
-                      running={part.kind === "error" ? running : false}
                       onOpenKeys={onOpenKeys}
-                      onContinue={onContinue}
+                      // Once the conversation went on, there is nothing left to continue.
+                      onContinue={isLastRun && !running ? onContinue : undefined}
                       onOpenFile={onOpenFile}
                     />
                   );
@@ -179,7 +170,7 @@ export function ChatView({
                 {isTurnComplete && (
                   <TurnFooter
                     copyText={turnText}
-                    durationMs={turnDurationMs}
+                    durationMs={timeBetween(run.from, run.to) ?? 0}
                     canUndo={isLastRun && canUndo && Boolean(onUndo)}
                     onUndo={onUndo}
                   />
@@ -363,15 +354,14 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
 
 interface EntryProps {
   item: ChatItem;
-  running: boolean;
   onOpenKeys: () => void;
-  onContinue: () => void;
+  /** Missing if it is not the end of the conversation. */
+  onContinue?: () => void;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }
 
 const Entry = memo(function Entry({
   item,
-  running,
   onOpenKeys,
   onContinue,
   onOpenFile,
@@ -392,8 +382,8 @@ const Entry = memo(function Entry({
               Open models
             </Button>
           )}
-          {usageLimit && (
-            <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
+          {usageLimit && onContinue && (
+            <Button size="sm" variant="primary" onClick={onContinue}>
               Continue
             </Button>
           )}

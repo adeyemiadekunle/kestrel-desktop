@@ -41,6 +41,8 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **Stop on Windows**: a model on your computer, such as with Ollama or LM Studio, sometimes worked on after you had stopped it. Now it is always told.
 - **The time next to what Kestrel does** is now that of this step, such as a sub-agent or the preparation of the sandbox. It was often that of the whole turn.
 - **Manual stays Manual**: when a setting changed, such as a folder that you added, open sessions went from **Manual** to **Auto** without saying so, unless you had chosen a mode. Also a saved session that was stricter than your default now stays so.
+- **Worked for** and the time below an answer count the whole work, also while the model thinks and writes. Before, they only counted the commands. The time in which Kestrel waits for you is left out.
+- **Continue** after a limit goes away once the conversation went on. Before, it could be clicked again after the work was done.
 - **Edit, fork and go back** are below your message, and no longer in front of it.
 - **Keys no longer approve a command by accident**: while Kestrel asked for approval, Enter allowed the command also if another button or a dialog had the focus, even on **Skip**. Now keys count only on the card itself, or if nothing has the focus, and Enter does nothing in the first half second. Esc that closes the command palette no longer denies, and the arrows stay in a message that you are writing.
 - **Discard asks first**: one click on **Discard** deleted the worktree of a session with everything that was not merged.

@@ -320,12 +320,15 @@ export const TraceTimeline = memo(function TraceTimeline({
   items,
   root,
   planSteps: explicitPlanSteps,
+  durationMs = 0,
   onOpenHelper,
   onOpenFile,
 }: {
   items: Work[];
   root: string;
   planSteps?: PlanStep[];
+  /** With the time in which the model was thinking. Missing while it is not over. */
+  durationMs?: number;
   onOpenHelper?: (helperId: number) => void;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }) {
@@ -350,20 +353,12 @@ export const TraceTimeline = memo(function TraceTimeline({
 
   const planSteps = explicitPlanSteps ?? [];
   const { text, failed } = useMemo(() => summarize(completedItems, root), [completedItems, root]);
-  const totalMs = useMemo(
-    () =>
-      completedItems.reduce(
-        (sum, item) => sum + (item.kind === "step" && item.durationMs ? item.durationMs : 0),
-        0,
-      ),
-    [completedItems],
-  );
 
   const hasPlan = planSteps.length > 0;
   const doneSteps = planSteps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const planActive = planSteps.some((s) => s.status === "in_progress");
 
-  const workedLabel = totalMs >= 100 ? `Worked for ${formatDuration(totalMs)}` : "Worked";
+  const workedLabel = durationMs >= 100 ? `Worked for ${formatDuration(durationMs)}` : "Worked";
 
   const renderWorkItem = (item: Work) =>
     item.kind === "step" ? (
