@@ -37,7 +37,6 @@ export type HelperItem = {
   call?: string;
   role: string;
   input?: string;
-  model?: string;
   steps: string[];
   traces: HelperToolTrace[];
   thinking: string;
@@ -79,7 +78,7 @@ export interface SessionView {
   status: string;
   /** The kind of that, such as `running_tool`. */
   activity: string;
-  /** When the tool that runs now began to work, in milliseconds since 1970. 0 if none has. */
+  /** When what `status` names began, in milliseconds since 1970. 0 if that is not known. */
   stepSince: number;
   /** When the turn began, in milliseconds since 1970. 0 if that is not known. */
   since: number;
@@ -347,6 +346,11 @@ export function runningStep({ items, activity }: SessionView): (ChatItem & { kin
   return items.find(isRunning) ?? null;
 }
 
+/** The start of what the line below the chat names, or that of the turn if it names nothing. */
+export function workingSince(view: SessionView): number {
+  return runningStep(view) || view.status ? view.stepSince : view.since;
+}
+
 function takeSnapshot(state: DeskState, snapshot: SessionSnapshot): DeskState {
   const id = snapshot.sessionId;
   const view = state.sessions[id] ?? newView(snapshot);
@@ -438,11 +442,15 @@ function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
     chat.add({ kind: "note", text: words });
   };
   switch (event.type) {
-    case "status":
-      chat.view.status = String(event.detail ?? "");
-      chat.view.activity = String(event.activity ?? "");
-      if (event.activity === "running_tool") chat.view.stepSince = at;
+    case "status": {
+      const [status, activity] = [String(event.detail ?? ""), String(event.activity ?? "")];
+      const isSame = status === chat.view.status && activity === chat.view.activity;
+      // Two tools in a row can have the same words.
+      if (!isSame || activity === "running_tool") chat.view.stepSince = at;
+      chat.view.status = status;
+      chat.view.activity = activity;
       break;
+    }
     case "text_delta":
       chat.write("text", text);
       break;
@@ -521,6 +529,7 @@ function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
     case "retry_scheduled": {
       const seconds = Math.ceil(Number(event.wait_ms ?? 0) / 1000);
       chat.view.status = `Trying again in ${seconds} s: ${String(event.reason ?? "")}`;
+      chat.view.stepSince = at;
       break;
     }
     case "model_failover":
@@ -682,10 +691,7 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
   }
   const helper = chat.items[at];
   if (helper.kind !== "helper") return;
-  if (inner.type === "step_started") {
-    const model = String(inner.model ?? "");
-    if (model) chat.put(at, { ...helper, model });
-  } else if (inner.type === "thinking_delta") {
+  if (inner.type === "thinking_delta") {
     const delta = String(inner.text ?? "");
     if (delta) chat.put(at, { ...helper, thinking: helper.thinking + delta });
   } else if (inner.type === "text_delta") {

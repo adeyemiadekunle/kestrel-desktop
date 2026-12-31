@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type HelperItem, type HelperRow, helperTrees, type SessionView } from "../lib/desk";
-import { modelName, taskNote, taskState } from "../lib/names";
+import { taskNote, taskState } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import type { BackgroundTask, InspectorSnapshot } from "../types";
 import { AnsiOutput } from "./AnsiOutput";
@@ -247,10 +247,6 @@ function HelperLine({ helper, depth, root, isOpen, onToggle, onOpenFile }: Helpe
   const steps = `${count} ${count === 1 ? "step" : "steps"}`;
   const now = isRunning ? helper.traces.findLast((trace) => trace.status === "running") : undefined;
   const bird = isRunning ? "text-k-accent" : helper.failed ? "text-k-bad" : "text-k-subtle";
-  const details = [
-    helper.model && modelName(helper.model),
-    helper.costUsd ? formatUsd(helper.costUsd) : "",
-  ].filter(Boolean);
   return (
     <li
       className="background"
@@ -329,9 +325,9 @@ function HelperLine({ helper, depth, root, isOpen, onToggle, onOpenFile }: Helpe
               <MarkdownView text={helper.output.trim()} streaming={isRunning} />
             </div>
           )}
-          {details.length > 0 && (
-            <p className="text-k-small text-k-muted">{details.join(", ")}</p>
-          )}
+          {helper.costUsd ? (
+            <p className="text-k-small text-k-muted">{formatUsd(helper.costUsd)}</p>
+          ) : null}
         </div>
       )}
     </li>

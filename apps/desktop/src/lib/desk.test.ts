@@ -12,6 +12,7 @@ import {
   resend,
   runningStep,
   waitingSessions,
+  workingSince,
 } from "./desk";
 
 let revision = 0;
@@ -228,6 +229,30 @@ describe("a turn", () => {
     const waits = run(...start, event("status", preparing));
     expect([now(waits), waits.sessions.a.status]).toEqual([undefined, "Preparing"]);
     expect(now(run(...start, event("status", preparing), runs(300)))).toBe("first");
+  });
+
+  it("counts from the start of what it names, and else from that of the turn", () => {
+    const status = (time: number, activity: string, detail: string) =>
+      ({ ...event("status", { activity, detail }), at: time }) as DeskAction;
+    const since = (...actions: DeskAction[]) => workingSince(run(...start, ...actions).sessions.a);
+    const start: DeskAction[] = [
+      opened("a", { running: true }),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 100 },
+    ];
+    expect(since()).toBe(100);
+    expect(since(status(200, "answering", ""))).toBe(100);
+
+    const asks = event("tool_call_requested", { id: "1", name: "subagent" });
+    const preparing = (time: number) => status(time, "preparing_sandbox", "Preparing");
+    expect(since(asks, status(200, "running_tool", "x"), preparing(900))).toBe(900);
+    // The same said again is no new start.
+    expect(since(asks, preparing(900), preparing(950))).toBe(900);
+
+    // A note below the step, such as that a command ended, changes nothing.
+    const works = [asks, status(800, "running_tool", "A subagent is working")];
+    const ended: DeskAction = { type: "note", sessionId: "a", text: "A command ended." };
+    expect([since(...works), since(...works, ended)]).toEqual([800, 800]);
+    expect(since(...works, ended, status(990, "thinking", ""))).toBe(100);
   });
 
   it("drops only the reply that starts again", () => {

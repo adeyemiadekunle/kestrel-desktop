@@ -2,7 +2,7 @@ import { formatDuration } from "@kestrel-code/ui/core";
 import { Button, IconButton, Working } from "@kestrel-code/ui/react";
 import { ArrowDown, Check, Copy, GitFork, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type ChatItem, runningStep, type SessionView } from "../lib/desk";
+import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
 import { answeredQuestions, latestPlan, partsOf, turnFileChanges } from "../lib/steps";
 import type { PromptImage } from "../types";
@@ -60,7 +60,7 @@ export function ChatView({
   onUndo,
   onUndoFile,
 }: ChatViewProps) {
-  const { items, status, since, stepSince } = view;
+  const { items, status } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
   const { ref, isAway, toEnd } = useStickyEnd(items, running);
@@ -77,7 +77,7 @@ export function ChatView({
         ) : (
           status || "Working"
         )}
-        {!isAsking && <Elapsed since={step ? stepSince : since} />}
+        {!isAsking && <Elapsed since={workingSince(view)} />}
       </span>
     </Working>
   );
