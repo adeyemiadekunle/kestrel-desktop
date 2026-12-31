@@ -437,8 +437,23 @@ fn queued_messages_start_in_order_and_show_when() {
     let shown = desk.backend.open_session(desk.project.path(), id).unwrap();
     let queue = shown.snapshot.queue;
     assert_eq!(queue.len(), 3);
-    assert!(desk.backend.unqueue_message(id, queue[1].id).unwrap());
-    assert!(!desk.backend.unqueue_message(id, queue[1].id).unwrap());
+    let back = desk.backend.unqueue_message(id, queue[1].id).unwrap();
+    assert_eq!(back.unwrap().text, "never");
+    let again = desk.backend.unqueue_message(id, queue[1].id).unwrap();
+    assert!(again.is_none());
+    let picture = PromptImageInput {
+        media_type: "image/png".into(),
+        data_base64: "aGk=".into(),
+    };
+    let send = desk
+        .backend
+        .send_message(id, String::new(), vec![picture], true);
+    assert_eq!(send.unwrap(), Delivery::Queued);
+    let shown = desk.backend.open_session(desk.project.path(), id).unwrap();
+    let waiting = shown.snapshot.queue.last().unwrap();
+    assert_eq!(waiting.image_count, 1);
+    let back = desk.backend.unqueue_message(id, waiting.id).unwrap();
+    assert_eq!(back.unwrap().images[0].data_base64, "aGk=");
     gate.open();
     assert_eq!(desk.wait("started")["text"], "second");
     assert_eq!(desk.wait("started")["text"], "third");

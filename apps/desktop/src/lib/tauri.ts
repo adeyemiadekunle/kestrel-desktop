@@ -77,7 +77,7 @@ const nativeApi = {
   sendMessage: (sessionId: string, text: string, images: PromptImage[], steer: boolean) =>
     invoke<Delivery>("send_message", { sessionId, text, images, steer }),
   unqueueMessage: (sessionId: string, messageId: number) =>
-    invoke<boolean>("unqueue_message", { sessionId, messageId }),
+    invoke<{ text: string; images: PromptImage[] } | null>("unqueue_message", { sessionId, messageId }),
   stopTurn: (sessionId: string) => invoke<boolean>("stop_turn", { sessionId }),
   switchModel: (sessionId: string, model: string) =>
     invoke<SessionSnapshot>("switch_model", { sessionId, model }),

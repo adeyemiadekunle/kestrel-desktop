@@ -652,17 +652,17 @@ export const webPreviewApi = {
     }, 250);
     return "started";
   },
-  unqueueMessage: async (sessionId: string, messageId: number): Promise<boolean> => {
+  unqueueMessage: async (
+    sessionId: string,
+    messageId: number,
+  ): Promise<{ text: string; images: PromptImage[] } | null> => {
     const s = preview.sessions[sessionId];
-    if (!s) return false;
-    const before = s.snapshot.queue.length;
+    const message = s?.snapshot.queue.find((m) => m.id === messageId);
+    if (!s || !message) return null;
     s.snapshot.queue = s.snapshot.queue.filter((m) => m.id !== messageId);
-    if (s.snapshot.queue.length !== before) {
-      s.snapshot.revision += 1;
-      emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
-      return true;
-    }
-    return false;
+    s.snapshot.revision += 1;
+    emitDesk({ type: "snapshot", snapshot: { ...s.snapshot } });
+    return { text: message.text, images: [] };
   },
   stopTurn: async (sessionId: string): Promise<boolean> => {
     const s = preview.sessions[sessionId];

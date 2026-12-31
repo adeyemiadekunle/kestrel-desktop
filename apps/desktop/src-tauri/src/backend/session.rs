@@ -35,6 +35,15 @@ pub struct Queued {
     images: Vec<PromptImageInput>,
 }
 
+impl Queued {
+    fn returned(&self) -> ReturnedMessage {
+        ReturnedMessage {
+            text: self.text.clone(),
+            images: self.images.iter().map(Into::into).collect(),
+        }
+    }
+}
+
 enum Work {
     Message(Queued),
     Compact(Option<String>),
@@ -432,14 +441,13 @@ impl ManagedSession {
     }
 
     /// Takes a message back that has not started a turn yet.
-    pub fn unqueue(&self, id: u64) -> bool {
+    pub fn unqueue(&self, id: u64) -> Option<ReturnedMessage> {
         let mut live = self.live();
-        let before = live.queue.len();
-        live.queue.retain(|message| message.id != id);
-        let was_there = live.queue.len() < before;
+        let at = live.queue.iter().position(|message| message.id == id)?;
+        let message = live.queue.remove(at)?;
         drop(live);
         self.tell();
-        was_there
+        Some(message.returned())
     }
 
     pub fn compact(self: &Arc<Self>, focus: Option<String>) -> Result<()> {
@@ -603,10 +611,7 @@ impl ManagedSession {
                 });
             }
             if !returned.is_empty() {
-                let messages = returned.iter().map(|message| ReturnedMessage {
-                    text: message.text.clone(),
-                    images: message.images.iter().map(Into::into).collect(),
-                });
+                let messages = returned.iter().map(Queued::returned);
                 self.events.emit_messages_returned(MessagesReturnedEvent {
                     session_id: self.id.clone(),
                     messages: messages.collect(),

@@ -299,27 +299,60 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(
         let Some(mut pipe) = pipe else {
             return;
         };
+        let show = |text: String| {
+            if text.is_empty() {
+                return;
+            }
+            let _ = app.emit(
+                EVENT_TERMINAL_OUTPUT,
+                TerminalOutputEvent {
+                    terminal_id: terminal_id.clone(),
+                    run_id,
+                    stream,
+                    text,
+                },
+            );
+        };
         let mut buf = [0u8; 4096];
+        let mut output = TextPieces::default();
         loop {
             match pipe.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => {
-                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let _ = app.emit(
-                        EVENT_TERMINAL_OUTPUT,
-                        TerminalOutputEvent {
-                            terminal_id: terminal_id.clone(),
-                            run_id,
-                            stream,
-                            text,
-                        },
-                    );
-                }
+                Ok(n) => show(output.feed(&buf[..n])),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
+        show(output.end());
     })
+}
+
+/// Makes text of output that arrives in pieces, where a character can begin in one and end in the
+/// next.
+#[derive(Default)]
+struct TextPieces {
+    rest: Vec<u8>,
+}
+
+impl TextPieces {
+    fn feed(&mut self, piece: &[u8]) -> String {
+        self.rest.extend_from_slice(piece);
+        // At most the last three bytes can be the beginning of a character.
+        let start = self.rest.len().saturating_sub(3);
+        let is_cut = |at: &usize| {
+            let end = std::str::from_utf8(&self.rest[*at..]);
+            matches!(end, Err(e) if e.valid_up_to() == 0 && e.error_len().is_none())
+        };
+        let whole = (start..self.rest.len()).find(is_cut);
+        let next = self.rest.split_off(whole.unwrap_or(self.rest.len()));
+        let text = String::from_utf8_lossy(&self.rest).into_owned();
+        self.rest = next;
+        text
+    }
+
+    fn end(&mut self) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut self.rest)).into_owned()
+    }
 }
 
 fn canonical_dir(path: &Path) -> Result<PathBuf> {
@@ -439,8 +472,12 @@ fn find_on_path(binary: &str) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn find_windows_bash() -> Option<PathBuf> {
-    if let Some(found) = find_on_path("bash.exe") {
-        return Some(found);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let on_path = std::env::split_paths(&path)
+        .map(|dir| dir.join("bash.exe"))
+        .find(|file| !starts_wsl(file) && file.is_file());
+    if on_path.is_some() {
+        return on_path;
     }
     ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
         .iter()
@@ -453,6 +490,16 @@ fn find_windows_bash() -> Option<PathBuf> {
             ]
         })
         .find(|candidate| candidate.is_file())
+}
+
+/// Whether this `bash.exe` is the one of Windows that starts WSL. Its folder comes first on the
+/// `PATH`, but it is another system, with other programs and other names for the same files.
+#[cfg(any(windows, test))]
+fn starts_wsl(bash: &Path) -> bool {
+    let folder = bash.to_string_lossy().to_lowercase().replace('\\', "/");
+    ["/system32/", "/syswow64/", "/sysnative/", "/windowsapps/"]
+        .iter()
+        .any(|of_windows| folder.contains(of_windows))
 }
 
 /// Returns `Some(target)` when `trimmed` is a standalone `cd` invocation (no chaining/piping).
@@ -527,6 +574,42 @@ mod tests {
         assert_eq!(parse_cd_command("cd src && ls"), None);
         assert_eq!(parse_cd_command("cd src; pwd"), None);
         assert_eq!(parse_cd_command("echo cd"), None);
+    }
+
+    #[test]
+    fn characters_that_arrive_in_two_pieces_stay_whole() {
+        let text = "é€😀x".repeat(3_000);
+        for size in [1, 2, 3, 5, 4096] {
+            let mut pieces = TextPieces::default();
+            let mut shown: String = text
+                .as_bytes()
+                .chunks(size)
+                .map(|piece| pieces.feed(piece))
+                .collect();
+            shown.push_str(&pieces.end());
+            assert!(shown == text, "in pieces of {size}");
+        }
+        // What is no text does not wait for more, and nothing is lost at the end.
+        let mut pieces = TextPieces::default();
+        assert_eq!(pieces.feed(b"a\xffb"), "a\u{fffd}b");
+        assert_eq!(pieces.feed(b"c\xe2\x82"), "c");
+        assert_eq!(pieces.end(), "\u{fffd}");
+    }
+
+    #[test]
+    fn the_bash_that_starts_wsl_is_not_the_one_of_git() {
+        for wsl in [
+            r"C:\Windows\System32\bash.exe",
+            r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\bash.exe",
+        ] {
+            assert!(starts_wsl(Path::new(wsl)), "{wsl}");
+        }
+        for git in [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"D:\msys64\usr\bin\bash.exe",
+        ] {
+            assert!(!starts_wsl(Path::new(git)), "{git}");
+        }
     }
 
     #[test]

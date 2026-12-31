@@ -4,6 +4,7 @@
 //! system's credential store, and the window would stand still meanwhile.
 
 use crate::backend::approvals::{ApprovalChoice, OpenInteractions};
+use crate::backend::events::ReturnedMessage;
 use crate::backend::github::{GitHubCode, GitHubStatus};
 use crate::backend::settings::{SettingsChange, SettingsView};
 use crate::backend::{
@@ -231,7 +232,7 @@ pub async fn unqueue_message(
     state: State<'_, AppState>,
     session_id: String,
     message_id: u64,
-) -> Reply<bool> {
+) -> Reply<Option<ReturnedMessage>> {
     run(state, move |b| b.unqueue_message(&session_id, message_id)).await
 }
 
