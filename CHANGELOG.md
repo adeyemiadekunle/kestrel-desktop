@@ -23,6 +23,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **The side panel starts closed**, and without tabs. Open it when you need it, and choose Changes, Files, Terminal or Backgrounds. Links to files and **Review** still open it.
 
 ### Fixed
+- **The window fits the screen**: with a scaling such as 150%, the window opened larger than the screen, so its right side and the message field could lie outside it or behind the taskbar. Now it opens in the middle, and no larger than the space there is.
 - **No more terminal windows on Windows**: each program that Kestrel started, such as Git, curl or a command, opened a terminal window for a moment. Built on Kestrel 0.14.0, which starts them without one.
 - **Keys no longer approve a command by accident**: while Kestrel asked for approval, Enter allowed the command also if another button or a dialog had the focus, even on **Skip**. Now keys count only on the card itself, or if nothing has the focus, and Enter does nothing in the first half second. Esc that closes the command palette no longer denies, and the arrows stay in a message that you are writing.
 - **Discard asks first**: one click on **Discard** deleted the worktree of a session with everything that was not merged.
