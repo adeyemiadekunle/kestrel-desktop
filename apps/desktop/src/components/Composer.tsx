@@ -12,7 +12,7 @@ import {
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Draft, SessionView } from "../lib/desk";
 import { readImages } from "../lib/images";
-import { contextLeft, MOD, MODE_DESCRIPTIONS, MODES, modelName } from "../lib/names";
+import { contextLeft, MOD, MODE_DESCRIPTIONS, modeNamed, modelName, modesWith } from "../lib/names";
 import { type OwnCommand, ownCommand } from "../lib/ownCommands";
 import { complete, rank, startTyping, typingAt } from "../lib/suggest";
 import { usePopover } from "../lib/usePopover";
@@ -160,8 +160,8 @@ export function Composer(props: ComposerProps) {
     else if (name === "model") props.onChoosingModel(true);
     else if (name === "tokens" || name === "usage") context.open();
     else if (name === "mode") {
-      const mode = MODES.find(({ value }) => value === wanted);
-      if (mode) props.onModeChange(mode.value);
+      const mode = modeNamed(wanted);
+      if (mode) props.onModeChange(mode);
       else modeButton.current?.click();
     } else if (name === "thinking" && snapshot.thinkingLevels.length > 0) {
       if (wanted === "default") props.onThinkingChange(null);
@@ -540,9 +540,9 @@ export function Composer(props: ComposerProps) {
           <Select
             ref={modeButton}
             label={`Permissions: ${MODE_DESCRIPTIONS[snapshot.permissionMode]}`}
-            className="min-w-16"
+            className="shrink-0"
             value={snapshot.permissionMode}
-            options={MODES}
+            options={modesWith(snapshot.permissionMode)}
             onChange={(mode) => props.onModeChange(mode as PermissionMode)}
           />
           {props.runningTasks > 0 && (
@@ -602,7 +602,7 @@ export function Composer(props: ComposerProps) {
               label="How much the model thinks"
               value={snapshot.thinkingLevel ?? ""}
               options={[
-                { value: "", label: "Auto" },
+                { value: "", label: "Default" },
                 ...snapshot.thinkingLevels.map((level) => ({
                   value: level,
                   label: `${level[0].toUpperCase()}${level.slice(1)}`,

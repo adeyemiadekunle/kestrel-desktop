@@ -469,6 +469,7 @@ fn parse_mode(raw: &str) -> Result<PermissionMode> {
     Ok(match raw {
         "read-only" => PermissionMode::ReadOnly,
         "workspace-write" => PermissionMode::WorkspaceWrite,
+        "accept-edits" => PermissionMode::AcceptEdits,
         "interactive" => PermissionMode::Interactive,
         other => bail!("unknown permission mode '{other}'"),
     })

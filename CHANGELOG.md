@@ -15,6 +15,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **Automatic OpenRouter default model selection**: connecting OpenRouter automatically selects and renders a default model in the model picker.
 
 ### Changed
+- **Clearer names for permissions**: **Work in project** is now **Auto** and **Ask first** is **Manual**. Between them is the new **Accept edits**, which edits files in the project without asking and asks before commands. **Read only** is no longer in the menu. A session that is read-only, for example while it plans, still says so. `/mode` understands these names too. How much the model thinks says **Default** instead of **Auto**, so that the two are not mixed up.
 - **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:
   - Right-aligned user prompt bubbles and left-aligned assistant replies with the animated Kestrel bird logo on live thinking/working states.
   - Collapsed tool/edit/plan execution traces into quiet `Worked for … ›` rows interleaved between assistant summaries, paired with an inline `N/M steps` step-list toggle (removing duplicate plan cards).

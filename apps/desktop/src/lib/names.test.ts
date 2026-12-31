@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSnapshot } from "../types";
-import { contextLeft, isUsageLimit } from "./names";
+import { contextLeft, isUsageLimit, MODE_DESCRIPTIONS, MODES, modeNamed, modesWith } from "./names";
 
 function snap(usedTokens: number, contextWindow: number, compactAt: number): SessionSnapshot {
   return {
@@ -28,6 +28,34 @@ function snap(usedTokens: number, contextWindow: number, compactAt: number): Ses
     untrustedSettings: [],
   };
 }
+
+describe("permission modes", () => {
+  it("names each one after what it does", () => {
+    const names = Object.fromEntries(MODES.map(({ value, label }) => [value, label]));
+    expect(names).toEqual({
+      "workspace-write": "Auto",
+      "accept-edits": "Accept edits",
+      interactive: "Manual",
+    });
+    expect(MODE_DESCRIPTIONS["accept-edits"]).toMatch(/without asking.*Ask before running commands/);
+  });
+
+  it("shows read-only only while a session is", () => {
+    for (const { value } of MODES) expect(modesWith(value)).toEqual(MODES);
+    expect(modesWith("read-only").at(-1)).toEqual({ value: "read-only", label: "Read only" });
+    expect(modeNamed("read-only")).toBeUndefined();
+  });
+
+  it("knows them by either name", () => {
+    expect(modeNamed("auto")).toBe("workspace-write");
+    expect(modeNamed("Accept edits")).toBe("accept-edits");
+    expect(modeNamed("accept-edits")).toBe("accept-edits");
+    expect(modeNamed("manual")).toBe("interactive");
+    expect(modeNamed("interactive")).toBe("interactive");
+    expect(modeNamed("everything")).toBeUndefined();
+    expect(modeNamed("")).toBeUndefined();
+  });
+});
 
 describe("contextLeft", () => {
   it("uses compactAt as the effective denominator when positive", () => {

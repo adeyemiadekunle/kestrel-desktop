@@ -32,7 +32,12 @@ enum Kind {
 const SETTINGS: &[(&str, Kind)] = &[
     (
         "default_mode",
-        Kind::OneOf(&["interactive", "workspace-write", "read-only"]),
+        Kind::OneOf(&[
+            "interactive",
+            "accept-edits",
+            "workspace-write",
+            "read-only",
+        ]),
     ),
     ("default_model", Kind::Text),
     (

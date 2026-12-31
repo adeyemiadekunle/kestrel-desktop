@@ -24,7 +24,7 @@ export interface QueuedMessage {
   imageCount: number;
 }
 
-export type PermissionMode = "read-only" | "workspace-write" | "interactive";
+export type PermissionMode = "read-only" | "workspace-write" | "accept-edits" | "interactive";
 
 export interface SessionSnapshot {
   sessionId: string;

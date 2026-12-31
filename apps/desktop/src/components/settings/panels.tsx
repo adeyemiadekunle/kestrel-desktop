@@ -2,11 +2,11 @@ import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Badge, Button, Select, Switch, ThemeToggle } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import { MODE_DESCRIPTIONS, MODES } from "../../lib/names";
+import { MODE_DESCRIPTIONS, modesWith } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
 import { api } from "../../lib/tauri";
 import { type UpdaterController, updaterSummary } from "../../lib/updater";
-import type { RuleAction, SessionListItem, SettingsView } from "../../types";
+import type { PermissionMode, RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
   asText,
   ChoiceField,
@@ -21,7 +21,7 @@ import {
 } from "./parts";
 
 const LEVELS = [
-  { value: "", label: "Automatic" },
+  { value: "", label: "Default" },
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
@@ -41,6 +41,7 @@ export function General(
   const [confirmInstall, setConfirmInstall] = useState(false);
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   const { updater, isAnySessionRunning } = props;
+  const firstMode = String(props.view.values.default_mode.now ?? "interactive") as PermissionMode;
   const isUpdating =
     updater.state.status === "checking" ||
     updater.state.status === "downloading" ||
@@ -122,9 +123,9 @@ export function General(
         )}
       </Group>
       <Group>
-        <ChoiceField {...props} name="default_mode" label="Permissions" options={MODES} />
+        <ChoiceField {...props} name="default_mode" label="Permissions" options={modesWith(firstMode)} />
         <p className="-mt-1 mb-2 text-k-small text-k-muted">
-          {MODE_DESCRIPTIONS[String(props.view.values.default_mode.now ?? "interactive") as keyof typeof MODE_DESCRIPTIONS] ?? ""}
+          {MODE_DESCRIPTIONS[firstMode] ?? ""}
         </p>
         <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
         <TextField {...props} name="max_cost_usd" label="Cost limit per session ($)" usual="None" isNumber />

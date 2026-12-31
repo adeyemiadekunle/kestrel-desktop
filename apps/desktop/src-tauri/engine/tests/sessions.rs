@@ -441,6 +441,8 @@ fn the_mode_is_the_users_choice_and_stays_strict() {
     assert_eq!(read_only.new_session().permission_mode, "read-only");
     let free = desk("default_mode = \"workspace-write\"", |_| say("ok"));
     assert_eq!(free.new_session().permission_mode, "workspace-write");
+    let edits = desk("default_mode = \"accept-edits\"", |_| say("ok"));
+    assert_eq!(edits.new_session().permission_mode, "accept-edits");
 
     let desk = desk("", |_| say("ok"));
     let session = desk.new_session();
