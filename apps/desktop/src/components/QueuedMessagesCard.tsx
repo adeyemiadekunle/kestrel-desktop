@@ -58,7 +58,8 @@ export function QueuedMessagesCard({
                   {label}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  {onSendNow && message.text && (
+                  {/* Images cannot reach a turn that runs. */}
+                  {onSendNow && message.text && message.imageCount === 0 && (
                     <IconButton label="Send now" onClick={() => onSendNow(message)}>
                       <ArrowRight size={13} />
                     </IconButton>

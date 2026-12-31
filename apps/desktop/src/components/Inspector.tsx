@@ -13,7 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import React, { useLayoutEffect, useRef } from "react";
-import type { HelperItem, SessionView } from "../lib/desk";
+import { type HelperItem, type HelperRow, helperTrees, type SessionView } from "../lib/desk";
 import { modelName, taskNote, taskState } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import type { BackgroundTask, InspectorSnapshot } from "../types";
@@ -124,6 +124,9 @@ export function Backgrounds({
         <HelperDetail
           key={helper.helperId}
           helper={helper}
+          startedBy={helpers.find(({ helperId }) => helperId === helper.parent)}
+          started={helpers.filter(({ parent }) => parent === helper.helperId)}
+          onOpen={(id) => onSelect({ kind: "helper", id })}
           onBack={() => {
             left.current = `helper:${helper.helperId}`;
             onSelect(null);
@@ -144,21 +147,31 @@ export function Backgrounds({
   }
 
   type BgEntry =
-    | { kind: "helper"; helper: HelperItem }
+    | ({ kind: "helper" } & HelperRow)
     | { kind: "task"; task: BackgroundTask };
 
+  // One that is done stays below the one that started it for as long as that one works.
+  const trees = helperTrees(helpers);
+  const isActive = (tree: HelperRow[]) => tree.some(({ helper }) => !helper.done);
+  const rows = (some: HelperRow[][]) =>
+    some.flat().map((row): BgEntry => ({ kind: "helper", ...row }));
+
   const active: BgEntry[] = [
-    ...helpers.filter((h) => !h.done).map((helper): BgEntry => ({ kind: "helper", helper })),
+    ...rows(trees.filter(isActive)),
     ...tasks.filter((t) => t.state === "running").map((task): BgEntry => ({ kind: "task", task })),
   ];
   const finished: BgEntry[] = [
-    ...helpers.filter((h) => h.done).map((helper): BgEntry => ({ kind: "helper", helper })),
+    ...rows(trees.filter((tree) => !isActive(tree))),
     ...tasks.filter((t) => t.state !== "running").map((task): BgEntry => ({ kind: "task", task })),
   ];
 
   const groups = [
-    { name: "Active", items: active },
-    { name: "Finished", items: finished },
+    {
+      name: "Active",
+      items: active,
+      count: active.filter((entry) => entry.kind === "task" || !entry.helper.done).length,
+    },
+    { name: "Finished", items: finished, count: finished.length },
   ].filter((group) => group.items.length > 0);
 
   return (
@@ -168,13 +181,13 @@ export function Backgrounds({
           <h2 className="flex items-center gap-2 px-[9px] pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
             <span>{group.name}</span>
             <span className="rounded-full bg-k-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-k-muted tabular-nums">
-              {group.items.length}
+              {group.count}
             </span>
           </h2>
           <ul>
             {group.items.map((entry) => {
               if (entry.kind === "helper") {
-                const { helper } = entry;
+                const { helper, depth } = entry;
                 const key = `helper:${helper.helperId}`;
                 return (
                   <li key={key}>
@@ -182,6 +195,7 @@ export function Backgrounds({
                       type="button"
                       className="k-row"
                       autoFocus={key === left.current}
+                      style={depth > 0 ? { paddingLeft: `${9 + depth * 20}px` } : undefined}
                       title={helper.input || helper.role}
                       onClick={() => onSelect({ kind: "helper", id: helper.helperId })}
                     >
@@ -193,7 +207,10 @@ export function Backgrounds({
                         <CheckCircle2 size={14} className="shrink-0 text-k-muted" />
                       )}
                       <div className="min-w-0 flex-1 text-left">
-                        <div className="truncate font-medium">{helper.role || "Sub-agent"}</div>
+                        <div className="truncate font-medium">
+                          {depth > 0 && <span className="sr-only">Nested sub-agent: </span>}
+                          {helper.role || "Sub-agent"}
+                        </div>
                         {helper.input && (
                           <div className="truncate text-k-small text-k-muted">{helper.input}</div>
                         )}
@@ -261,7 +278,16 @@ export function Backgrounds({
   );
 }
 
-function HelperDetail({ helper, onBack }: { helper: HelperItem; onBack: () => void }) {
+interface HelperDetailProps {
+  helper: HelperItem;
+  startedBy?: HelperItem;
+  /** Those that this one started itself. */
+  started: HelperItem[];
+  onOpen: (helperId: number) => void;
+  onBack: () => void;
+}
+
+function HelperDetail({ helper, startedBy, started, onOpen, onBack }: HelperDetailProps) {
   const outputText = helper.output.trim() || helper.steps.join("\n").trim();
   return (
     <div className="flex h-full flex-col">
@@ -282,6 +308,14 @@ function HelperDetail({ helper, onBack }: { helper: HelperItem; onBack: () => vo
       </div>
 
       <div className="k-scroll can-select flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3.5">
+        {startedBy && (
+          <p className="text-k-small text-k-muted">
+            Started by{" "}
+            <button type="button" className="k-link" onClick={() => onOpen(startedBy.helperId)}>
+              {startedBy.role || "Sub-agent"}
+            </button>
+          </p>
+        )}
         {helper.input && (
           <section className="flex flex-col gap-1.5">
             <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
@@ -312,6 +346,32 @@ function HelperDetail({ helper, onBack }: { helper: HelperItem; onBack: () => vo
             <div className="rounded-k-md border border-k-border bg-k-surface px-3.5 py-2.5">
               <MarkdownView text={outputText} streaming={!helper.done} />
             </div>
+          </section>
+        )}
+
+        {started.length > 0 && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+              Sub-agents
+            </h3>
+            <ul>
+              {started.map((other) => (
+                <li key={other.helperId}>
+                  <button
+                    type="button"
+                    className="k-row"
+                    title={other.input || other.role}
+                    onClick={() => onOpen(other.helperId)}
+                  >
+                    <Users size={14} className="shrink-0 text-k-muted" />
+                    <span className="min-w-0 flex-1 truncate">{other.role || "Sub-agent"}</span>
+                    <span className={`shrink-0 text-k-small ${other.failed ? "text-k-bad" : "text-k-muted"}`}>
+                      {!other.done ? "Active" : other.failed ? "Failed" : "Done"}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
       </div>

@@ -6,6 +6,8 @@ import {
   type DeskState,
   describeStep,
   EMPTY_DESK,
+  type HelperItem,
+  helperTrees,
   reduceDesk,
   resend,
   waitingSessions,
@@ -207,6 +209,78 @@ describe("a turn", () => {
     expect(short(items(limit))[1]).toContain("limit of steps");
     const gone = run(...start, { type: "snapshot", snapshot: snapshot("a") });
     expect(short(items(gone))).toEqual(["bash:error"]);
+  });
+
+  describe("sub-agents that start others", () => {
+    const helper = (id: number, role: string, inner: object, more: object = {}) =>
+      event("subagent", { id, role, event: inner, ...more });
+    const asks = (id: string, role: string, prompt: string) => ({
+      type: "tool_call_requested",
+      id,
+      name: "subagent",
+      arguments: { role, prompt },
+    });
+    const answers = (id: string, preview: string) => ({
+      type: "tool_call_completed",
+      id,
+      name: "subagent",
+      preview,
+      is_error: false,
+    });
+    const about = (state: DeskState) =>
+      items(state).flatMap((item) =>
+        item.kind === "helper" ? [[item.role, item.parent, item.input, item.output]] : [],
+      );
+    const { type: _, ...first } = asks("c1", "reviewer", "Review it");
+    const { type: __, ...last } = answers("c1", "It is fine");
+    // Up to 0.13, Kestrel does not say which one started another.
+    it.each([{}, { parent: 1 }])("keeps their tasks and reports apart", (more) => {
+      const state = run(
+        opened("a", { running: true }),
+        event("tool_call_requested", first),
+        helper(1, "reviewer", { type: "step_started", model: "m" }),
+        // Providers can use the same ids again.
+        helper(1, "reviewer", asks("c1", "finder", "Find it")),
+        helper(2, "finder", { type: "step_started", model: "m" }, more),
+        helper(2, "finder", { type: "turn_finished", outcome: "finished" }, more),
+        helper(1, "reviewer", answers("c1", "Found it")),
+        helper(1, "reviewer", { type: "turn_finished", outcome: "finished" }),
+        event("tool_call_completed", last),
+      );
+      expect(about(state)).toEqual([
+        ["reviewer", undefined, "Review it", "It is fine"],
+        ["finder", 1, "Find it", "Found it"],
+      ]);
+    });
+
+    it("tells those apart that run at the same time in the same role", () => {
+      const tasks = ["one", "two"].map((prompt) => ({ role: "finder", prompt }));
+      const reports = ["1", "2"].map((output) => ({ role: "finder", ok: true, output }));
+      const state = run(
+        opened("a", { running: true }),
+        event("tool_call_requested", { id: "p", name: "subagents_parallel", arguments: { tasks } }),
+        helper(7, "finder", { type: "step_started" }),
+        helper(8, "finder", { type: "step_started" }),
+        event("tool_call_completed", {
+          id: "p",
+          name: "subagents_parallel",
+          preview: JSON.stringify(reports),
+          is_error: false,
+        }),
+      );
+      expect(about(state)).toEqual([
+        ["finder", undefined, "one", "1"],
+        ["finder", undefined, "two", "2"],
+      ]);
+    });
+
+    it("are shown below the one that started them", () => {
+      const of = (helperId: number, parent?: number) =>
+        ({ helperId, parent, kind: "helper", id: helperId }) as HelperItem;
+      const trees = helperTrees([of(1), of(2), of(3, 1), of(4, 3), of(5, 99)]);
+      const shown = trees.map((tree) => tree.map(({ helper, depth }) => [helper.helperId, depth]));
+      expect(shown).toEqual([[[1, 0], [3, 1], [4, 2]], [[2, 0]], [[5, 0]]]);
+    });
   });
 
   it("groups what helpers do", () => {

@@ -15,7 +15,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
 import { MarkdownView } from "./components/MarkdownView";
-import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
+import { DeleteDialog, DiscardDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
 import {
   type MenuPlace,
@@ -55,6 +55,7 @@ import type {
 type Overlay =
   | { kind: "model" }
   | { kind: "palette" }
+  | { kind: "discard" }
   | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
@@ -607,6 +608,23 @@ export function App() {
     // The copy is new on the list.
     readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
   };
+  const editQueued = async (id: number) => {
+    if (!snapshot) return;
+    const { sessionId } = snapshot;
+    const message = await attempt(api.unqueueMessage(sessionId, id));
+    // It may have started a turn meanwhile.
+    if (message) dispatch({ type: "returned", sessionId, messages: [message] });
+  };
+  const sendQueuedNow = async (id: number) => {
+    if (!snapshot) return;
+    const { sessionId } = snapshot;
+    const message = await attempt(api.unqueueMessage(sessionId, id));
+    if (!message) return;
+    const { text, images } = message;
+    const delivery = await attempt(api.sendMessage(sessionId, text, images, true));
+    if (delivery) dispatch({ type: "delivered", sessionId, text, delivery });
+    else dispatch({ type: "returned", sessionId, messages: [message] });
+  };
   const mergeWorktree = async () => {
     if (!activeId || !snapshot) return;
     const res = await attempt(api.mergeWorktree(activeId, false));
@@ -625,6 +643,7 @@ export function App() {
     readProject(root).catch(() => {});
   };
   const discardWorktree = async () => {
+    setOverlay(null);
     if (!activeId || !snapshot) return;
     const root = snapshot.historyRoot ?? snapshot.workspace;
     const ok = await attempt(api.removeWorktree(activeId));
@@ -922,7 +941,7 @@ export function App() {
               onOpenPalette={() => setOverlay({ kind: "palette" })}
               onExport={() => void exportActiveSession()}
               onMergeWorktree={() => void mergeWorktree()}
-              onDiscardWorktree={() => void discardWorktree()}
+              onDiscardWorktree={() => setOverlay({ kind: "discard" })}
             />
             {!view && !openError && isOpening && (
               <div className="flex flex-1 items-center justify-center">
@@ -1019,32 +1038,8 @@ export function App() {
                   onLookupFiles={lookupFiles}
                   onSend={(steer) => void send(steer)}
                   onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}
-                  onSendQueuedNow={(msg) => {
-                    void attempt(api.unqueueMessage(snapshot.sessionId, msg.id)).then((removed) => {
-                      if (!removed || !msg.text) return;
-                      void attempt(api.sendMessage(snapshot.sessionId, msg.text, [], true)).then(
-                        (delivery) =>
-                          delivery &&
-                          dispatch({
-                            type: "delivered",
-                            sessionId: snapshot.sessionId,
-                            text: msg.text,
-                            delivery,
-                          }),
-                      );
-                    });
-                  }}
-                  onEditQueued={(msg) => {
-                    void attempt(api.unqueueMessage(snapshot.sessionId, msg.id));
-                    dispatch({
-                      type: "draftUpdate",
-                      sessionId: snapshot.sessionId,
-                      update: (prev) => ({
-                        ...prev,
-                        text: prev.text ? `${prev.text}\n${msg.text}` : msg.text,
-                      }),
-                    });
-                  }}
+                  onSendQueuedNow={(msg) => void sendQueuedNow(msg.id)}
+                  onEditQueued={(msg) => void editQueued(msg.id)}
                   onStop={() => void attempt(api.stopTurn(snapshot.sessionId))}
                   onModeChange={(mode) => void change(api.setPermissionMode(snapshot.sessionId, mode))}
                   onThinkingChange={(level) =>
@@ -1151,6 +1146,13 @@ export function App() {
         <DeleteDialog
           title={overlay.session.title}
           onDelete={() => void remove(overlay.session)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "discard" && (
+        <DiscardDialog
+          branch={snapshot?.worktreeBranch ?? null}
+          onDiscard={() => void discardWorktree()}
           onClose={() => setOverlay(null)}
         />
       )}

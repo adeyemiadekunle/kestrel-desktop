@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { type CardFocus, cardKey } from "../core/cardKey.js";
 import { Badge } from "./Badge.js";
 import { Button } from "./Button.js";
 
@@ -37,6 +38,9 @@ export interface ChoicePromptCardProps {
   disabled?: boolean;
 }
 
+/** Enter does nothing for so long after a card has appeared, as it was meant for something else. */
+const NOT_YET_MS = 500;
+
 /**
  * Unified reusable interactive choice card used by both `QuestionCard` and `ApprovalCard`.
  * Supports keyboard navigation (↑/↓, 1–9, Enter to submit, Esc to skip) and an integrated
@@ -60,6 +64,8 @@ export function ChoicePromptCard({
   const [selected, setSelected] = useState(0);
   const [customText, setCustomText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const [appearedAt] = useState(() => Date.now());
 
   const isCustomSelected = customRow !== undefined && selected === customIndex;
   const canSubmit =
@@ -76,52 +82,41 @@ export function ChoicePromptCard({
     }
   };
 
+  /** Also moves the focus, so that Enter always means the row that is marked. */
+  const goTo = (index: number) => {
+    setSelected(index);
+    if (index === customIndex) inputRef.current?.focus();
+    else cardRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[index]?.focus();
+  };
+
   useEffect(() => {
     if (disabled || totalRows === 0) return;
+    const focusOf = (target: EventTarget | null): CardFocus => {
+      if (document.querySelector("dialog[open]")) return "elsewhere";
+      if (target === document.body || target === document.documentElement) return "nowhere";
+      if (!(target instanceof HTMLElement)) return "elsewhere";
+      if (target === inputRef.current) return "own-answer";
+      if (cardRef.current?.contains(target)) {
+        return target.getAttribute("role") === "option" ? "row" : "elsewhere";
+      }
+      return target instanceof HTMLTextAreaElement && target.value === ""
+        ? "empty-message"
+        : "elsewhere";
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      const isTyping =
-        target !== null &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-
-      if (e.key === "Escape" && onSkip) {
-        e.preventDefault();
-        onSkip();
-        return;
-      }
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        const next = (selected + 1) % totalRows;
-        setSelected(next);
-        if (next === customIndex) inputRef.current?.focus();
-        else if (isTyping) inputRef.current?.blur();
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        const next = (selected - 1 + totalRows) % totalRows;
-        setSelected(next);
-        if (next === customIndex) inputRef.current?.focus();
-        else if (isTyping) inputRef.current?.blur();
-        return;
-      }
-      if (isTyping) return;
-
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submitCurrent();
-        return;
-      }
-      const num = Number.parseInt(e.key, 10);
-      if (num >= 1 && num <= Math.min(totalRows, 9)) {
-        e.preventDefault();
-        const idx = num - 1;
-        setSelected(idx);
-        if (idx === customIndex) {
-          inputRef.current?.focus();
-        }
-      }
+      const does = cardKey(e.key, focusOf(e.target));
+      if (does === null || (does === "skip" && !onSkip)) return;
+      if (typeof does === "number" && does >= totalRows) return;
+      e.preventDefault();
+      if (does === "skip") onSkip?.();
+      else if (does === "submit") {
+        if (!e.repeat && Date.now() - appearedAt >= NOT_YET_MS) submitCurrent();
+      } else if (does === "next") goTo((selected + 1) % totalRows);
+      else if (does === "previous") goTo((selected - 1 + totalRows) % totalRows);
+      else if (does === "enter-card") goTo(selected);
+      else goTo(does);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -151,7 +146,7 @@ export function ChoicePromptCard({
   );
 
   return (
-    <section className="k-ask" aria-label={ariaLabel}>
+    <section ref={cardRef} className="k-ask" aria-label={ariaLabel}>
       <div className="k-ask-head">
         <span className="k-dot" />
         <div className="k-ask-title-text">{title}</div>
@@ -176,6 +171,7 @@ export function ChoicePromptCard({
               data-selected={isSelected ? "true" : undefined}
               className="k-ask-row"
               disabled={disabled}
+              onFocus={() => setSelected(index)}
               onClick={() => setSelected(index)}
               onDoubleClick={() => {
                 if (!disabled) onSelectOption(opt.id, index);

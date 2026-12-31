@@ -20,6 +20,12 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
   - Unified `QuestionCard` and `ApprovalCard` on `ChoicePromptCard` with numbered rows, `↑`/`↓`/`1`–`9`/`Enter`/`Esc` keyboard controls, `(Recommended)` badges, sequential multi-question support, and clean Q&A summaries (`AnsweredQuestionsCard`).
 
 ### Fixed
+- **Keys no longer approve a command by accident**: while Kestrel asked for approval, Enter allowed the command also if another button or a dialog had the focus, even on **Skip**. Now keys count only on the card itself, or if nothing has the focus, and Enter does nothing in the first half second. Esc that closes the command palette no longer denies, and the arrows stay in a message that you are writing.
+- **Discard asks first**: one click on **Discard** deleted the worktree of a session with everything that was not merged.
+- **Nested sub-agents**: a sub-agent that another one started showed the task and the report of the other. Now each has its own, and **Backgrounds** shows it below the one that started it.
+- **Queued messages keep their images** when you edit them.
+- **Accented and other special characters** are no longer broken now and then in long output of the terminal.
+- **The terminal on Windows** uses the Bash of Git and no longer starts WSL by accident, if both are there.
 - **Worktree sessions stay in their worktree**: after a restart, a fork, or going back to an earlier message, a session continued in the project folder without saying so. Now it stays in its worktree, and a fork gets one of its own, with the same files. If the worktree is gone, the session says so and goes on in the project.
 - **Worktree sessions and changed settings**: adding an MCP server or a folder no longer stops an open worktree session from sending, or saves its history in the wrong place.
 - **Changed MCP servers** reach sessions that are open, also if only an argument, a header or the key is another one.

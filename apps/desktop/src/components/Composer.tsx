@@ -559,7 +559,7 @@ export function Composer(props: ComposerProps) {
           )}
           <span className="min-w-0 flex-1 truncate px-2 text-right text-k-small text-k-subtle">
             {hasApproval
-              ? "Enter to deny and tell Kestrel, Esc to deny"
+              ? "Esc to deny, ↑ ↓ to choose"
               : running && canSend && !own
                 ? "Enter to add, Tab to queue"
                 : needsModel && hasContent && !own

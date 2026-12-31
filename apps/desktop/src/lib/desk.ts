@@ -30,6 +30,10 @@ export type HelperItem = {
   id: number;
   kind: "helper";
   helperId: number;
+  /** The one that started it. Without it, that was Kestrel itself. */
+  parent?: number;
+  /** Which call started it, and which task of that call it has. */
+  call?: string;
   role: string;
   input?: string;
   model?: string;
@@ -437,21 +441,7 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
         output: preview,
         durationMs: Number(event.duration_ms ?? 0),
       });
-      // Backfill sub-agent output from the completed parent tool call if none was streamed.
-      if (item.name === "subagent" && preview) {
-        const helperIdx = chat.items.findLastIndex(
-          (entry) => entry.kind === "helper" && !entry.output,
-        );
-        const helper = helperIdx >= 0 ? chat.items[helperIdx] : null;
-        if (helper?.kind === "helper") {
-          chat.put(helperIdx, {
-            ...helper,
-            output: preview,
-            done: true,
-            failed: Boolean(event.is_error) || helper.failed,
-          });
-        }
-      }
+      takeReports(chat, `${item.id}`, item.name, preview, Boolean(event.is_error));
       break;
     }
     case "subagent":
@@ -526,24 +516,103 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
   }
 }
 
-function findSubagentInput(chat: Chat, role: string): string | undefined {
-  for (let i = chat.items.length - 1; i >= 0; i--) {
-    const entry = chat.items[i];
-    if (entry.kind !== "step") continue;
-    if (entry.name === "subagent") {
-      const prompt = entry.args.prompt ?? entry.args.task ?? entry.args.instruction;
-      if (typeof prompt === "string" && prompt.trim()) return prompt.trim();
-    } else if (entry.name === "subagents_parallel" && Array.isArray(entry.args.tasks)) {
-      const match = entry.args.tasks.find((t) => {
-        const rec = asRecord(t);
-        return String(rec.role ?? rec.agent ?? "").toLowerCase() === role.toLowerCase();
-      });
-      const rec = asRecord(match);
-      const prompt = rec.prompt ?? rec.task ?? rec.instruction;
-      if (typeof prompt === "string" && prompt.trim()) return prompt.trim();
+/** A task that a call of `subagent` or `subagents_parallel` gives to a sub-agent. */
+interface HelperTask {
+  call: string;
+  parent?: number;
+  role: string;
+  prompt?: string;
+}
+
+function tasksOf(site: string, name: string, args: Record<string, unknown>, parent?: number): HelperTask[] {
+  const tasks =
+    name === "subagent"
+      ? [args]
+      : name === "subagents_parallel" && Array.isArray(args.tasks)
+        ? args.tasks.map(asRecord)
+        : [];
+  return tasks.map((task, index) => {
+    const prompt = task.prompt ?? task.task ?? task.instruction;
+    return {
+      call: `${site}#${index}`,
+      parent,
+      role: String(task.role ?? task.agent ?? task.preset ?? "subagent").toLowerCase(),
+      prompt: typeof prompt === "string" && prompt.trim() ? prompt.trim() : undefined,
+    };
+  });
+}
+
+/**
+ * The task of a sub-agent that has just started. Kestrel says which one started it from 0.14.0 on.
+ * Before, it is the first running call that nobody has taken, and those of Kestrel itself come first.
+ */
+function findHelperTask(chat: Chat, role: string, parent: unknown): HelperTask | undefined {
+  const taken = new Set<string>();
+  const open: HelperTask[] = [];
+  const nested: HelperTask[] = [];
+  for (const item of chat.items) {
+    if (item.kind === "step" && item.status === "running") {
+      open.push(...tasksOf(`${item.id}`, item.name, item.args));
+    } else if (item.kind === "helper") {
+      if (item.call) taken.add(item.call);
+      for (const [at, trace] of item.traces.entries()) {
+        if (trace.status !== "running") continue;
+        const site = `${item.helperId}/${at}`;
+        nested.push(...tasksOf(site, trace.name, trace.args, item.helperId));
+      }
     }
   }
-  return undefined;
+  const free = [...open, ...nested].filter(
+    (task) => !taken.has(task.call) && (typeof parent !== "number" || task.parent === parent),
+  );
+  return free.find((task) => task.role === role.toLowerCase()) ?? free[0];
+}
+
+/** Gives the sub-agents of a call that has ended what they reported. */
+function takeReports(chat: Chat, site: string, name: string, preview: string, isError: boolean) {
+  if (name !== "subagent" && name !== "subagents_parallel") return;
+  let reports: unknown = null;
+  if (name === "subagents_parallel") {
+    try {
+      reports = JSON.parse(preview);
+    } catch {
+      // Too long to be here as a whole.
+    }
+  }
+  for (const [at, item] of chat.items.entries()) {
+    if (item.kind !== "helper" || !item.call?.startsWith(`${site}#`)) continue;
+    const report = Array.isArray(reports)
+      ? asRecord(reports[Number(item.call.slice(site.length + 1))])
+      : null;
+    const said = name === "subagent" ? preview : String(report?.output ?? report?.error ?? "");
+    const failed = name === "subagent" ? isError : report?.ok === false;
+    chat.put(at, {
+      ...item,
+      output: item.output || said,
+      done: true,
+      failed: failed || item.failed,
+    });
+  }
+}
+
+export interface HelperRow {
+  helper: HelperItem;
+  /** How many others are above it. */
+  depth: number;
+}
+
+/** Each sub-agent below the one that started it, in one group for each that Kestrel started itself. */
+export function helperTrees(helpers: HelperItem[]): HelperRow[][] {
+  const known = new Set(helpers.map((helper) => helper.helperId));
+  const below = (helper: HelperItem, depth: number): HelperRow[] => [
+    { helper, depth },
+    ...helpers
+      .filter((other) => other.parent === helper.helperId && other !== helper)
+      .flatMap((other) => below(other, depth + 1)),
+  ];
+  return helpers
+    .filter((helper) => helper.parent === undefined || !known.has(helper.parent))
+    .map((helper) => below(helper, 0));
 }
 
 function takeHelperEvent(chat: Chat, event: HarnessEvent) {
@@ -553,17 +622,14 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
   let at = chat.items.findIndex((item) => item.kind === "helper" && item.helperId === helperId);
   if (at < 0) {
     chat.closeText();
-    const explicitInput =
-      typeof event.task === "string"
-        ? event.task
-        : typeof event.prompt === "string"
-          ? event.prompt
-          : findSubagentInput(chat, role);
+    const task = findHelperTask(chat, role, event.parent);
     chat.add({
       kind: "helper",
       helperId,
+      parent: typeof event.parent === "number" ? event.parent : task?.parent,
+      call: task?.call,
       role,
-      input: explicitInput,
+      input: task?.prompt,
       steps: [],
       traces: [],
       thinking: "",
@@ -618,6 +684,11 @@ function takeHelperEvent(chat: Chat, event: HarnessEvent) {
       };
     });
     chat.put(at, { ...helper, traces });
+    for (const [n, trace] of helper.traces.entries()) {
+      if (trace.status !== "running" || (callId && trace.callId !== callId)) continue;
+      const site = `${helperId}/${n}`;
+      takeReports(chat, site, trace.name, String(inner.preview ?? ""), Boolean(inner.is_error));
+    }
   } else if (inner.type === "turn_finished") {
     const costUsd = typeof inner.cost_usd === "number" ? inner.cost_usd : helper.costUsd;
     const outcome = String(inner.outcome ?? "");

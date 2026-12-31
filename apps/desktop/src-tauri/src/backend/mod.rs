@@ -19,7 +19,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use approvals::{
     ApprovalChoice, DesktopApprovalHandler, InteractionBroker, InteractionEmitter, OpenInteractions,
 };
-use events::EventForwarder;
+use events::{EventForwarder, ReturnedMessage};
 use github::GitHub;
 use kestrel::config::NO_MODEL;
 use kestrel::plugins::TrustedPluginsStore;
@@ -83,7 +83,9 @@ pub trait EngineBackend: Send + Sync {
         images: Vec<PromptImageInput>,
         steer: bool,
     ) -> Result<Delivery>;
-    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool>;
+    /// Gives a waiting message back, with its images. `None` if it is no longer waiting.
+    fn unqueue_message(&self, session_id: &str, message_id: u64)
+        -> Result<Option<ReturnedMessage>>;
     fn stop(&self, session_id: &str) -> Result<bool>;
     fn switch_model(&self, session_id: &str, model: &str) -> Result<SessionSnapshot>;
     fn set_permission_mode(
@@ -781,7 +783,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(session.deliver(text, images, steer))
     }
 
-    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool> {
+    fn unqueue_message(
+        &self,
+        session_id: &str,
+        message_id: u64,
+    ) -> Result<Option<ReturnedMessage>> {
         Ok(self.session(session_id)?.unqueue(message_id))
     }
 
