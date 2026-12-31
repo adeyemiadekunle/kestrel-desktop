@@ -19,6 +19,11 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
   - Compact collapsed `TurnChangesCard` (`N files changed +A -R ›`) with a pill-rounded **Review** button, icon-only turn footer, and arrow-only scroll-to-bottom button.
   - Unified `QuestionCard` and `ApprovalCard` on `ChoicePromptCard` with numbered rows, `↑`/`↓`/`1`–`9`/`Enter`/`Esc` keyboard controls, `(Recommended)` badges, sequential multi-question support, and clean Q&A summaries (`AnsweredQuestionsCard`).
 
+### Fixed
+- **Worktree sessions stay in their worktree**: after a restart, a fork, or going back to an earlier message, a session continued in the project folder without saying so. Now it stays in its worktree, and a fork gets one of its own, with the same files. If the worktree is gone, the session says so and goes on in the project.
+- **Worktree sessions and changed settings**: adding an MCP server or a folder no longer stops an open worktree session from sending, or saves its history in the wrong place.
+- **Merge and Discard** no longer take a worktree away from another session that works in it, and afterwards its sessions open in the project.
+
 ### Security
 - **Patched `zbus` / `zvariant` advisories**: updated `zbus` (`5.19.2`), `zvariant` (`5.15.2`), and `zvariant_utils` (`4.2.1`) in `Cargo.lock` to resolve `RUSTSEC-2026-0740` and `RUSTSEC-2026-0741`.
 
