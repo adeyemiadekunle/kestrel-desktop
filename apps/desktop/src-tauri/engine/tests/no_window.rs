@@ -100,7 +100,7 @@ fn a_command_opens_no_terminal_window() {
     ask("send_message", message);
     let request = &wait("kestrel://approval-request")["requestId"];
     let allow = json!({ "requestId": request, "choice": "allow_once", "note": null });
-    ask("resolve_approval", allow);
+    assert_eq!(ask("answer_approval", allow), true);
     while wait("kestrel://session-changed")["running"] != false {}
     assert_eq!(window_of("agent.txt"), 0);
 
