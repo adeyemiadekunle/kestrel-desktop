@@ -1,0 +1,22 @@
+[package]
+name = "kestrel-desktop-engine"
+version = "0.3.0"
+description = "What Kestrel Desktop does behind its window, on this computer or in WSL"
+authors = ["Kestrel Contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+dirs = "7"
+kestrel = { package = "kestrel-code", version = "0.13.0" }
+kestrel-sdk = "0.13.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml_edit = "0.25"
+
+[dev-dependencies]
+tempfile = "3"

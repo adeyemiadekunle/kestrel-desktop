@@ -1,14 +1,16 @@
 //! Sessions as the interface uses them, with a stand-in for the model.
 
-use kestrel_desktop_lib::backend::approvals::*;
-use kestrel_desktop_lib::backend::events::*;
-use kestrel_desktop_lib::backend::*;
+use kestrel_desktop_engine::backend::approvals::*;
+use kestrel_desktop_engine::backend::events::*;
+use kestrel_desktop_engine::backend::*;
 use kestrel_sdk::{PermissionMode, Session, ThinkingLevel};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+mod model;
+use model::*;
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -55,76 +57,8 @@ impl EventForwarder for Interface {
     }
 }
 
-type Model = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
-
-/// Answers like a company would, and keeps what it was asked.
-fn serve(model: Model, asked: Arc<Mutex<Vec<Value>>>) -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let (model, asked) = (model.clone(), asked.clone());
-            std::thread::spawn(move || {
-                let _ = answer(stream.unwrap(), &model, &asked);
-            });
-        }
-    });
-    url
-}
-
-fn answer(
-    mut stream: std::net::TcpStream,
-    model: &Model,
-    asked: &Mutex<Vec<Value>>,
-) -> std::io::Result<()> {
-    let mut got = Vec::new();
-    let mut part = [0; 8192];
-    let mut request = loop {
-        let count = stream.read(&mut part)?;
-        if count == 0 {
-            return Ok(());
-        }
-        got.extend_from_slice(&part[..count]);
-        let text = String::from_utf8_lossy(&got).into_owned();
-        let Some((head, body)) = text.split_once("\r\n\r\n") else {
-            continue;
-        };
-        if let Ok(mut body) = serde_json::from_str::<Value>(body) {
-            let is_key = |line: &&str| line.to_lowercase().starts_with("authorization:");
-            body["key"] = head.lines().find(is_key).unwrap_or_default().into();
-            break body;
-        }
-    };
-    asked.lock().unwrap().push(request.clone());
-    let delta = model(&request.take());
-    let event = json!({
-        "choices": [{ "delta": delta, "finish_reason": "stop" }],
-        "usage": { "prompt_tokens": 1000, "completion_tokens": 5 },
-    });
-    let body = format!("data: {event}\n\ndata: [DONE]\n\n");
-    write!(
-        stream,
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n{body}",
-        body.len()
-    )
-}
-
 fn canonical(path: &Path) -> std::path::PathBuf {
     kestrel::paths::PathExt::canonical(path).unwrap()
-}
-
-fn say(text: &str) -> Value {
-    json!({ "content": text })
-}
-
-fn call(tool: &str, arguments: Value) -> Value {
-    let function = json!({ "name": tool, "arguments": arguments.to_string() });
-    json!({ "tool_calls": [{ "index": 0, "id": "c1", "type": "function", "function": function }] })
-}
-
-fn last_message(request: &Value) -> &Value {
-    request["messages"].as_array().unwrap().last().unwrap()
 }
 
 /// What the user said last, without what Kestrel adds.
@@ -1160,11 +1094,7 @@ fn evicted_idle_session_reloads_transparently_for_fork_and_export() {
     let forked = desk.backend.fork_session(&first_id).unwrap();
     assert_eq!(forked.messages[0].text, "remember me");
 
-    let export_path = desk.project.path().join("exported.md");
-    desk.backend
-        .export_session(&first_id, &export_path)
-        .unwrap();
-    let exported = std::fs::read_to_string(&export_path).unwrap();
+    let exported = desk.backend.session_text(&first_id).unwrap();
     assert!(exported.contains("remember me"), "{exported}");
 }
 

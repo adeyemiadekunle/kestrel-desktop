@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MOD } from "../lib/names";
+import { ownPath, systemOf } from "../lib/places";
 import type { SessionListItem } from "../types";
 import { type Project, projectName } from "./WorkspaceSwitcher";
 
@@ -230,7 +231,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         id: `proj:${p.path}`,
         group: "Workspaces",
         label: projectName(p),
-        hint: p.path,
+        hint: [systemOf(p.path), ownPath(p.path)].filter(Boolean).join(" · "),
         icon: <FolderOpen size={14} />,
         run: pick(() => props.onSelectProject(p.path)),
       });

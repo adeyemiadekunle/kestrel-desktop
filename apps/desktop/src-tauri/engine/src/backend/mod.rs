@@ -74,7 +74,8 @@ pub trait EngineBackend: Send + Sync {
     /// Takes a folder away again that was added to this session.
     fn remove_folder(&self, session_id: &str, folder: &Path) -> Result<SessionSnapshot>;
     fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()>;
-    fn export_session(&self, session_id: &str, to: &Path) -> Result<()>;
+    /// The conversation as Markdown.
+    fn session_text(&self, session_id: &str) -> Result<String>;
     fn usage_report(&self, days: u32) -> Result<UsageReport>;
     fn send_message(
         &self,
@@ -748,10 +749,9 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.session_or_reload(session_id)?.compact(focus)
     }
 
-    fn export_session(&self, session_id: &str, to: &Path) -> Result<()> {
+    fn session_text(&self, session_id: &str) -> Result<String> {
         let session = self.session_or_reload(session_id)?;
-        let text = session.with_agent(|agent| Ok(agent.export_markdown()))?;
-        std::fs::write(to, text).with_context(|| format!("{} cannot be written", to.display()))
+        session.with_agent(|agent| Ok(agent.export_markdown()))
     }
 
     fn usage_report(&self, days: u32) -> Result<UsageReport> {

@@ -15,6 +15,7 @@ import type {
   QuestionRequest,
   SessionSnapshot,
 } from "../types";
+import { ownPath } from "./places";
 
 export interface HelperToolTrace {
   callId: string;
@@ -748,12 +749,12 @@ const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> 
 };
 const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search", "ask_user"]);
 
-/** Says what a step does in words. `root` is left out of paths. */
+/** Says what a step does in words. The project folder is left out of paths. */
 export function describeStep(
   name: string,
   args: Record<string, unknown>,
   status: "running" | "ok" | "error",
-  root = "",
+  workspace = "",
 ): StepWords {
   const words = STEPS[name];
   if (!words) {
@@ -765,6 +766,7 @@ export function describeStep(
   const [now, done, argument, icon] = words;
   let target = argument ? String(args[argument] ?? "").trim() : "";
   if (argument === "path") {
+    const root = ownPath(workspace);
     if (root && target.startsWith(root)) target = target.slice(root.length).replace(/^[/\\]/, "");
     if (target === "" || target === ".") target = "the project folder";
   }

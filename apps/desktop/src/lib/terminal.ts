@@ -5,6 +5,7 @@
  */
 
 import type { TerminalExitEvent, TerminalOutputEvent } from "../types";
+import { ownPath } from "./places";
 
 export interface TerminalChunk {
   stream: "stdout" | "stderr";
@@ -216,7 +217,7 @@ export function shortCwd(workspace: string, cwd: string): string {
   if (normCwd.toLowerCase().startsWith(`${normWs.toLowerCase()}/`)) {
     return normCwd.slice(normWs.length + 1);
   }
-  return cwd;
+  return ownPath(cwd);
 }
 
 export interface TerminalTab {

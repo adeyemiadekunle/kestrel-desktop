@@ -41,7 +41,7 @@ jobs:
             args: "-- --locked"
           - platform: windows-x86_64
             os: windows-latest
-            args: "-- --locked"
+            args: "--config src-tauri/tauri.wsl.conf.json -- --locked"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +62,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @kestrel-code/ui build
+      # The checks have built and tried it.
+      - name: Get the helper for Linux in WSL
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-helper
+          path: apps/desktop/src-tauri
       - name: Read what the changelog says about this version
         id: notes
         if: github.ref_type == 'tag'
@@ -73,6 +80,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           grep -q "\"version\": \"${version}\"" apps/desktop/src-tauri/tauri.conf.json || { echo "tauri.conf.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "^version = \"${version}\"" apps/desktop/src-tauri/Cargo.toml || { echo "Cargo.toml has another version than $GITHUB_REF_NAME" >&2; exit 1; }
+          grep -q "^version = \"${version}\"" apps/desktop/src-tauri/engine/Cargo.toml || { echo "engine/Cargo.toml has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "\"version\": \"${version}\"" apps/desktop/package.json || { echo "apps/desktop/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "\"version\": \"${version}\"" packages/ui/package.json || { echo "packages/ui/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           { echo 'notes<<END_OF_NOTES'; echo "$notes"; echo END_OF_NOTES; } >> "$GITHUB_OUTPUT"

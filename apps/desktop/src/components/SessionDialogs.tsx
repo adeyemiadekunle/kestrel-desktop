@@ -2,6 +2,7 @@ import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
 import { Folder, FolderOpen } from "lucide-react";
 import React, { useState } from "react";
 import { folderName } from "../lib/names";
+import { ownPath } from "../lib/places";
 import type { SessionSnapshot } from "../types";
 import { type Project, projectName } from "./Sidebar";
 
@@ -113,7 +114,7 @@ export function MoveDialog({ projects, onMove, onChooseFolder, onClose }: {
             >
               <Folder size={14} className="shrink-0" />
               <span className="shrink-0">{projectName(project)}</span>
-              <span className="min-w-0 truncate text-k-small text-k-muted">{project.path}</span>
+              <span className="min-w-0 truncate text-k-small text-k-muted">{ownPath(project.path)}</span>
             </button>
           ))}
           <button type="button" className="k-row" onClick={onChooseFolder}>

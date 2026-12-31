@@ -33,6 +33,7 @@ import type {
   WorktreeMergeResult,
 } from "../types";
 import type { DeskAction } from "./desk";
+import { ownPath, systemOf } from "./places";
 import {
   DEMO_WORKSPACE,
   isTauriRuntime,
@@ -73,7 +74,8 @@ const nativeApi = {
     invoke<void>("compact_session", { sessionId, focus }),
   exportSession: (sessionId: string, path: string) =>
     invoke<void>("export_session", { sessionId, path }),
-  getUsageReport: (days: number) => invoke<UsageReport>("get_usage_report", { days }),
+  getUsageReport: (days: number, workspace: string | null) =>
+    invoke<UsageReport>("get_usage_report", { days, workspace }),
   sendMessage: (sessionId: string, text: string, images: PromptImage[], steer: boolean) =>
     invoke<Delivery>("send_message", { sessionId, text, images, steer }),
   unqueueMessage: (sessionId: string, messageId: number) =>
@@ -99,14 +101,21 @@ const nativeApi = {
   stopTask: (sessionId: string, task: string) =>
     invoke<BackgroundTask[]>("stop_task", { sessionId, task }),
   getInspector: (sessionId: string) => invoke<InspectorSnapshot>("get_inspector", { sessionId }),
-  listModels: (sessionId: string | null) =>
-    invoke<ModelCatalogItem[]>("list_models", { sessionId }),
+  // Keys and sign-ins belong to the system that the project is in.
+  listModels: (sessionId: string | null, workspace: string | null) =>
+    invoke<ModelCatalogItem[]>("list_models", { sessionId, workspace }),
   listFiles: (workspace: string, query: string) =>
     invoke<string[]>("list_workspace_files", { workspace, query }),
   listDirectory: (workspace: string, dir: string) =>
     invoke<DirEntry[]>("list_directory", { workspace, dir }),
   readFile: (workspace: string, file: string) =>
     invoke<ShownFile>("read_file", { workspace, file }),
+  /** The Linux systems that Windows has in WSL. `null` on other computers. */
+  environments: () => invoke<{ distros: string[] } | null>("environments"),
+  environmentHome: (distro: string) => invoke<string>("environment_home", { distro }),
+  /** The path to use for a folder if a project in it is to run in this Linux. */
+  placeInEnvironment: (path: string, distro: string) =>
+    invoke<string>("place_in_environment", { path, distro }),
   terminalShells: () => invoke<TerminalShell[]>("terminal_shells"),
   terminalRun: (
     terminalId: string,
@@ -142,20 +151,24 @@ const nativeApi = {
     invoke<void>("sign_in_to_server", { workspace, server }),
   tryServer: (workspace: string, server: string) =>
     invoke<string[]>("try_server", { workspace, server }),
-  authStatus: () => invoke<ProviderAuthStatus[]>("auth_status"),
+  authStatus: (workspace: string | null) =>
+    invoke<ProviderAuthStatus[]>("auth_status", { workspace }),
   /** With `check`, only a key that works is saved. */
-  authSave: (provider: string, key: string, check: boolean) =>
-    invoke<void>("auth_save", { provider, key, check }),
-  authRemove: (provider: string) => invoke<void>("auth_remove", { provider }),
-  providerSignIn: (provider: string) => invoke<void>("provider_sign_in", { provider }),
-  setProviderPlace: (provider: string, value: string) =>
-    invoke<void>("set_provider_place", { provider, value }),
-  providerModels: (provider: string) =>
-    invoke<ModelCatalogItem[]>("provider_models", { provider }),
-  githubStatus: () => invoke<GitHubStatus>("github_status"),
-  githubStart: () => invoke<{ code: string; page: string }>("github_start"),
-  githubFinish: () => invoke<GitHubStatus>("github_finish"),
-  githubCancel: () => invoke<void>("github_cancel"),
+  authSave: (provider: string, key: string, check: boolean, workspace: string | null) =>
+    invoke<void>("auth_save", { provider, key, check, workspace }),
+  authRemove: (provider: string, workspace: string | null) =>
+    invoke<void>("auth_remove", { provider, workspace }),
+  providerSignIn: (provider: string, workspace: string | null) =>
+    invoke<void>("provider_sign_in", { provider, workspace }),
+  setProviderPlace: (provider: string, value: string, workspace: string | null) =>
+    invoke<void>("set_provider_place", { provider, value, workspace }),
+  providerModels: (provider: string, workspace: string | null) =>
+    invoke<ModelCatalogItem[]>("provider_models", { provider, workspace }),
+  githubStatus: (workspace: string) => invoke<GitHubStatus>("github_status", { workspace }),
+  githubStart: (workspace: string) =>
+    invoke<{ code: string; page: string }>("github_start", { workspace }),
+  githubFinish: (workspace: string) => invoke<GitHubStatus>("github_finish", { workspace }),
+  githubCancel: (workspace: string) => invoke<void>("github_cancel", { workspace }),
 };
 
 export const api: typeof nativeApi = new Proxy(nativeApi, {
@@ -167,10 +180,27 @@ export const api: typeof nativeApi = new Proxy(nativeApi, {
   },
 });
 
-export async function pickFolder(title = "Open a project folder"): Promise<string | null> {
+/** `start` is the folder that the dialog shows first. */
+export async function pickFolder(
+  title = "Open a project folder",
+  start?: string,
+): Promise<string | null> {
   if (!isTauriRuntime()) return DEMO_WORKSPACE;
-  const chosen = await open({ directory: true, multiple: false, title });
+  const chosen = await open({ directory: true, multiple: false, title, defaultPath: start });
   return typeof chosen === "string" ? chosen : null;
+}
+
+/** Asks for a folder that the settings of a project can name, as its own system calls it. */
+export async function pickFolderFor(workspace: string, title: string): Promise<string | null> {
+  const system = systemOf(workspace);
+  if (!system) return pickFolder(title);
+  const chosen = await pickFolder(title, workspace);
+  if (!chosen) return null;
+  const place = await api.placeInEnvironment(chosen, system);
+  if (systemOf(place)?.toLowerCase() !== system.toLowerCase()) {
+    throw new Error(`${chosen} is in another Linux than ${system}.`);
+  }
+  return ownPath(place);
 }
 
 export function pickExportFile(title: string): Promise<string | null> {

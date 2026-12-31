@@ -15,6 +15,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
 import { MarkdownView } from "./components/MarkdownView";
+import { OpenProjectDialog } from "./components/OpenProject";
 import { DeleteDialog, DiscardDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
 import {
@@ -31,10 +32,11 @@ import { type ToastItem, ToastStack } from "./components/ToastStack";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT, resend, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
-import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac } from "./lib/names";
+import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac, isWindows } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
+import { rootOf, systemOf } from "./lib/places";
 import { loadProjects, saveProjects } from "./lib/projects";
 import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
@@ -56,12 +58,16 @@ type Overlay =
   | { kind: "model" }
   | { kind: "palette" }
   | { kind: "discard" }
+  | { kind: "open" }
   | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
   | null;
 
 const NO_TASKS: BackgroundTask[] = [];
+
+/** Where a folder dialog starts for a session in a Linux, as its folders are not on this computer. */
+const startOf = (path: string | null) => (path && systemOf(path) ? path : undefined);
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
@@ -139,6 +145,11 @@ export function App() {
   const activeId = state.activeId;
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
+  const activeSystem = systemOf(activePath);
+  /** The Linux that a new user chose before there is a project. */
+  const [firstSystem, setFirstSystem] = useState<string | null>(null);
+  /** A folder in the system whose keys and sign-ins are used. */
+  const keysAt = activePath ?? (firstSystem && rootOf(firstSystem));
   const project = projects.find((p) => p.path === activePath) ?? null;
   const snapshot = view?.snapshot ?? null;
 
@@ -194,7 +205,10 @@ export function App() {
   const autoSelecting = useRef<string | null>(null);
   const readModels = useCallback(
     async (preferredProvider?: string) => {
-      const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
+      const [auth, list] = await Promise.all([
+        api.authStatus(keysAt),
+        api.listModels(activeId, keysAt),
+      ]);
       setProviders(auth);
       setModels(list);
       setOtherModels({});
@@ -208,7 +222,7 @@ export function App() {
         }
       }
     },
-    [activeId, snapshot?.needsModel, snapshot?.running, attempt, dispatch],
+    [activeId, keysAt, snapshot?.needsModel, snapshot?.running, attempt, dispatch],
   );
   useEffect(() => {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
@@ -241,7 +255,7 @@ export function App() {
     for (const { provider, hasCredentials } of providers) {
       if (!hasCredentials) continue;
       // Without an answer, there are still those that Kestrel knows.
-      api.providerModels(provider).then(
+      api.providerModels(provider, keysAt).then(
         (list) => !isLate && setOtherModels((all) => ({ ...all, [provider]: list })),
         () => {},
       );
@@ -249,13 +263,15 @@ export function App() {
     return () => {
       isLate = true;
     };
-  }, [isChoosing, providers]);
+  }, [isChoosing, providers, keysAt]);
 
   start.current = () => {
     if (projects.length === 0) return;
     void newSession(projects[0].path);
     // A folder that is gone, such as on a drive that is not connected, stays on the list.
-    for (const other of projects.slice(1)) readProject(other.path).catch(() => {});
+    // A Linux only starts for a project that is opened.
+    const others = projects.slice(1).filter((other) => !systemOf(other.path));
+    for (const other of others) readProject(other.path).catch(() => {});
   };
 
   const place = snapshot?.workspace;
@@ -280,6 +296,7 @@ export function App() {
   usePages(panel, changePanel, (text) => dispatch({ type: "failed", text }));
 
   const openFolder = async () => {
+    if (isWindows && isTauriRuntime()) return setOverlay({ kind: "open" });
     const path = await attempt(pickFolder());
     if (path) void newSession(path);
   };
@@ -471,7 +488,7 @@ export function App() {
     (query: string) => (place ? api.listFiles(place, query) : Promise.resolve([])),
     [place],
   );
-  const loadUsage = useCallback(() => api.getUsageReport(30), []);
+  const loadUsage = useCallback(() => api.getUsageReport(30, keysAt), [keysAt]);
 
   const setDraft = (draft: Draft | ((prev: Draft) => Draft)) => {
     if (!activeId) return;
@@ -723,7 +740,7 @@ export function App() {
     else readProject(to).catch(() => {});
   };
   const addFolder = async ({ id }: MenuSession, forProject: boolean) => {
-    const folder = await attempt(pickFolder("Add a folder"));
+    const folder = await attempt(pickFolder("Add a folder", startOf(activePath)));
     if (folder) await change(api.addFolder(id, folder, forProject));
   };
   const trust = async () => {
@@ -920,6 +937,9 @@ export function App() {
       {projects.length === 0 && (
         <Welcome
           hasKey={providers.some((p) => p.hasCredentials)}
+          system={firstSystem}
+          onSystem={setFirstSystem}
+          onOpen={(path) => void newSession(path)}
           onOpenFolder={() => void openFolder()}
           onOpenKeys={openModels}
         />
@@ -945,7 +965,7 @@ export function App() {
             />
             {!view && !openError && isOpening && (
               <div className="flex flex-1 items-center justify-center">
-                <Working>Starting session…</Working>
+                <Working>{activeSystem ? `Starting in ${activeSystem}…` : "Starting session…"}</Working>
               </div>
             )}
             {openError && project && (
@@ -1109,6 +1129,8 @@ export function App() {
           section={overlay.section}
           onSection={(section) => setOverlay({ kind: "settings", section })}
           workspace={openError ? null : activePath}
+          keysAt={keysAt}
+          projects={projects}
           projectName={project ? projectName(project) : ""}
           theme={theme}
           onTheme={setTheme}
@@ -1149,6 +1171,16 @@ export function App() {
           onClose={() => setOverlay(null)}
         />
       )}
+      {overlay?.kind === "open" && (
+        <OpenProjectDialog
+          initial={activeSystem}
+          onOpen={(path) => {
+            setOverlay(null);
+            void newSession(path);
+          }}
+          onClose={() => setOverlay(null)}
+        />
+      )}
       {overlay?.kind === "discard" && (
         <DiscardDialog
           branch={snapshot?.worktreeBranch ?? null}
@@ -1158,10 +1190,13 @@ export function App() {
       )}
       {overlay?.kind === "move" && (
         <MoveDialog
-          projects={projects.filter((other) => other.path !== activePath)}
+          projects={projects.filter(
+            (other) =>
+              other.path !== activePath && systemOf(other.path) === systemOf(activePath),
+          )}
           onMove={(path) => void move(overlay.session, path)}
           onChooseFolder={() =>
-            void attempt(pickFolder("Move to project")).then((path) => move(overlay.session, path))
+            void attempt(pickFolder("Move to project", startOf(activePath))).then((path) => move(overlay.session, path))
           }
           onClose={() => setOverlay(null)}
         />

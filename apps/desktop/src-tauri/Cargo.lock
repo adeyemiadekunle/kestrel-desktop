@@ -2273,9 +2273,7 @@ name = "kestrel-desktop"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
- "dirs",
- "kestrel-code",
+ "kestrel-desktop-engine",
  "kestrel-sdk",
  "serde",
  "serde_json",
@@ -2285,6 +2283,19 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+]
+
+[[package]]
+name = "kestrel-desktop-engine"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "dirs",
+ "kestrel-code",
+ "kestrel-sdk",
+ "serde",
+ "serde_json",
  "tempfile",
  "toml_edit",
 ]

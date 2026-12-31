@@ -11,6 +11,7 @@ import {
 import React, { useMemo, useState } from "react";
 import type { DeskState } from "../lib/desk";
 import { folderName } from "../lib/names";
+import { ownPath, systemOf } from "../lib/places";
 import { usePopover } from "../lib/usePopover";
 import type { WorkspaceSummary } from "../types";
 
@@ -25,13 +26,24 @@ export function projectName({ path, summary }: Project): string {
 }
 
 function parentDir(full: string): string {
-  const clean = full.replace(/\\/g, "/").replace(/\/+$/, "");
+  const clean = ownPath(full).replace(/\\/g, "/").replace(/\/+$/, "");
   const slash = clean.lastIndexOf("/");
   if (slash <= 0) return "";
   const parent = clean.slice(0, slash);
   const parts = parent.split("/").filter(Boolean);
   if (parts.length <= 2) return parent;
   return `…/${parts.slice(-2).join("/")}`;
+}
+
+/** Says which Linux a project is in, if it is not simply on this computer. */
+export function System({ path }: { path?: string }) {
+  const system = systemOf(path);
+  if (!system) return null;
+  return (
+    <span className="max-w-[45%] shrink-0 truncate rounded-full bg-k-surface-hover px-1.5 text-[10px] font-medium text-k-muted">
+      {system}
+    </span>
+  );
 }
 
 export interface WorkspaceSwitcherProps {
@@ -95,6 +107,7 @@ export function WorkspaceSwitcher({
             <span className="truncate text-k-read font-semibold">
               {active ? projectName(active) : "Choose workspace"}
             </span>
+            <System path={active?.path} />
             {linkedFolderCount > 0 && (
               <span className="shrink-0 rounded-full bg-k-surface-hover px-1.5 text-[10px] font-medium text-k-muted">
                 +{linkedFolderCount}
@@ -171,8 +184,9 @@ export function WorkspaceSwitcher({
                       className={`shrink-0 ${isCurrent ? "text-k-slate" : "text-k-subtle"}`}
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-k-text">
-                        {projectName(project)}
+                      <span className="flex items-center gap-1.5 font-medium text-k-text">
+                        <span className="truncate">{projectName(project)}</span>
+                        <System path={project.path} />
                       </span>
                       {(branch || parent) && (
                         <span className="flex items-center gap-1 truncate text-[11px] font-normal text-k-muted">

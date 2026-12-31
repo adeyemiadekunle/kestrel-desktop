@@ -1,6 +1,6 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
-import { Blocks, BookOpen, Brain, Cpu, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Blocks, BookOpen, Brain, Cpu, Folder, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
@@ -10,9 +10,12 @@ import { IntegrationsPanel } from "./settings/IntegrationsPanel";
 import { ModelsPanel, type ModelsPanelProps } from "./settings/ModelsPanel";
 import { Data, General, Memory, Permissions, Skills } from "./settings/panels";
 import type { PanelProps } from "./settings/parts";
+import { ProjectsPanel } from "./settings/ProjectsPanel";
+import type { Project } from "./WorkspaceSwitcher";
 
 const SECTIONS = [
   { id: "general", label: "General", Icon: SlidersHorizontal },
+  { id: "projects", label: "Projects", Icon: Folder },
   { id: "models", label: "Models", Icon: Cpu },
   { id: "permissions", label: "Permissions", Icon: ShieldCheck },
   { id: "integrations", label: "Integrations", Icon: Blocks },
@@ -29,6 +32,8 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   /** The open project, whose own settings are taken into account. */
   workspace: string | null;
   projectName: string;
+  /** All that the user has opened. */
+  projects: Project[];
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
   updater: UpdaterController;
@@ -80,8 +85,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
     return true;
   };
 
-  // Without a project, models can be connected. The rest depends on where Kestrel works.
-  const sections = workspace ? SECTIONS : SECTIONS.filter((s) => s.id === "models");
+  // Without an open project, models can be connected. The rest depends on where Kestrel works.
+  const has = { models: true, projects: props.projects.length > 0 } as Record<string, boolean>;
+  const sections = workspace ? SECTIONS : SECTIONS.filter((s) => has[s.id]);
   const panel = view && workspace ? { view, workspace, projectName, isBusy, change, work } : null;
   return (
     <Dialog
@@ -141,6 +147,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   </>
                 )}
               </div>
+            )}
+            {section === "projects" && (
+              <ProjectsPanel
+                projects={props.projects}
+                active={workspace}
+                onChanged={() => {
+                  onChanged();
+                  void read();
+                }}
+              />
             )}
             {section === "models" && (
               <ModelsPanel
