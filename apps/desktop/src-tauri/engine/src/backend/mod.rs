@@ -286,7 +286,11 @@ impl EmbeddedKestrelBackend {
         let inner = agent.inner_mut();
         inner.session.workspace_root = project.to_path_buf();
         inner.notes.extend(note.map(String::from));
+        let mode = inner.policy.mode;
         let session = self.add(agent, model)?;
+        if mode != self.first_mode(&folder, &session.config()) {
+            session.keep_mode(mode);
+        }
         if note.is_some() {
             // It was said now.
             worktrees::forget(project, &id);
@@ -1118,7 +1122,8 @@ impl EmbeddedKestrelBackend {
                 && same_folders
                 && fresh.ignored_workspace_settings == current.ignored_workspace_settings
             {
-                return session.apply_settings(fresh);
+                let first_mode = self.first_mode(&session.workspace, &fresh);
+                return session.apply_settings(fresh, first_mode);
             }
         }
         let earlier = (!session.is_empty())

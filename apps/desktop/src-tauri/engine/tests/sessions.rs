@@ -459,6 +459,47 @@ fn the_mode_is_the_users_choice_and_stays_strict() {
 }
 
 #[test]
+fn no_changed_setting_makes_a_session_less_careful() {
+    let set = |desk: &Desk, name: &str, value: Value| {
+        let wanted = json!({ "type": "set", "name": name, "value": value });
+        change(desk, wanted).unwrap()
+    };
+    // Nobody has chosen a mode, so a session asks first.
+    let careful = desk("", |_| say("ok"));
+    let session = careful.new_session();
+    let mode = || {
+        let now = careful.backend.renew_session(&session.session_id);
+        now.unwrap().snapshot.permission_mode
+    };
+    set(&careful, "max_steps", json!(3));
+    assert_eq!(mode(), "interactive");
+    let other = tempfile::TempDir::new().unwrap();
+    let other = kestrel::paths::PathExt::canonical(other.path()).unwrap();
+    let add = json!({ "type": "addFolder", "folder": other });
+    let remove = json!({ "type": "removeFolder", "folder": other, "everywhere": false });
+    for wanted in [add, remove] {
+        change(&careful, wanted).unwrap();
+        assert_eq!(mode(), "interactive");
+    }
+    set(&careful, "max_steps", json!(4));
+    assert_eq!(mode(), "interactive");
+
+    // One that was made stricter stays so, also after a restart.
+    let free = desk("default_mode = \"workspace-write\"", |_| say("ok"));
+    let session = free.new_session();
+    let id = &session.session_id;
+    let strict = PermissionMode::Interactive;
+    free.backend.set_permission_mode(id, strict).unwrap();
+    free.wait("idle");
+    free.talk(&session, "look");
+    free.backend.shutdown();
+    free.backend.open_session(free.project.path(), id).unwrap();
+    set(&free, "max_steps", json!(3));
+    let now = free.backend.renew_session(id).unwrap();
+    assert_eq!(now.snapshot.permission_mode, "interactive");
+}
+
+#[test]
 fn a_session_keeps_its_model_and_a_name() {
     let desk = desk("", |_| say("ok"));
     let session = desk.new_session();
