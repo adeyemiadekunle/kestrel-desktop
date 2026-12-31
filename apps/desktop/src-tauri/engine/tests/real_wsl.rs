@@ -77,10 +77,23 @@ fn a_project_in_a_real_linux() {
     assert_eq!(exit["cwd"], project);
 
     // Signing in opens a page, which has to come up on Windows.
-    run(&project, "xdg-open 'https://example.com/a?b=c&d'");
-    let mut news = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(10)).ok());
-    let page = news.find(|(event, _)| event == "kestrel://open-page");
-    assert_eq!(page.unwrap().1, "https://example.com/a?b=c&d");
+    let open = json!({
+        "terminalId": "t", "workspace": project, "command": "xdg-open 'https://example.com/a?b=c&d'",
+    });
+    ask("terminal_run", open);
+    // It can come before the command is over, so everything is looked at.
+    let (mut page, mut exit) = (None, None);
+    while page.is_none() || exit.is_none() {
+        let next = events.recv_timeout(Duration::from_secs(30));
+        let (event, value) = next.unwrap_or_else(|_| panic!("page {page:?}, exit {exit:?}"));
+        match event.as_str() {
+            "kestrel://open-page" => page = Some(value),
+            "kestrel://terminal-exit" => exit = Some(value["exitCode"].clone()),
+            _ => {}
+        }
+    }
+    assert_eq!(page.unwrap(), "https://example.com/a?b=c&d");
+    assert_eq!(exit.unwrap(), 0);
 
     let drive = std::env::temp_dir().join("kestrel wsl test");
     std::fs::create_dir_all(&drive).unwrap();
