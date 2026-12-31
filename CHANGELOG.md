@@ -36,6 +36,8 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **What Kestrel does right now**: with several commands in a row, the line names the one that runs, and not the last one. Its time is that of the command, without the wait for your approval. While Kestrel waits for you, it says so, and also while the sandbox gets a large project ready for the first command.
 - **Not enough credit** is now one short sentence.
 - **Backgrounds** says what will be there while it is empty.
+- **Projects directly under `C:\`**, such as `C:\dev\app`, work if they are yours. Before, every command was refused.
+- **The built-in browser** gets up to a minute to start, for computers that are busy or slow.
 - **Stop on Windows**: a model on your computer, such as with Ollama or LM Studio, sometimes worked on after you had stopped it. Now it is always told.
 - **The time next to what Kestrel does** is now that of this step, such as a sub-agent or the preparation of the sandbox. It was often that of the whole turn.
 - **Manual stays Manual**: when a setting changed, such as a folder that you added, open sessions went from **Manual** to **Auto** without saying so, unless you had chosen a mode. Also a saved session that was stricter than your default now stays so.
