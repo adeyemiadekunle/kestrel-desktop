@@ -691,6 +691,32 @@ fn a_changed_setting_reaches_sessions_that_are_open() {
     assert_eq!(desk.words(&used), ["hi", "slow"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn changed_server_arguments_reach_an_open_session() {
+    let desk = desk("", |_| say("ok"));
+    let session = desk.new_session();
+    desk.talk(&session, "hi");
+    let started = desk.project.path().join("started");
+    // It is no server, but it notes how it was started.
+    let add = |word: &str| {
+        let target = format!("sh -c 'echo {word} >> {}'", started.display());
+        change(
+            &desk,
+            json!({ "type": "addServer", "name": "own", "target": target }),
+        )
+        .unwrap();
+        desk.backend.renew_session(&session.session_id).unwrap();
+        desk.talk(&session, word);
+    };
+    add("first");
+    let remove = json!({ "type": "removeServer", "name": "own" });
+    change(&desk, remove).unwrap();
+    add("second");
+    let started = std::fs::read_to_string(&started).unwrap();
+    assert!(started.contains("second"), "{started}");
+}
+
 #[test]
 fn servers_rules_models_and_memories_can_be_changed() {
     let desk = desk("", |_| say("ok"));
@@ -1250,6 +1276,17 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         .merge_worktree(&snap.session_id, false)
         .unwrap();
     assert!(merged.merged, "expected clean merge: {}", merged.summary);
+    // It only offers what works here.
+    for wrong in ["/undo", "git checkout"] {
+        assert!(!merged.summary.contains(wrong), "{}", merged.summary);
+    }
+    assert!(
+        merged
+            .summary
+            .contains("(uncommitted in your working tree)"),
+        "{}",
+        merged.summary
+    );
     assert_eq!(
         std::fs::read_to_string(project.join("hello.txt"))
             .unwrap()
@@ -1268,4 +1305,270 @@ fn worktree_session_tracks_history_root_forks_merges_and_removes() {
         .remove_worktree(&second.snapshot.session_id)
         .unwrap();
     assert!(!wt_path.exists());
+}
+
+fn commit_all(project: &Path) {
+    std::fs::write(project.join("hello.txt"), "v1\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "Test User"],
+        &["config", "core.autocrlf", "false"],
+        &["add", "."],
+        &["commit", "-q", "-m", "init"],
+    ] {
+        let git = std::process::Command::new("git")
+            .current_dir(project)
+            .args(args)
+            .status();
+        assert!(git.unwrap().success(), "{args:?}");
+    }
+}
+
+/// Writes the file that it is told to, without being asked.
+fn writer() -> Desk {
+    desk("default_mode = \"workspace-write\"", |request| {
+        let words = last_words(request);
+        let mut words = words.split_whitespace();
+        let is_told = words.next() == Some("write") && last_message(request)["role"] != "tool";
+        match words.next() {
+            Some(file) if is_told => call("write_file", json!({ "path": file, "content": "x\n" })),
+            _ => say("done"),
+        }
+    })
+}
+
+/// The same project and settings, as after the app was closed.
+fn restarted(desk: Desk) -> Desk {
+    desk.backend.shutdown();
+    let options = BackendOptions {
+        config_path: Some(desk._settings.path().join("kestrel.toml")),
+        trust_store: Some(desk._settings.path().join("trusted.json")),
+    };
+    let (sender, events) = mpsc::channel();
+    let interface = Arc::new(Interface(Mutex::new(sender)));
+    let backend = EmbeddedKestrelBackend::with_options(interface.clone(), interface, options);
+    Desk {
+        backend,
+        events,
+        ..desk
+    }
+}
+
+#[test]
+fn a_worktree_session_stays_isolated_after_a_restart_and_a_fork() {
+    let desk = writer();
+    let project = canonical(desk.project.path());
+    commit_all(&project);
+    let first = desk.backend.create_worktree_session(&project, None);
+    let first = first.unwrap().snapshot;
+    let worktree = std::path::PathBuf::from(&first.workspace);
+    desk.talk(&first, "write one.txt");
+    assert!(worktree.join("one.txt").exists() && !project.join("one.txt").exists());
+    std::fs::write(worktree.join("hello.txt"), "v2\n").unwrap();
+
+    let fork = desk.backend.fork_session(&first.session_id).unwrap();
+    let fork = fork.snapshot;
+    assert_ne!(fork.session_id, first.session_id);
+    // It has a worktree of its own, with the same files.
+    let own = std::path::PathBuf::from(&fork.workspace);
+    assert!(fork.worktree_id.is_some() && own != worktree && own != project);
+    assert!(own.join("one.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(own.join("hello.txt")).unwrap(),
+        "v2\n"
+    );
+    desk.talk(&fork, "write two.txt");
+    assert!(own.join("two.txt").exists() && !worktree.join("two.txt").exists());
+    // Going back keeps the conversation as it was in another session.
+    let known = |desk: &Desk| -> Vec<String> {
+        let opened = desk.backend.open_workspace(&project).unwrap();
+        opened.sessions.into_iter().map(|s| s.id).collect()
+    };
+    let before = known(&desk);
+    desk.backend
+        .go_back(&fork.session_id, 1, "write two.txt", true)
+        .unwrap();
+    let copy = known(&desk).into_iter().find(|id| !before.contains(id));
+    let copy = copy.unwrap();
+
+    let desk = restarted(desk);
+    for (n, (id, before)) in [
+        (&first.session_id, &first),
+        (&fork.session_id, &fork),
+        (&copy, &fork),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let opened = desk.backend.open_session(&project, id).unwrap().snapshot;
+        assert_eq!(opened.workspace, before.workspace, "session {n}");
+        assert_eq!(opened.worktree_id, before.worktree_id, "session {n}");
+        assert!(opened.worktree_branch.is_some(), "session {n}");
+        let file = format!("after-{n}.txt");
+        desk.talk(&opened, &format!("write {file}"));
+        let place = Path::new(&opened.workspace);
+        assert!(place.join(&file).exists() && !project.join(&file).exists());
+    }
+    let merged = desk.backend.merge_worktree(&fork.session_id, false);
+    let merged = merged.unwrap();
+    assert!(merged.merged && merged.cleaned_up, "{}", merged.summary);
+    assert!(project.join("one.txt").exists() && project.join("after-2.txt").exists());
+    // The other one is still there, and can be merged as well.
+    assert!(worktree.is_dir() && !project.join("after-0.txt").exists());
+    let merged = desk.backend.merge_worktree(&first.session_id, false);
+    let merged = merged.unwrap();
+    assert!(merged.merged && merged.cleaned_up, "{}", merged.summary);
+    assert!(project.join("after-0.txt").exists() && project.join("two.txt").exists());
+
+    // Their sessions go on in the project, and say so once.
+    for says_so in [true, false] {
+        let opened = desk.backend.open_session(&project, &first.session_id);
+        let opened = opened.unwrap().snapshot;
+        assert_eq!(Path::new(&opened.workspace), project);
+        assert_eq!(opened.worktree_id, None);
+        let said = opened.notes.iter().any(|note| note.contains("worktree"));
+        assert_eq!(said, says_so, "{:?}", opened.notes);
+        desk.talk(&opened, "write later.txt");
+        desk.backend
+            .archive_session(&project, &first.session_id, true)
+            .unwrap();
+        desk.backend
+            .archive_session(&project, &first.session_id, false)
+            .unwrap();
+    }
+    assert!(project.join("later.txt").exists());
+}
+
+#[test]
+fn a_session_cannot_name_a_folder_that_is_no_worktree_of_its_project() {
+    let desk = writer();
+    let project = canonical(desk.project.path());
+    commit_all(&project);
+    let first = desk.backend.create_worktree_session(&project, None);
+    let first = first.unwrap().snapshot;
+    let notes = project.join(".kestrel/worktrees/sessions");
+    desk.talk(&first, "hello");
+    desk.backend
+        .archive_session(&project, &first.session_id, true)
+        .unwrap();
+    desk.backend
+        .archive_session(&project, &first.session_id, false)
+        .unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let place = elsewhere.path().display().to_string();
+    std::fs::write(notes.join(&first.session_id), place).unwrap();
+    let opened = desk.backend.open_session(&project, &first.session_id);
+    assert_eq!(Path::new(&opened.unwrap().snapshot.workspace), project);
+}
+
+#[test]
+fn a_worktree_session_survives_a_settings_change() {
+    for is_used in [true, false] {
+        let desk = writer();
+        let project = canonical(desk.project.path());
+        commit_all(&project);
+        let session = desk.backend.create_worktree_session(&project, None);
+        let session = session.unwrap().snapshot;
+        if is_used {
+            desk.talk(&session, "write one.txt");
+        }
+        // With another folder in the settings, it needs a new agent.
+        let folder = tempfile::tempdir().unwrap();
+        let add = json!({ "type": "addFolder", "folder": folder.path() });
+        change(&desk, add).unwrap();
+        desk.talk(&session, "write two.txt");
+
+        let id = &session.session_id;
+        let now = desk.backend.open_session(&project, id).unwrap().snapshot;
+        assert_eq!(now.workspace, session.workspace);
+        assert_eq!(now.history_root, session.history_root);
+        assert_eq!(now.worktree_id, session.worktree_id);
+        let listed = desk.backend.open_workspace(&project).unwrap().sessions;
+        assert!(listed.iter().any(|s| &s.id == id), "used: {is_used}");
+        let merged = desk.backend.merge_worktree(id, false).unwrap();
+        assert!(merged.merged, "{}", merged.summary);
+        assert!(project.join("two.txt").exists());
+    }
+}
+
+#[test]
+fn a_worktree_does_not_go_while_another_session_works_in_it() {
+    let (gate, model) = gated("slow");
+    let desk = desk("", model);
+    let project = canonical(desk.project.path());
+    commit_all(&project);
+    let first = desk.backend.create_worktree_session(&project, None);
+    let first = first.unwrap().snapshot;
+    desk.talk(&first, "hi");
+    // A fork has its own, but the copy from before going back does not.
+    let id = &first.session_id;
+    desk.backend.go_back(id, 1, "hi", true).unwrap();
+    let listed = desk.backend.open_workspace(&project).unwrap().sessions;
+    let copy = listed.into_iter().find(|s| &s.id != id).unwrap();
+    let copy = desk.backend.open_session(&project, &copy.id).unwrap();
+    assert_eq!(copy.snapshot.workspace, first.workspace);
+    desk.send(&copy.snapshot, "slow");
+    assert!(desk.backend.merge_worktree(id, false).is_err());
+    assert!(desk.backend.remove_worktree(id).is_err());
+    assert!(Path::new(&first.workspace).is_dir());
+    gate.open();
+    desk.wait("turn_finished");
+    desk.wait("idle");
+    desk.backend.remove_worktree(id).unwrap();
+    assert!(!Path::new(&first.workspace).exists());
+}
+
+#[test]
+fn a_fork_takes_along_all_that_is_not_committed() {
+    let desk = writer();
+    let project = canonical(desk.project.path());
+    std::fs::write(project.join("gone.txt"), "x\n").unwrap();
+    std::fs::write(project.join("data.bin"), [0, 1, 2, 255]).unwrap();
+    commit_all(&project);
+    // The user's own work, which is no part of what the session did.
+    std::fs::write(project.join("hello.txt"), "mine\n").unwrap();
+    let first = desk.backend.create_worktree_session(&project, None);
+    let first = first.unwrap().snapshot;
+    let worktree = Path::new(&first.workspace);
+    desk.talk(&first, "write new/one.txt");
+    std::fs::remove_file(worktree.join("gone.txt")).unwrap();
+    std::fs::write(worktree.join("data.bin"), [9, 0, 255]).unwrap();
+
+    let id = &first.session_id;
+    let fork = desk.backend.fork_session(id).unwrap().snapshot;
+    let own = Path::new(&fork.workspace);
+    assert_ne!(own, worktree);
+    assert!(fork.notes.is_empty(), "{:?}", fork.notes);
+    assert!(own.join("new/one.txt").exists() && !own.join("gone.txt").exists());
+    assert_eq!(std::fs::read(own.join("data.bin")).unwrap(), [9, 0, 255]);
+    let text = std::fs::read_to_string(own.join("hello.txt")).unwrap();
+    assert_eq!(text, "mine\n");
+    // It is still not committed in either of them.
+    for id in [id, &fork.session_id] {
+        let diff = desk.backend.inspector(id).unwrap().diff;
+        assert!(diff.contains("one.txt") && diff.contains("gone.txt"));
+    }
+    let merged = desk.backend.merge_worktree(&fork.session_id, false);
+    let merged = merged.unwrap();
+    assert!(merged.merged && merged.cleaned_up, "{}", merged.summary);
+    assert!(project.join("new/one.txt").exists() && !project.join("gone.txt").exists());
+    let text = std::fs::read_to_string(project.join("hello.txt")).unwrap();
+    assert_eq!(text, "mine\n");
+
+    // What cannot be copied is not left out without a word.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("hello.txt", worktree.join("link")).unwrap();
+        let trees = || {
+            std::fs::read_dir(worktree.parent().unwrap())
+                .unwrap()
+                .count()
+        };
+        let before = trees();
+        let fork = desk.backend.fork_session(id).unwrap().snapshot;
+        assert_eq!(fork.workspace, first.workspace);
+        assert!(fork.notes.iter().any(|note| note.contains("link")));
+        assert_eq!(trees(), before);
+    }
 }

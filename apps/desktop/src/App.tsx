@@ -29,7 +29,7 @@ import { SettingsDialog, type SettingsSection } from "./components/SettingsDialo
 import { type Project, projectName, Sidebar, SidebarButton } from "./components/Sidebar";
 import { type ToastItem, ToastStack } from "./components/ToastStack";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
-import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
+import { type Draft, EMPTY_DRAFT, resend, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
 import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
@@ -534,9 +534,10 @@ export function App() {
       if (!activeId || !items || !snapshot) return;
       const earlier = await attempt(api.earlierMessages(activeId));
       const number = earlier ? messageNumber(items, item.id, earlier) : null;
-      if (number) {
+      const goBack = async () => {
+        if (!number) return true;
         const back = await attempt(api.goBack(activeId, number, item.text, true));
-        if (!back) return;
+        if (!back) return false;
         dispatch({
           type: "wentBack",
           opened: back.opened,
@@ -544,11 +545,10 @@ export function App() {
           note: "",
         });
         readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
-      }
-      const delivery = await attempt(api.sendMessage(activeId, nextText, item.images, false));
-      if (delivery) {
-        dispatch({ type: "delivered", sessionId: activeId, text: nextText, delivery });
-      }
+        return true;
+      };
+      const send = () => attempt(api.sendMessage(activeId, nextText, item.images, false));
+      await resend(activeId, { text: nextText, images: item.images }, { goBack, send }, dispatch);
       void readInspector(activeId);
     },
     [activeId, items, snapshot, attempt, dispatch, readInspector, readProject],

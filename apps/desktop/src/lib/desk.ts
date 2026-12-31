@@ -704,3 +704,18 @@ export function describeStep(
     icon,
   };
 }
+
+/**
+ * Sends a changed message, after going back to before the old one. Whatever fails, the text and
+ * images go back to where the user writes.
+ */
+export async function resend(
+  sessionId: string,
+  message: Draft,
+  steps: { goBack: () => Promise<boolean>; send: () => Promise<Delivery | undefined> },
+  dispatch: (action: DeskAction) => void,
+): Promise<void> {
+  const delivery = (await steps.goBack()) ? await steps.send() : undefined;
+  if (delivery) dispatch({ type: "delivered", sessionId, text: message.text, delivery });
+  else dispatch({ type: "returned", sessionId, messages: [message] });
+}

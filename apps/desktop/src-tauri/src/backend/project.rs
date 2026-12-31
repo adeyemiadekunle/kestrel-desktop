@@ -7,8 +7,9 @@ use super::types::{DirEntry, HydratedImage, ShownFile};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -100,6 +101,69 @@ fn git(dir: &Path, args: &[&str]) -> Result<Output> {
     }
     let out = git.args(args).output()?;
     Ok(out)
+}
+
+/// Brings what is not committed in one worktree of a repository into another, which is at the same
+/// commit and has no changes. Files that Git ignores stay behind.
+pub fn copy_uncommitted(from: &Path, to: &Path) -> Result<()> {
+    let look = |args: &[&str]| -> Result<Vec<u8>> {
+        let out = git(from, args)?;
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        ensure!(out.status.success(), "{why}");
+        Ok(out.stdout)
+    };
+    let patch = look(&[
+        "diff",
+        "--binary",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--ignore-submodules=dirty",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "HEAD",
+    ])?;
+    if !patch.is_empty() {
+        let mut apply = base(to)
+            .args(cached_filter_disables(to)?)
+            .args(["apply", "--whitespace=nowarn", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = apply.stdin.take().context("Git takes no input")?;
+        // Git reads all of it before it says anything.
+        let sent = input.write_all(&patch);
+        drop(input);
+        let out = apply.wait_with_output()?;
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        ensure!(out.status.success(), "{why}");
+        sent?;
+    }
+    let new = look(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let new = String::from_utf8(new).context("a new file has an unusual name")?;
+    for file in new.split('\0').filter(|file| !file.is_empty()) {
+        let (from, to) = (from.join(file), to.join(file));
+        let kind = std::fs::symlink_metadata(&from)?.file_type();
+        ensure!(kind.is_file(), "{file} is not an ordinary file");
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::copy(&from, &to).with_context(|| format!("{file} could not be copied"))?;
+    }
+    Ok(())
+}
+
+/// Copies a setting of one branch to another, if it is there.
+pub fn copy_branch_setting(dir: &Path, from: &str, to: &str, name: &str) -> Result<()> {
+    let key = |branch: &str| format!("branch.{branch}.{name}");
+    if let Some(value) = git_text(dir, &["config", "--get", &key(from)]) {
+        let out = base(dir)
+            .args(["config", &key(to), value.trim()])
+            .output()?;
+        ensure!(out.status.success(), "Git could not save a setting");
+    }
+    Ok(())
 }
 
 fn git_text(dir: &Path, args: &[&str]) -> Option<String> {

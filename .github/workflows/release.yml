@@ -124,8 +124,16 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          find . -maxdepth 6 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          # Only file names, because the downloads of a release are all in one place.
+          find . -maxdepth 6 -type f ! -name SHA256SUMS.txt -print0 | sort -z |
+            while IFS= read -r -d '' file; do
+              (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")
+            done > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          # Check it as someone does who has downloaded them.
+          flat=$(mktemp -d)
+          find . -maxdepth 6 -type f -exec cp --no-clobber -t "$flat" {} +
+          (cd "$flat" && sha256sum --check --strict SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksums

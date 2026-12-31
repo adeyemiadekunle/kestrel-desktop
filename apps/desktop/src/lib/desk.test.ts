@@ -7,6 +7,7 @@ import {
   describeStep,
   EMPTY_DESK,
   reduceDesk,
+  resend,
   waitingSessions,
 } from "./desk";
 
@@ -310,5 +311,38 @@ describe("concurrent draft updates and event replay", () => {
       "text:Switching to pnpm.",
     ]);
     expect(short(items(state, "b"))).toEqual(["user:test", "text:checking..."]);
+  });
+});
+
+describe("sending a changed message again", () => {
+  const image = { mediaType: "image/png", dataBase64: "AA==" } as never;
+  const run = async (canGoBack: boolean, delivery?: "started") => {
+    let state = { ...EMPTY_DESK, drafts: { a: { text: "written since", images: [] } } } as DeskState;
+    const sent: string[] = [];
+    const send = async () => {
+      sent.push("sent");
+      return delivery;
+    };
+    const steps = { goBack: async () => canGoBack, send };
+    const actions: DeskAction[] = [];
+    await resend("a", { text: "better", images: [image] }, steps, (action) => {
+      actions.push(action);
+      state = reduceDesk(state, action);
+    });
+    return { actions, sent, draft: state.drafts.a };
+  };
+
+  it("puts the text and images back if it fails", async () => {
+    for (const canGoBack of [true, false]) {
+      const { sent, draft } = await run(canGoBack);
+      expect(sent).toHaveLength(canGoBack ? 1 : 0);
+      expect(draft).toEqual({ text: "better\n\nwritten since", images: [image] });
+    }
+  });
+
+  it("leaves what is written alone if it works", async () => {
+    const { actions, draft } = await run(true, "started");
+    expect(actions.map(({ type }) => type)).toEqual(["delivered"]);
+    expect(draft.text).toBe("written since");
   });
 });

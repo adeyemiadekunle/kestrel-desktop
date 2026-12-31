@@ -243,7 +243,7 @@ impl ManagedSession {
     /// Goes back to before a message, counted from the last one, which is 1. `text` is what the user
     /// saw there, so that it is never another one.
     pub fn go_back(&self, number: usize, text: &str, keep_files: bool) -> Result<WentBack> {
-        let rewound = self.with_agent(|agent| {
+        let mut rewound = self.with_agent(|agent| {
             let earlier = agent.earlier_messages();
             let target = number.checked_sub(1).and_then(|at| earlier.get(at));
             if target.is_none_or(|message| message.text != text) {
@@ -251,6 +251,10 @@ impl ManagedSession {
             }
             agent.rewind(number, keep_files)
         })?;
+        if let Some(copy) = &rewound.copy {
+            let noted = super::worktrees::remember(&self.history_root, copy, &self.workspace);
+            rewound.notes.extend(noted.err().map(|e| format!("{e:#}")));
+        }
         Ok(WentBack {
             opened: OpenedSession {
                 snapshot: self.snapshot(),
