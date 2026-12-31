@@ -27,6 +27,8 @@ export interface NewTabProps {
   onLookupFiles: (query: string) => Promise<string[]>;
   onOpen: (what: Content) => void;
   onOpenBackground: (selected: SelectedBackground) => void;
+  /** Whether the user asked for this tab. Otherwise they may be writing a message. */
+  takesFocus: boolean;
 }
 
 interface Choice {
@@ -49,6 +51,7 @@ export function NewTab({
   onLookupFiles,
   onOpen,
   onOpenBackground,
+  takesFocus,
 }: NewTabProps) {
   const [typed, setTyped] = useState("");
   const [files, setFiles] = useState<string[]>([]);
@@ -109,7 +112,7 @@ export function NewTab({
             className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-k-subtle"
           />
           <input
-            autoFocus
+            autoFocus={takesFocus}
             role="combobox"
             aria-label="Search or enter a URL"
             aria-expanded={choices.length > 0}

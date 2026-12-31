@@ -123,7 +123,8 @@ export function SidePanel(props: SidePanelProps) {
         )}
         {active.kind === "new" && (
           <NewTab
-            key={active.id}
+            key={`${place} ${active.id}`}
+            takesFocus={active.id > 0}
             served={tasks.filter((t) => t.state === "running").flatMap((t) => localPages(t.output))}
             helpers={helpers}
             tasks={tasks}

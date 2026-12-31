@@ -20,8 +20,10 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
   - Collapsed tool/edit/plan execution traces into quiet `Worked for … ›` rows interleaved between assistant summaries, paired with an inline `N/M steps` step-list toggle (removing duplicate plan cards).
   - Compact collapsed `TurnChangesCard` (`N files changed +A -R ›`) with a pill-rounded **Review** button, icon-only turn footer, and arrow-only scroll-to-bottom button.
   - Unified `QuestionCard` and `ApprovalCard` on `ChoicePromptCard` with numbered rows, `↑`/`↓`/`1`–`9`/`Enter`/`Esc` keyboard controls, `(Recommended)` badges, sequential multi-question support, and clean Q&A summaries (`AnsweredQuestionsCard`).
+- **The side panel starts closed**, and without tabs. Open it when you need it, and choose Changes, Files, Terminal or Backgrounds. Links to files and **Review** still open it.
 
 ### Fixed
+- **No more terminal windows on Windows**: each program that Kestrel started, such as Git, curl or a command, opened a terminal window for a moment. Built on Kestrel 0.14.0, which starts them without one.
 - **Keys no longer approve a command by accident**: while Kestrel asked for approval, Enter allowed the command also if another button or a dialog had the focus, even on **Skip**. Now keys count only on the card itself, or if nothing has the focus, and Enter does nothing in the first half second. Esc that closes the command palette no longer denies, and the arrows stay in a message that you are writing.
 - **Discard asks first**: one click on **Discard** deleted the worktree of a session with everything that was not merged.
 - **Nested sub-agents**: a sub-agent that another one started showed the task and the report of the other. Now each has its own, and **Backgrounds** shows it below the one that started it.
