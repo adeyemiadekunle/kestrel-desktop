@@ -46,7 +46,13 @@ export type HelperItem = {
   failed?: boolean;
 };
 
-export type ChatItem = { id: number } & (
+export type ChatItem = {
+  id: number;
+  /** When it began, on the clock of its turn. Missing if that is not known, as for saved messages. */
+  at?: number;
+  /** When the turn ended whose last item this is, on the same clock. */
+  until?: number;
+} & (
   | {
       kind: "user";
       text: string;
@@ -80,8 +86,12 @@ export interface SessionView {
   activity: string;
   /** When what `status` names began, in milliseconds since 1970. 0 if that is not known. */
   stepSince: number;
-  /** When the turn began, in milliseconds since 1970. 0 if that is not known. */
+  /** When the turn began, in milliseconds since 1970. 0 if that is not known, or it is over. */
   since: number;
+  /** How long this turn has waited for the user so far, in milliseconds. That is no work. */
+  waited: number;
+  /** When it began to wait for the user, in milliseconds since 1970. 0 if it does not wait. */
+  waitsSince: number;
   /** Whether what was said earlier has been loaded. */
   loaded: boolean;
   /** Whether a part of the turn is missing, as the window opened in the middle of it. */
@@ -131,7 +141,7 @@ export type DeskAction =
   | { type: "started"; sessionId: string; text: string; images: PromptImage[]; at: number }
   | { type: "delivered"; sessionId: string; text: string; delivery: Delivery }
   | { type: "harness"; sessionId: string; event: { type: string }; at?: number }
-  | { type: "turnError"; sessionId: string; error: string }
+  | { type: "turnError"; sessionId: string; error: string; at?: number }
   | {
       type: "returned";
       sessionId: string;
@@ -140,7 +150,7 @@ export type DeskAction =
   /** The conversation went back to before a message, which is for the user to change. */
   | { type: "wentBack"; opened: OpenedSession; message: Draft; note: string }
   | { type: "note"; sessionId: string; text: string }
-  | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
+  | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[]; at?: number }
   | { type: "answered"; requestId: number; at?: number }
   | { type: "draft"; sessionId: string; draft: Draft }
   | { type: "draftUpdate"; sessionId: string; update: (prev: Draft) => Draft }
@@ -166,11 +176,13 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       return takeSnapshot(state, action.snapshot);
     case "started":
       return change(state, action.sessionId, (chat) => {
+        chat.view.waited = 0;
+        chat.view.waitsSince = 0;
         chat.add({ kind: "user", text: action.text, images: action.images });
         chat.view.status = "";
         chat.view.since = action.at;
         chat.view.stepSince = 0;
-      });
+      }, action.at);
     case "delivered":
       if (action.delivery !== "steered") return state;
       return change(state, action.sessionId, (chat) => {
@@ -183,13 +195,15 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
     case "harness":
       return change(state, action.sessionId, (chat) =>
         takeEvent(chat, action.event as HarnessEvent, action.at),
+        action.at,
       );
     case "turnError":
       return change(state, action.sessionId, (chat) => {
         chat.close();
         chat.add({ kind: "error", text: action.error });
+        chat.end();
         chat.view.status = "";
-      });
+      }, action.at);
     case "returned":
       return giveBack(state, action.sessionId, action.messages);
     case "wentBack": {
@@ -208,11 +222,21 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         <T extends { requestId: number }>(known: T[]) =>
         (ask: T) =>
           known.every((other) => other.requestId !== ask.requestId);
-      return {
+      const approvals = action.approvals.filter(isNew(state.approvals));
+      const questions = action.questions.filter(isNew(state.questions));
+      const next = {
         ...state,
-        approvals: [...state.approvals, ...action.approvals.filter(isNew(state.approvals))],
-        questions: [...state.questions, ...action.questions.filter(isNew(state.questions))],
+        approvals: [...state.approvals, ...approvals],
+        questions: [...state.questions, ...questions],
       };
+      const waiting = new Set([...approvals, ...questions].map((ask) => ask.sessionId));
+      return [...waiting].reduce(
+        (desk, id) =>
+          change(desk, id, (chat) => {
+            chat.view.waitsSince ||= action.at ?? 0;
+          }),
+        next,
+      );
     }
     case "answered": {
       const isIt = (ask: { requestId: number }) => ask.requestId === action.requestId;
@@ -226,6 +250,10 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       // The tool only starts now.
       return change(next, answered.sessionId, (chat) => {
         chat.view.stepSince = action.at ?? 0;
+        if (waitingSessions(next).has(answered.sessionId)) return;
+        const { waitsSince } = chat.view;
+        if (waitsSince && action.at) chat.view.waited += Math.max(0, action.at - waitsSince);
+        chat.view.waitsSince = 0;
       });
     }
     case "draft":
@@ -256,6 +284,8 @@ class Chat {
   constructor(
     view: SessionView,
     private nextId: number,
+    /** When what changes it happened, in milliseconds since 1970. 0 if that is not known. */
+    private now = 0,
   ) {
     this.view = { ...view, items: [...view.items] };
   }
@@ -269,7 +299,20 @@ class Chat {
     return this.items[this.items.length - 1];
   }
   add(item: NewItem) {
-    this.items.push({ ...item, id: this.nextId++ } as ChatItem);
+    this.items.push({ ...item, id: this.nextId++, ...(this.now && { at: this.clock }) } as ChatItem);
+  }
+  /** The time without that in which Kestrel waited for the user, so it stands still meanwhile. */
+  private get clock() {
+    const { waited, waitsSince } = this.view;
+    return (waitsSince ? Math.min(this.now, waitsSince) : this.now) - waited;
+  }
+  /** The turn ended now. What fails later, such as another command, is not a part of it. */
+  end() {
+    if (!this.view.since) return;
+    // The model never saw a message that still waits, so that goes away.
+    const at = this.items.findLastIndex((item) => item.kind !== "user" || item.steer !== "waiting");
+    if (at >= 0 && this.now) this.put(at, { ...this.items[at], until: this.clock });
+    this.view.since = 0;
   }
   put(at: number, item: ChatItem) {
     this.items[at] = item;
@@ -309,10 +352,15 @@ class Chat {
   }
 }
 
-function change(state: DeskState, sessionId: string, act: (chat: Chat) => void): DeskState {
+function change(
+  state: DeskState,
+  sessionId: string,
+  act: (chat: Chat) => void,
+  at = 0,
+): DeskState {
   const view = state.sessions[sessionId];
   if (!view) return state;
-  const chat = new Chat(view, state.nextId);
+  const chat = new Chat(view, state.nextId, at);
   act(chat);
   return {
     ...state,
@@ -329,6 +377,8 @@ function newView(snapshot: SessionSnapshot): SessionView {
     activity: "",
     stepSince: 0,
     since: 0,
+    waited: 0,
+    waitsSince: 0,
     loaded: false,
     partial: false,
     steps: 0,
@@ -348,7 +398,8 @@ export function runningStep({ items, activity }: SessionView): (ChatItem & { kin
 
 /** The start of what the line below the chat names, or that of the turn if it names nothing. */
 export function workingSince(view: SessionView): number {
-  return runningStep(view) || view.status ? view.stepSince : view.since;
+  if (runningStep(view) || view.status) return view.stepSince;
+  return view.since && view.since + view.waited;
 }
 
 function takeSnapshot(state: DeskState, snapshot: SessionSnapshot): DeskState {
@@ -562,6 +613,7 @@ function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
       chat.close();
       const words = OUTCOMES[String(event.outcome)];
       if (words) note(words);
+      chat.end();
       break;
     }
   }

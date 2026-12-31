@@ -14,6 +14,7 @@ import {
   waitingSessions,
   workingSince,
 } from "./desk";
+import { groupRuns, partsOf, timeBetween, workTimes } from "./steps";
 
 let revision = 0;
 const snapshot = (sessionId: string, more: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
@@ -253,6 +254,69 @@ describe("a turn", () => {
     const ended: DeskAction = { type: "note", sessionId: "a", text: "A command ended." };
     expect([since(...works), since(...works, ended)]).toEqual([800, 800]);
     expect(since(...works, ended, status(990, "thinking", ""))).toBe(100);
+  });
+
+  describe("takes as long as", () => {
+    const at = (time: number, action: DeskAction) => ({ ...action, at: time }) as DeskAction;
+    const go: DeskAction[] = [
+      opened("a", { running: true }),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 1000 },
+    ];
+    const ls = at(4000, event("tool_call_requested", { id: "1", name: "bash" }));
+    const done = (time: number) =>
+      at(time, event("tool_call_completed", { id: "1", name: "bash", duration_ms: 387 }));
+    const says = (time: number) => at(time, event("text_delta", { text: "Done." }));
+    const over = (time: number) => at(time, event("turn_finished", { outcome: "completed" }));
+    const times = (state: DeskState) => {
+      const runs = groupRuns(items(state), false).filter((run) => run.work.length > 0);
+      return runs.map((run) => [
+        timeBetween(run.from, run.to),
+        ...workTimes(partsOf(run.work), run).values(),
+      ]);
+    };
+
+    it("the model was thinking, and not only its commands", () => {
+      expect(times(run(...go, ls, done(4387), says(9000), over(12_000)))).toEqual([[11_000, 8000]]);
+      // Each block has the time until Kestrel said something.
+      const again = at(10_000, event("tool_call_requested", { id: "2", name: "bash" }));
+      const state = run(...go, ls, done(4387), says(9000), again, over(12_000));
+      expect(times(state)).toEqual([[11_000, 8000, 2000]]);
+    });
+
+    it("Kestrel worked, without the time in which it waited for the user", () => {
+      const asks = (time: number, id: number) =>
+        at(time, { type: "asked", approvals: [approval(id, "a")], questions: [] });
+      const answers = (time: number, requestId: number): DeskAction => ({ type: "answered", requestId, at: time });
+      const waits = [...go, ls, asks(5000, 1), asks(6000, 2), answers(50_000, 1), answers(65_000, 2)];
+      expect(times(run(...waits, done(65_387), says(66_000), over(67_000)))).toEqual([[6000, 5000]]);
+      expect(workingSince(run(...waits, done(65_387)).sessions.a)).toBe(61_000);
+      // The next turn does not count it again.
+      const next = at(70_000, { type: "started", sessionId: "a", text: "more", images: [], at: 70_000 });
+      const both = run(...waits, over(67_000), next, says(71_000), over(72_000));
+      expect(times(both).at(-1)).toEqual([2000]);
+    });
+
+    it("it took to fail, and no longer if something else fails later", () => {
+      const fails = (time: number): DeskAction => ({ type: "turnError", sessionId: "a", error: "No.", at: time });
+      expect(times(run(...go, ls, fails(6000), fails(900_000)))).toEqual([[5000, 5000]]);
+    });
+
+    it("nothing that is known, for a turn that still runs or was saved", () => {
+      expect(times(run(...go, ls, done(4387)))).toEqual([[undefined]]);
+      const said = { role: "user" as const, thinking: null, tools: [], images: [] };
+      const messages = [{ ...said, id: "1", text: "old" }];
+      const saved: DeskAction = {
+        type: "opened",
+        opened: { snapshot: snapshot("a", { running: true }), messages },
+        show: true,
+      };
+      expect(times(run(saved, ls, done(4387), says(9000), over(12_000)))).toEqual([[undefined]]);
+    });
+
+    it("the part before and after a message to it", () => {
+      const steered = at(6000, event("steered", { text: "faster" }));
+      expect(times(run(...go, ls, done(4387), steered, says(8000), over(9000)))).toEqual([[5000, 5000], [3000]]);
+    });
   });
 
   it("drops only the reply that starts again", () => {

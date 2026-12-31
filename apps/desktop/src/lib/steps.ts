@@ -22,6 +22,57 @@ export function partsOf(items: ChatItem[]): Part[] {
   return parts;
 }
 
+/** Something the user said, or everything that Kestrel did until the user said more. */
+export type Run = {
+  id: number;
+  own?: Extract<ChatItem, { kind: "user" }>;
+  work: ChatItem[];
+  /** When its work began and ended. Missing if that is not known, or not over. */
+  from?: number;
+  to?: number;
+};
+
+export function groupRuns(items: ChatItem[], running: boolean): Run[] {
+  const runs: Run[] = [];
+  for (const item of items) {
+    const last = runs.at(-1);
+    if (item.kind === "user") {
+      // The model goes on with what the user said meanwhile.
+      if (last && !last.own && item.steer === "seen") last.to ??= item.at;
+      runs.push({ id: item.id, own: item, work: [] });
+    } else if (last && !last.own) {
+      last.work.push(item);
+      last.to = item.until ?? last.to;
+    } else {
+      runs.push({ id: item.id, work: [item], from: last?.own?.at, to: item.until });
+    }
+  }
+  // The bird needs a place.
+  if (running && (runs.length === 0 || runs.at(-1)?.own)) runs.push({ id: 0, work: [] });
+  return runs;
+}
+
+/** The time between two moments, if both are known. */
+export function timeBetween(from?: number, to?: number): number | undefined {
+  return from === undefined || to === undefined ? undefined : Math.max(0, to - from);
+}
+
+/**
+ * How long each block of steps took, with the time in which the model was thinking: until Kestrel
+ * said something, or the turn ended. The first one begins with the turn.
+ */
+export function workTimes(parts: Part[], { from, to }: Pick<Run, "from" | "to">): Map<number, number> {
+  const times = new Map<number, number>();
+  const startOf = (part: Part) => (part.kind === "work" ? part.items[0].at : part.at);
+  for (const [index, part] of parts.entries()) {
+    if (part.kind !== "work") continue;
+    const next = parts.slice(index + 1).map(startOf).find((at) => at !== undefined);
+    const time = timeBetween(index === 0 ? from : startOf(part), next ?? to);
+    if (time !== undefined) times.set(part.id, time);
+  }
+  return times;
+}
+
 export interface Summary {
   /** Empty if nothing is done yet. */
   text: string;

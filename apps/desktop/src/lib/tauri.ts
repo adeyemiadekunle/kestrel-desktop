@@ -244,7 +244,11 @@ const EVENTS: Record<string, (payload: never) => DeskAction> = {
     type: "harness",
     at: Date.now(),
   }),
-  "turn-error": (p: { sessionId: string; error: string }) => ({ type: "turnError", ...p }),
+  "turn-error": (p: { sessionId: string; error: string }) => ({
+    type: "turnError",
+    at: Date.now(),
+    ...p,
+  }),
   "messages-returned": (p: {
     sessionId: string;
     messages: Array<{ text: string; images: PromptImage[] }>;
@@ -253,11 +257,13 @@ const EVENTS: Record<string, (payload: never) => DeskAction> = {
     type: "asked",
     approvals: [approval],
     questions: [],
+    at: Date.now(),
   }),
   "question-request": (question: OpenInteractions["questions"][0]) => ({
     type: "asked",
     approvals: [],
     questions: [question],
+    at: Date.now(),
   }),
   "interaction-closed": (p: { requestId: number }) => ({
     type: "answered",

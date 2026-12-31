@@ -44,7 +44,7 @@ export function useDesk(onReady: () => void) {
         if (ended) return stop();
         end = stop;
         // Sessions may already wait for an answer, if only the window is new.
-        take({ type: "asked", ...(await api.openInteractions()) });
+        take({ type: "asked", ...(await api.openInteractions()), at: Date.now() });
         ready.current();
       })
       .catch((error) => dispatch({ type: "failed", text: errorText(error) }));
