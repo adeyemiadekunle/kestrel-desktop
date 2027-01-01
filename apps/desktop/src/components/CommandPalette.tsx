@@ -17,6 +17,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MOD } from "../lib/names";
 import { ownPath, systemOf } from "../lib/places";
+import { TERMINAL_KEYS } from "../lib/shortcuts";
 import type { SessionListItem } from "../types";
 import { type Project, projectName } from "./WorkspaceSwitcher";
 
@@ -172,7 +173,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           id: "act:terminal",
           group: "Actions",
           label: "Show Terminal",
-          shortcut: `${MOD}\``,
+          shortcut: TERMINAL_KEYS,
           icon: <Terminal size={14} />,
           run: pick(() => props.onOpenPanel("terminal")),
         },

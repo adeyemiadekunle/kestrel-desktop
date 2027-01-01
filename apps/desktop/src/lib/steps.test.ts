@@ -100,6 +100,15 @@ describe("the steps of a reply", () => {
     ]);
   });
 
+  it("count a file as changed only once the edit is made", () => {
+    const args = { path: "a.js", old_string: "1", new_string: "2" };
+    // While Kestrel still asks, and after the user said no.
+    for (const status of ["running", "error"] as const) {
+      expect(turnFileChanges([step("edit_file", args, status)])).toEqual([]);
+    }
+    expect(turnFileChanges([step("edit_file", args)])).toEqual([{ path: "a.js", added: 1, removed: 1 }]);
+  });
+
   it("extracts answered single and multi-question Q&A pairs from ask_user steps", () => {
     const single: ChatItem = {
       id: ++id,
