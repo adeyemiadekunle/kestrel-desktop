@@ -210,6 +210,11 @@ enum Call {
     GetSettings {
         workspace: PathBuf,
     },
+    /// What could be added from a folder or an address. Adds nothing. The workspace that comes with
+    /// it only says on which system to look.
+    FindSkills {
+        source: String,
+    },
     ChangeSettings {
         workspace: PathBuf,
         change: SettingsChange,
@@ -429,6 +434,10 @@ impl Engine {
             }
             Call::RenewSession { session_id } => reply(b.renew_session(&session_id)?),
             Call::GetSettings { workspace } => reply(b.settings(&workspace)?),
+            Call::FindSkills { source } => {
+                let found = crate::backend::skills::look(&source)?;
+                reply(json!({ "skills": found.skills, "problems": found.problems }))
+            }
             Call::ChangeSettings { workspace, change } => {
                 reply(b.change_settings(&workspace, change)?)
             }

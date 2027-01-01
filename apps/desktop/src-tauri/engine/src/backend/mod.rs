@@ -14,6 +14,7 @@ mod project;
 mod providers;
 mod session;
 pub mod settings;
+pub mod skills;
 pub mod types;
 mod worktrees;
 
@@ -1133,6 +1134,7 @@ impl EmbeddedKestrelBackend {
             if same_mcp
                 && same_folders
                 && session.has_plugins(&now)?
+                && session.has_skills(&fresh)?
                 && fresh.usage_log == current.usage_log
                 && fresh.ignored_workspace_settings == current.ignored_workspace_settings
             {

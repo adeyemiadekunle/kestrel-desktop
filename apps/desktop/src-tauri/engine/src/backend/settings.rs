@@ -3,6 +3,7 @@
 //! They stay where Kestrel in the terminal has them: in `kestrel.toml` in the user's own folder, and
 //! in the lists beside it. Nothing here writes into the settings of a project.
 
+use super::skills;
 use anyhow::{bail, ensure, Context, Result};
 use kestrel::config::{ModelProfile, ProjectFolder};
 use kestrel::mcp::McpServerConfig;
@@ -141,11 +142,24 @@ pub struct FolderRow {
 pub struct SkillRow {
     pub name: String,
     pub description: String,
-    /// Where it comes from, unless it is built in.
+    pub origin: SkillOrigin,
+    /// The folder, plugin or server it comes from, if `origin` does not say it all.
     pub source: Option<String>,
+    /// Whether it is in Kestrel's own folder, so that it can be deleted here.
+    pub is_own: bool,
     pub is_on: bool,
     /// Whether the settings file turns it off, and not a choice that can be changed here.
     pub is_fixed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillOrigin {
+    /// Of the user, in all projects.
+    User,
+    Project,
+    Plugin,
+    BuiltIn,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -235,6 +249,16 @@ pub enum SettingsChange {
     TurnSkill {
         name: String,
         on: bool,
+    },
+    /// Each one by its name, with the digest that it had when it was shown.
+    AddSkills {
+        source: String,
+        chosen: BTreeMap<String, String>,
+        everywhere: bool,
+    },
+    RemoveSkill {
+        name: String,
+        everywhere: bool,
     },
     InstallPlugin {
         source: String,
@@ -376,7 +400,28 @@ impl Place<'_> {
         let list = all.list().into_iter().map(|skill| SkillRow {
             name: skill.meta.name.clone(),
             description: skill.meta.description.clone(),
-            source: (skill.source != SkillSource::Builtin).then(|| skill.source.label()),
+            origin: match skill.source {
+                SkillSource::Builtin => SkillOrigin::BuiltIn,
+                SkillSource::WorkspaceKestrel
+                | SkillSource::WorkspaceAgents
+                | SkillSource::WorkspaceClaude => SkillOrigin::Project,
+                SkillSource::UserKestrel | SkillSource::UserAgents | SkillSource::UserClaude => {
+                    SkillOrigin::User
+                }
+                _ => SkillOrigin::Plugin,
+            },
+            source: match &skill.source {
+                SkillSource::WorkspaceAgents => Some(".agents/skills".into()),
+                SkillSource::WorkspaceClaude => Some(".claude/skills".into()),
+                SkillSource::UserAgents => Some("~/.agents/skills".into()),
+                SkillSource::UserClaude => Some("~/.claude/skills".into()),
+                SkillSource::Plugin(name) | SkillSource::Mcp(name) => Some(name.clone()),
+                _ => None,
+            },
+            is_own: matches!(
+                skill.source,
+                SkillSource::WorkspaceKestrel | SkillSource::UserKestrel
+            ),
             is_on: on.get(&skill.meta.name).is_some(),
             is_fixed: is_fixed(&skill.meta.name)
                 || (!self.config.builtin_skills && skill.source == SkillSource::Builtin),
@@ -519,6 +564,36 @@ impl Place<'_> {
                     choices.disabled.insert(key);
                 }
                 choices.save()
+            }
+            SettingsChange::AddSkills {
+                source,
+                chosen,
+                everywhere,
+            } => {
+                let found = skills::look(&source)?;
+                let wanted = chosen.iter().map(|(name, digest)| {
+                    let skill = found.skills.iter().find(|skill| skill.name == *name);
+                    skill
+                        .filter(|skill| skill.digest == *digest)
+                        .with_context(|| {
+                            format!("{name} has changed since it was shown. Look at it again.")
+                        })
+                });
+                let wanted = wanted.collect::<Result<Vec<_>>>()?;
+                let into = skills::folder(self.workspace, everywhere)?;
+                let mut choices = SkillChoices::load();
+                for skill in wanted {
+                    // The user was told which ones it replaces.
+                    skill.install(&into, true)?;
+                    choices.disabled.remove(&skill.name);
+                }
+                choices.save()
+            }
+            SettingsChange::RemoveSkill { name, everywhere } => {
+                let folder = skills::folder(self.workspace, everywhere)?;
+                let found = skills::remove(&name, &folder)?;
+                ensure!(found, "{name} is not in {}", folder.display());
+                Ok(())
             }
             SettingsChange::InstallPlugin { source } => {
                 let (folder, lock, _) = plugin_paths(self.workspace, true)?;

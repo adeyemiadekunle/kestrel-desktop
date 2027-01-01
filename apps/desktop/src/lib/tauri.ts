@@ -9,6 +9,7 @@ import type {
   Delivery,
   DirEntry,
   FoundInSession,
+  FoundSkills,
   GitHubStatus,
   GitLabStatus,
   PageCode,
@@ -152,6 +153,8 @@ const nativeApi = {
   getSettings: (workspace: string) => invoke<SettingsView>("get_settings", { workspace }),
   changeSettings: (workspace: string, change: SettingsChange) =>
     invoke<SettingsView>("change_settings", { workspace, change }),
+  findSkills: (workspace: string, source: string) =>
+    invoke<FoundSkills>("find_skills", { workspace, source }),
   showInFolder: (workspace: string, what: "settings" | "sessions") =>
     invoke<void>("show_in_folder", { workspace, what }),
   signInToServer: (workspace: string, server: string) =>

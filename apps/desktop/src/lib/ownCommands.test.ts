@@ -23,6 +23,7 @@ describe("commands of the app", () => {
     const names = all.map((command) => command.name);
     expect(names.slice(0, 3)).toEqual(["review", "testing", "diff"]);
     expect(new Set(names).size).toBe(names.length);
+    expect(all.filter((command) => command.isSkill).map((command) => command.name)).toEqual(["testing"]);
     expect(all[2].description).toBe("Show what has changed");
     expect(allCommands(null).length).toBe(names.length - 2);
   });
