@@ -2,6 +2,7 @@ import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
 import { Folder, FolderOpen } from "lucide-react";
 import React, { useState } from "react";
 import { folderName } from "../lib/names";
+import { ownPath } from "../lib/places";
 import type { SessionSnapshot } from "../types";
 import { type Project, projectName } from "./Sidebar";
 
@@ -63,6 +64,31 @@ export function DeleteDialog({ title, onDelete, onClose }: {
   );
 }
 
+export function DiscardDialog({ branch, onDiscard, onClose }: {
+  branch: string | null;
+  onDiscard: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog title="Discard this worktree?" onClose={onClose} className="w-[400px]">
+      <div className="k-dialog-body flex flex-col gap-4">
+        <p className="text-k-muted wrap-anywhere">
+          Its folder{branch ? ` and the branch ${branch}` : " and its branch"} will be gone for good,
+          with all changes and commits that you have not merged. Your project stays as it is.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button data-autofocus onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={onDiscard}>
+            Discard
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export function MoveDialog({ projects, onMove, onChooseFolder, onClose }: {
   /** Those it can move to. */
   projects: Project[];
@@ -88,7 +114,7 @@ export function MoveDialog({ projects, onMove, onChooseFolder, onClose }: {
             >
               <Folder size={14} className="shrink-0" />
               <span className="shrink-0">{projectName(project)}</span>
-              <span className="min-w-0 truncate text-k-small text-k-muted">{project.path}</span>
+              <span className="min-w-0 truncate text-k-small text-k-muted">{ownPath(project.path)}</span>
             </button>
           ))}
           <button type="button" className="k-row" onClick={onChooseFolder}>

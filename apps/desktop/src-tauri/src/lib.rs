@@ -1,149 +1,142 @@
-pub mod backend;
 pub mod commands;
-pub mod environment;
 pub mod pages;
 
-use backend::approvals::{
-    ApprovalRequestPayload, InteractionClosedPayload, InteractionEmitter, QuestionRequestPayload,
-    EVENT_APPROVAL_REQUEST, EVENT_INTERACTION_CLOSED, EVENT_QUESTION_REQUEST,
-};
-use backend::events::{
-    EventForwarder, MessageStartedEvent, MessagesReturnedEvent, SessionErrorEvent,
-    SessionHarnessEvent, EVENT_HARNESS, EVENT_MESSAGES_RETURNED, EVENT_MESSAGE_STARTED,
-    EVENT_SESSION_CHANGED, EVENT_TURN_ERROR,
-};
-use backend::{EmbeddedKestrelBackend, SessionSnapshot};
 use commands::AppState;
-use std::sync::{Arc, OnceLock};
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use kestrel_desktop_engine::backend::BackendOptions;
+use kestrel_desktop_engine::environments::Environments;
+use kestrel_desktop_engine::helper::EVENT_OPEN_PAGE;
+use kestrel_desktop_engine::notices::{Notice, Notices};
+use kestrel_desktop_engine::wsl::Wsl;
+use kestrel_desktop_engine::Outlet;
+use serde_json::Value;
+use std::sync::Arc;
+use tauri::ipc::Invoke;
+use tauri::path::BaseDirectory;
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Wry};
+use tauri_plugin_opener::OpenerExt;
 
-struct TauriBridge {
+struct Window {
     app: AppHandle,
+    notices: Notices,
 }
 
-impl InteractionEmitter for TauriBridge {
-    fn emit_approval(&self, payload: ApprovalRequestPayload) {
-        let _ = self.app.emit(EVENT_APPROVAL_REQUEST, payload);
-    }
-
-    fn emit_question(&self, payload: QuestionRequestPayload) {
-        let _ = self.app.emit(EVENT_QUESTION_REQUEST, payload);
-    }
-
-    fn emit_closed(&self, payload: InteractionClosedPayload) {
-        let _ = self.app.emit(EVENT_INTERACTION_CLOSED, payload);
+impl Outlet for Window {
+    fn emit(&self, event: &str, payload: Value) {
+        if event == EVENT_OPEN_PAGE {
+            if let Some(page) = payload.as_str() {
+                let _ = self.app.opener().open_url(page, None::<&str>);
+            }
+            return;
+        }
+        let notice = self.notices.hear(event, &payload);
+        let _ = self.app.emit(event, payload);
+        if let Some(notice) = notice {
+            let app = self.app.clone();
+            // The thread of the window answers whether it is in front, and can be busy.
+            std::thread::spawn(move || tell(&app, &notice));
+        }
     }
 }
 
-impl EventForwarder for TauriBridge {
-    fn emit_harness_event(&self, payload: SessionHarnessEvent) {
-        let _ = self.app.emit(EVENT_HARNESS, payload);
+/// Shows a notification of the system, unless the user is looking at the app.
+fn tell(app: &AppHandle, notice: &Notice) {
+    let window = app.get_window("main");
+    if window.is_some_and(|window| window.is_focused().unwrap_or(false)) {
+        return;
     }
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(notice.title).body(&notice.project);
+    show(app, notification);
+}
 
-    fn emit_turn_error(&self, payload: SessionErrorEvent) {
-        let _ = self.app.emit(EVENT_TURN_ERROR, payload);
-    }
+/// A click brings the app to the front, which macOS does by itself.
+#[cfg(target_os = "macos")]
+fn show(app: &AppHandle, notification: notify_rust::Notification) {
+    // An app that is not built yet has no name of its own there.
+    let name = match tauri::is_dev() {
+        true => "com.apple.Terminal",
+        false => &app.config().identifier,
+    };
+    // Fails if it is set already.
+    let _ = notify_rust::set_application(name);
+    let _ = notification.show();
+}
 
-    fn emit_session_changed(&self, payload: SessionSnapshot) {
-        let _ = self.app.emit(EVENT_SESSION_CHANGED, payload);
+#[cfg(not(target_os = "macos"))]
+fn show(app: &AppHandle, mut notification: notify_rust::Notification) {
+    // Windows shows nothing for a name that no installed app has.
+    #[cfg(windows)]
+    if !tauri::is_dev() {
+        notification.app_id(&app.config().identifier);
     }
+    // Linux tells of a click only if there is an action for it.
+    #[cfg(not(windows))]
+    notification.auto_icon().action("default", "Open");
+    let Ok(shown) = notification.show() else {
+        return;
+    };
+    let _ = shown.wait_for_response(|response: &notify_rust::NotificationResponse| {
+        if let notify_rust::NotificationResponse::Default = response {
+            if let Some(window) = app.get_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }
+    });
+}
 
-    fn emit_message_started(&self, payload: MessageStartedEvent) {
-        let _ = self.app.emit(EVENT_MESSAGE_STARTED, payload);
+/// Only Windows has Linux systems beside itself.
+fn wsl(app: &App) -> Option<Wsl> {
+    if !cfg!(windows) {
+        return None;
     }
-
-    fn emit_messages_returned(&self, payload: MessagesReturnedEvent) {
-        let _ = self.app.emit(EVENT_MESSAGES_RETURNED, payload);
-    }
+    let helper = app
+        .path()
+        .resolve("kestrel-helper", BaseDirectory::Resource);
+    Some(Wsl::new("wsl.exe", helper.unwrap_or_default()))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let running: Arc<OnceLock<Arc<EmbeddedKestrelBackend>>> = Arc::default();
-    let at_exit = running.clone();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(move |app| {
-            let bridge = Arc::new(TauriBridge {
-                app: app.handle().clone(),
-            });
-            let backend = EmbeddedKestrelBackend::new(bridge.clone(), bridge);
-            let _ = running.set(backend.clone());
-            app.manage(AppState { backend });
-            Ok(())
-        })
-        .invoke_handler(pages::only_for_the_app(tauri::generate_handler![
-            commands::open_workspace,
-            commands::trust_workspace,
-            commands::create_session,
-            commands::create_worktree_session,
-            commands::merge_worktree,
-            commands::remove_worktree,
-            commands::open_session,
-            commands::fork_session,
-            commands::rename_session,
-            commands::pin_session,
-            commands::archive_session,
-            commands::archived_sessions,
-            commands::delete_session,
-            commands::move_session,
-            commands::add_folder,
-            commands::remove_folder,
-            commands::compact_session,
-            commands::export_session,
-            commands::get_usage_report,
-            commands::send_message,
-            commands::unqueue_message,
-            commands::stop_turn,
-            commands::switch_model,
-            commands::set_permission_mode,
-            commands::set_thinking_level,
-            commands::undo_turn,
-            commands::redo_turn,
-            commands::earlier_messages,
-            commands::go_back,
-            commands::background_tasks,
-            commands::stop_task,
-            commands::get_inspector,
-            commands::list_models,
-            commands::list_workspace_files,
-            commands::read_file,
+    // There is a window, so the user can answer when macOS asks for a saved key.
+    kestrel_desktop_engine::let_system_ask();
+    let of_pages: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             pages::open_page,
             pages::place_page,
             pages::steer_page,
             pages::page_address,
             pages::close_page,
             pages::close_pages,
-            commands::open_interactions,
-            commands::answer_approval,
-            commands::answer_question,
-            commands::search_sessions,
-            commands::renew_session,
-            commands::get_settings,
-            commands::change_settings,
-            commands::show_in_folder,
-            commands::sign_in_to_server,
-            commands::try_server,
-            commands::auth_status,
-            commands::auth_save,
-            commands::auth_remove,
-            commands::provider_sign_in,
-            commands::set_provider_place,
-            commands::provider_models,
-            commands::github_status,
-            commands::github_start,
-            commands::github_finish,
-            commands::github_cancel,
-        ]))
+        ]);
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let window = Arc::new(Window {
+                app: app.handle().clone(),
+                notices: Notices::default(),
+            });
+            let environments = Environments::new(window, BackendOptions::default(), wsl(app));
+            app.manage(AppState(Arc::new(environments)));
+            Ok(())
+        })
+        .invoke_handler(pages::only_for_the_app(move |invoke| {
+            if pages::COMMANDS.contains(&invoke.message.command()) {
+                return of_pages(invoke);
+            }
+            commands::answer(invoke)
+        }))
         .build(tauri::generate_context!())
         .expect("Kestrel Desktop could not be started")
         // However the app ends: its window, its menu, or the computer shutting down.
-        .run(move |_, event| {
-            if let (RunEvent::Exit, Some(backend)) = (event, at_exit.get()) {
-                backend.shutdown();
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.0.shutdown();
+                }
             }
         });
 }

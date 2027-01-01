@@ -1,17 +1,33 @@
 import { Badge, Button, KestrelLogo, KestrelMark } from "@kestrel-code/ui/react";
 import { FolderOpen, KeyRound, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import React from "react";
+import { isWindows } from "../lib/names";
+import { OpenProject } from "./OpenProject";
 
 /** The first thing a new user sees. */
 export function Welcome({
   hasKey,
+  system,
+  onSystem,
+  onOpen,
   onOpenFolder,
   onOpenKeys,
 }: {
+  /** Whether a model is connected in the system that is chosen. */
   hasKey: boolean;
+  /** The Linux that is chosen on Windows. `null` is this computer. */
+  system: string | null;
+  onSystem: (system: string | null) => void;
+  onOpen: (path: string) => void;
   onOpenFolder: () => void;
   onOpenKeys: () => void;
 }) {
+  const connect = !hasKey && (
+    <Button variant="secondary" onClick={onOpenKeys}>
+      <KeyRound size={15} />
+      Connect a model
+    </Button>
+  );
   return (
     <div
       data-tauri-drag-region
@@ -29,18 +45,19 @@ export function Welcome({
           Kestrel reads your code, edits files, and runs tests right on your computer. It asks
           before changing anything—and lets you decline with instructions in one step.
         </p>
-        <div className="flex flex-wrap gap-3 pt-1">
-          <Button variant="primary" onClick={onOpenFolder}>
-            <FolderOpen size={15} />
-            Open a folder
-          </Button>
-          {!hasKey && (
-            <Button variant="secondary" onClick={onOpenKeys}>
-              <KeyRound size={15} />
-              Connect a model
+        {isWindows ? (
+          <OpenProject system={system} onSystem={onSystem} onOpen={onOpen}>
+            {connect}
+          </OpenProject>
+        ) : (
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Button variant="primary" onClick={onOpenFolder}>
+              <FolderOpen size={15} />
+              Open a folder
             </Button>
-          )}
-        </div>
+            {connect}
+          </div>
+        )}
         <div className="mt-2 grid grid-cols-1 gap-3 border-t border-k-border pt-5 text-k-small text-k-muted sm:grid-cols-3">
           <div className="flex items-center gap-2">
             <ShieldCheck size={14} className="shrink-0 text-k-good" />
@@ -63,24 +80,13 @@ export function Welcome({
 /** Over the message box of a session in which nothing was said yet. */
 export function FirstMessage({ project }: { project: string }) {
   return (
-    <div className="k-empty-canvas flex min-h-0 flex-1 flex-col items-center justify-end gap-3 px-6 pb-7 text-center">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-end gap-3 px-6 pb-7 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-k-border bg-k-surface shadow-k-sm">
         <KestrelMark size={28} className="text-k-accent" />
       </div>
       <h2 className="text-k-hero leading-tight font-semibold tracking-[-0.025em] text-balance">
         What should change in {project}?
       </h2>
-      <p className="max-w-[46ch] text-k-ui text-k-muted">
-        Type{" "}
-        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
-          /
-        </kbd>{" "}
-        for commands,{" "}
-        <kbd className="rounded border border-k-border bg-k-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-k-text">
-          @
-        </kbd>{" "}
-        to mention files, or drop screenshots directly below.
-      </p>
     </div>
   );
 }

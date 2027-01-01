@@ -3,10 +3,10 @@
  */
 
 /** Things of which there is one each. */
-export type View = "changes" | "tasks" | "new";
+export type View = "changes" | "files" | "terminal" | "backgrounds" | "new";
 export type Content =
   | { kind: View }
-  | { kind: "file"; path: string }
+  | { kind: "file"; path: string; line?: number; endLine?: number }
   | {
       kind: "page";
       url: string;
@@ -36,8 +36,8 @@ export type PanelAction =
 
 export const EMPTY_PANEL: PanelState = { strips: {}, nextId: 1 };
 
-/** What a project starts with. */
-const FIRST: Strip = { tabs: [{ id: -1, kind: "changes" }], activeId: -1 };
+/** What a project starts with: only the choice of what to open. */
+const FIRST: Strip = { tabs: [{ id: -1, kind: "new" }], activeId: -1 };
 
 export function stripOf(state: PanelState, place: string | null | undefined): Strip {
   return (place && state.strips[place]) || FIRST;
@@ -72,10 +72,18 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
   };
   switch (action.type) {
     case "open": {
-      const { what, instead } = action;
+      const { what } = action;
+      // The first thing takes the place of the choice.
+      const instead = action.instead ?? (state.strips[place] ? undefined : FIRST.activeId);
       const there = strip.tabs.find((tab) => tab.id !== instead && isSame(tab, what));
       if (there) {
-        const tabs = strip.tabs.filter((tab) => tab.id !== instead);
+        const tabs = strip.tabs
+          .filter((tab) => tab.id !== instead)
+          .map((tab) =>
+            tab.id === there.id && tab.kind === "file" && what.kind === "file"
+              ? { ...tab, line: what.line, endLine: what.endLine }
+              : tab,
+          );
         return put({ tabs, activeId: there.id });
       }
       const tab: Tab = { ...what, id: state.nextId };
@@ -109,7 +117,9 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
 
 const NAMES: Record<View, string> = {
   changes: "Changes",
-  tasks: "Tasks",
+  files: "Files",
+  terminal: "Terminal",
+  backgrounds: "Backgrounds",
   new: "New tab",
 };
 

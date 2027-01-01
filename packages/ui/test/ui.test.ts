@@ -7,6 +7,7 @@ import {
   nextThemeMode,
   parseUnifiedDiff,
 } from "../src/core/index.js";
+import { type CardFocus, cardKey } from "../src/core/cardKey.js";
 import { moveByKey, placeMenu } from "../src/core/menu.js";
 
 const diff = (...lines: string[]) => parseUnifiedDiff(lines.join("\n"));
@@ -151,5 +152,28 @@ describe("menus", () => {
     expect([move(2, "Home"), move(2, "End")]).toEqual([0, 4]);
     expect([move(0, "h"), move(3, "H"), move(4, "h"), move(0, "x")]).toEqual([3, 4, 3, null]);
     expect([move(0, "Shift"), moveByKey([], 0, "End")]).toEqual([null, null]);
+  });
+});
+
+describe("the keys of an open card", () => {
+  const keys = ["Enter", "Escape", "ArrowUp", "ArrowDown", "1"];
+  const does = (focus: CardFocus) => keys.map((key) => cardKey(key, focus));
+
+  it("count on its rows, and if nothing has the focus", () => {
+    const all = ["submit", "skip", "previous", "next", 0];
+    expect(does("row")).toEqual(all);
+    expect(does("nowhere")).toEqual(all);
+  });
+
+  it("do nothing while another button, dialog or field has the focus", () => {
+    expect(does("elsewhere")).toEqual([null, null, null, null, null]);
+  });
+
+  it("lead from an empty message box to the card, but answer nothing there", () => {
+    expect(does("empty-message")).toEqual([null, null, "enter-card", "enter-card", null]);
+  });
+
+  it("leave Enter and digits to the field for an own answer", () => {
+    expect(does("own-answer")).toEqual([null, "skip", "previous", "next", null]);
   });
 });

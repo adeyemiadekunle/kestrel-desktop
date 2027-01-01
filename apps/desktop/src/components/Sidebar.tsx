@@ -1,9 +1,6 @@
 import { Button, IconButton, KestrelLogo, KestrelMark } from "@kestrel-code/ui/react";
 import {
   ArrowDownToLine,
-  ChevronsUpDown,
-  FolderOpen,
-  FolderX,
   GitBranch,
   Search,
   Settings,
@@ -12,22 +9,14 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { type DeskState, waitingSessions } from "../lib/desk";
-import { folderName, isMac, MOD, modelName } from "../lib/names";
+import { isMac, MOD, modelName } from "../lib/names";
 import { sessionGroups } from "../lib/sessions";
 import type { UpdaterController } from "../lib/updater";
-import { usePopover } from "../lib/usePopover";
 import { MenuButton, type MenuPlace, type MenuSession } from "./SessionMenu";
-import type { FoundInSession, WorkspaceSummary } from "../types";
+import { type Project, projectName, WorkspaceSwitcher } from "./WorkspaceSwitcher";
+import type { FoundInSession } from "../types";
 
-export interface Project {
-  path: string;
-  /** Missing until its folder was read, or if it is gone. */
-  summary: WorkspaceSummary | null;
-}
-
-export function projectName({ path, summary }: Project): string {
-  return summary?.name ?? folderName(path);
-}
+export { type Project, projectName };
 
 export interface SidebarButtonProps {
   isOpen: boolean;
@@ -72,6 +61,8 @@ export interface SidebarProps {
   menuFor: string | null;
   onMenu: (session: MenuSession, place: MenuPlace | null) => void;
   onOpenSettings: () => void;
+  onOpenFolders?: () => void;
+  linkedFolderCount?: number;
   updater: UpdaterController;
   isAnySessionRunning: boolean;
 }
@@ -129,7 +120,17 @@ export function Sidebar(props: SidebarProps) {
       >
         <KestrelLogo className="pointer-events-none" />
       </div>
-      <ProjectMenu {...props} waiting={waiting} />
+      <WorkspaceSwitcher
+        projects={props.projects}
+        active={props.active}
+        desk={props.desk}
+        waiting={waiting}
+        linkedFolderCount={props.linkedFolderCount}
+        onOpenFolder={props.onOpenFolder}
+        onSelectProject={props.onSelectProject}
+        onForgetProject={props.onForgetProject}
+        onOpenFolders={props.onOpenFolders}
+      />
       {active && (
         <div className="flex gap-1.5 px-3 pt-3 pb-2">
           <div className="relative min-w-0 flex-1">
@@ -143,7 +144,7 @@ export function Sidebar(props: SidebarProps) {
               type="search"
               aria-label="Find a session"
               placeholder="Find a session"
-              className="k-field k-field-quiet min-w-0 border-k-border/70! bg-k-surface/75 pl-7! focus-visible:bg-k-surface"
+              className="k-field k-field-quiet min-w-0 pl-7!"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -159,7 +160,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {active && concurrentHere >= 2 && (
-        <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-k-md border border-k-border bg-k-surface/80 px-2.5 py-2 text-k-small text-k-muted shadow-k-sm">
+        <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-k-md bg-k-text/5 px-3 py-2.5 text-k-small text-k-muted">
           <p>
             {concurrentHere} sessions are running in this folder. Use an isolated worktree to avoid conflicting edits.
           </p>
@@ -174,7 +175,7 @@ export function Sidebar(props: SidebarProps) {
       <div className="k-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            <h3 className="k-group-head pt-4!">
               {group.label}
             </h3>
             {group.rows.map((row) => {
@@ -222,7 +223,7 @@ export function Sidebar(props: SidebarProps) {
         ))}
         {bySaid.length > 0 && (
           <section aria-label="Said in the session">
-            <h3 className="px-[9px] pt-3.5 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase">
+            <h3 className="k-group-head pt-4!">
               Said in the session
             </h3>
             {bySaid.map((session) => (
@@ -248,7 +249,7 @@ export function Sidebar(props: SidebarProps) {
           <p className="px-2 pt-3 text-k-ui text-k-muted">No session has “{query}” in it.</p>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-k-border/70 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-t border-k-border px-3 py-2">
         <Button variant="ghost" size="sm" className="-ml-[2px]" title={`Settings (${MOD},)`} onClick={onOpenSettings}>
           <Settings size={14} />
           Settings
@@ -289,94 +290,5 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
     </nav>
-  );
-}
-
-function ProjectMenu({
-  projects,
-  active,
-  desk,
-  waiting,
-  onOpenFolder,
-  onSelectProject,
-  onForgetProject,
-}: Omit<SidebarProps, "onSearch" | "onOpenSettings" | "menuFor" | "onMenu"> & { waiting: Set<string> }) {
-  const menu = usePopover<HTMLDivElement>();
-  const waitsIn = (path: string) =>
-    [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);
-  if (projects.length === 0) return null;
-  const elsewhere = projects.some((project) => project !== active && waitsIn(project.path));
-  return (
-    <div ref={menu.ref} className="relative px-3">
-      <button type="button" className="k-row pr-[9px]" {...menu.button} title={active?.path}>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-k-read font-semibold">
-            {active ? projectName(active) : "Choose a project"}
-          </span>
-          {active?.summary?.branch && (
-            <span className="flex items-center gap-1 truncate text-k-small text-k-muted">
-              <GitBranch size={11} className="shrink-0 text-k-subtle" />
-              <span className="truncate">{active.summary.branch}</span>
-            </span>
-          )}
-        </span>
-        {elsewhere && (
-          <span className="k-dot" role="img" aria-label="Another project waits for your answer" />
-        )}
-        <ChevronsUpDown size={14} className="shrink-0 text-k-muted" />
-      </button>
-      {menu.isOpen && (
-        <div className="k-popover inset-x-3 top-full mt-1" role="menu" onKeyDown={menu.move}>
-          <div className="k-scroll max-h-72 overflow-y-auto">
-            {projects.map((project) => (
-              <button
-                key={project.path}
-                type="button"
-                role="menuitem"
-                className="k-row"
-                aria-current={project === active}
-                title={project.path}
-                onClick={() => {
-                  menu.close();
-                  onSelectProject(project.path);
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
-                {waitsIn(project.path) && (
-                  <span className="k-dot" role="img" aria-label="Waits for your answer" />
-                )}
-              </button>
-            ))}
-          </div>
-          <hr className="my-1 border-k-border" />
-          <button
-            type="button"
-            role="menuitem"
-            className="k-row"
-            onClick={() => {
-              menu.close();
-              onOpenFolder();
-            }}
-          >
-            <FolderOpen size={14} />
-            Open another folder
-          </button>
-          {active && (
-            <button
-              type="button"
-              role="menuitem"
-              className="k-row"
-              onClick={() => {
-                menu.close();
-                onForgetProject(active.path);
-              }}
-            >
-              <FolderX size={14} />
-              <span className="truncate">Take {projectName(active)} off this list</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
   );
 }

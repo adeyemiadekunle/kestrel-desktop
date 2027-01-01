@@ -3,12 +3,13 @@
 //! A project's own Git settings can name programs that Git starts, even for `git diff`. A project
 //! may come from a stranger, so none of them run here.
 
-use super::types::{HydratedImage, ShownFile};
+use super::types::{DirEntry, HydratedImage, ShownFile};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -100,6 +101,69 @@ fn git(dir: &Path, args: &[&str]) -> Result<Output> {
     }
     let out = git.args(args).output()?;
     Ok(out)
+}
+
+/// Brings what is not committed in one worktree of a repository into another, which is at the same
+/// commit and has no changes. Files that Git ignores stay behind.
+pub fn copy_uncommitted(from: &Path, to: &Path) -> Result<()> {
+    let look = |args: &[&str]| -> Result<Vec<u8>> {
+        let out = git(from, args)?;
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        ensure!(out.status.success(), "{why}");
+        Ok(out.stdout)
+    };
+    let patch = look(&[
+        "diff",
+        "--binary",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--ignore-submodules=dirty",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "HEAD",
+    ])?;
+    if !patch.is_empty() {
+        let mut apply = base(to)
+            .args(cached_filter_disables(to)?)
+            .args(["apply", "--whitespace=nowarn", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = apply.stdin.take().context("Git takes no input")?;
+        // Git reads all of it before it says anything.
+        let sent = input.write_all(&patch);
+        drop(input);
+        let out = apply.wait_with_output()?;
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        ensure!(out.status.success(), "{why}");
+        sent?;
+    }
+    let new = look(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let new = String::from_utf8(new).context("a new file has an unusual name")?;
+    for file in new.split('\0').filter(|file| !file.is_empty()) {
+        let (from, to) = (from.join(file), to.join(file));
+        let kind = std::fs::symlink_metadata(&from)?.file_type();
+        ensure!(kind.is_file(), "{file} is not an ordinary file");
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::copy(&from, &to).with_context(|| format!("{file} could not be copied"))?;
+    }
+    Ok(())
+}
+
+/// Copies a setting of one branch to another, if it is there.
+pub fn copy_branch_setting(dir: &Path, from: &str, to: &str, name: &str) -> Result<()> {
+    let key = |branch: &str| format!("branch.{branch}.{name}");
+    if let Some(value) = git_text(dir, &["config", "--get", &key(from)]) {
+        let out = base(dir)
+            .args(["config", &key(to), value.trim()])
+            .output()?;
+        ensure!(out.status.success(), "Git could not save a setting");
+    }
+    Ok(())
 }
 
 fn git_text(dir: &Path, args: &[&str]) -> Option<String> {
@@ -330,6 +394,66 @@ pub fn find_files(dir: &Path, query: &str, limit: usize) -> Vec<String> {
     found.sort();
     found.truncate(limit);
     found.into_iter().map(|(_, _, file)| file).collect()
+}
+
+/// Lists direct children of `relative` (or the workspace root when empty) for the file explorer.
+pub fn list_directory(dir: &Path, relative: &str) -> Result<Vec<DirEntry>> {
+    let root = kestrel::paths::PathExt::canonical(dir)
+        .with_context(|| format!("{} is not there any more", dir.display()))?;
+    let trimmed = relative.trim().trim_start_matches(['/', '\\']);
+    let raw_target = if trimmed.is_empty() {
+        root.clone()
+    } else {
+        root.join(trimmed)
+    };
+    let target = kestrel::paths::PathExt::canonical(raw_target.as_path())
+        .with_context(|| format!("{relative} is not there any more"))?;
+    ensure!(
+        target.starts_with(&root),
+        "{relative} is not in the folder of this project"
+    );
+    ensure!(target.is_dir(), "{relative} is not a folder");
+
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&target)
+        .with_context(|| format!("{} cannot be read", target.display()))?
+    {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".git" {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let entry_path = entry.path();
+        // Follow symlinks only if they stay inside the project root.
+        let is_dir = if kind.is_symlink() {
+            let Ok(linked) = kestrel::paths::PathExt::canonical(entry_path.as_path()) else {
+                continue;
+            };
+            if !linked.starts_with(&root) {
+                continue;
+            }
+            linked.is_dir()
+        } else {
+            kind.is_dir()
+        };
+        let Ok(rel) = entry_path.strip_prefix(&root) else {
+            continue;
+        };
+        let path = rel.to_string_lossy().replace('\\', "/");
+        entries.push(DirEntry { name, path, is_dir });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
 }
 
 /// The largest file that is shown.
@@ -625,5 +749,33 @@ mod tests {
         }
         let found = find_files(dir.path(), "app", 9);
         assert_eq!(found, ["main/app.rs", "docs/my-app.md", "app/main.rs"]);
+    }
+
+    #[test]
+    fn lists_directories_first_and_stays_inside_workspace() {
+        let outer = tempfile::tempdir().unwrap();
+        let dir = outer.path().join("project");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("README.md"), "hi").unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "").unwrap();
+
+        let root = list_directory(&dir, "").unwrap();
+        let names: Vec<_> = root.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+        assert_eq!(
+            names,
+            [
+                ("docs", true),
+                ("src", true),
+                ("Cargo.toml", false),
+                ("README.md", false),
+            ]
+        );
+        let nested = list_directory(&dir, "src").unwrap();
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0].path, "src/main.rs");
+        assert!(list_directory(&dir, "..").is_err());
     }
 }

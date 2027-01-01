@@ -11,9 +11,12 @@ import {
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChatView, type Own } from "./components/ChatView";
+import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { GoBackDialog } from "./components/GoBackDialog";
-import { DeleteDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
+import { MarkdownView } from "./components/MarkdownView";
+import { OpenProjectDialog } from "./components/OpenProject";
+import { DeleteDialog, DiscardDialog, FoldersDialog, MoveDialog, RenameDialog } from "./components/SessionDialogs";
 import { SessionHeader } from "./components/SessionHeader";
 import {
   type MenuPlace,
@@ -22,21 +25,28 @@ import {
   SessionMenu,
 } from "./components/SessionMenu";
 import { SidePanel } from "./components/SidePanel";
+import type { SelectedBackground } from "./components/Inspector";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { type Project, projectName, Sidebar, SidebarButton } from "./components/Sidebar";
+import { type ToastItem, ToastStack } from "./components/ToastStack";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
-import { type Draft, EMPTY_DRAFT, waitingSessions } from "./lib/desk";
+import { type Draft, EMPTY_DRAFT, resend, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
-import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac } from "./lib/names";
+import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isWindows } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
+import { rootOf, systemOf } from "./lib/places";
 import { loadProjects, saveProjects } from "./lib/projects";
+import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
+import { shortcutOf } from "./lib/shortcuts";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
-import { api, openPage, pickExportFile, pickFolder } from "./lib/tauri";
+import { api, openPage, pickExportFile, pickFolder, subscribeTerminal } from "./lib/tauri";
+import { reduceTerminals, reduceTerminalTabs, terminalTabsOf } from "./lib/terminal";
 import { useUpdater } from "./lib/updater";
 import { useDesk } from "./lib/useDesk";
+import { isTauriRuntime } from "./lib/webPreview";
 import type {
   BackgroundTask,
   InspectorSnapshot,
@@ -47,12 +57,18 @@ import type {
 
 type Overlay =
   | { kind: "model" }
+  | { kind: "palette" }
+  | { kind: "discard" }
+  | { kind: "open" }
   | { kind: "settings"; section: SettingsSection }
   | { kind: "goBack"; item: Own; number: number }
   | { kind: "rename" | "move" | "delete" | "folders"; session: MenuSession }
   | null;
 
 const NO_TASKS: BackgroundTask[] = [];
+
+/** Where a folder dialog starts for a session in a Linux, as its folders are not on this computer. */
+const startOf = (path: string | null) => (path && systemOf(path) ? path : undefined);
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
@@ -66,8 +82,39 @@ export function App() {
   const [inspector, setInspector] = useState<{ id: string; data: InspectorSnapshot } | null>(null);
   const [background, setBackground] = useState<{ id: string; tasks: BackgroundTask[] } | null>(null);
   const [panel, changePanel] = useReducer(reducePanel, EMPTY_PANEL);
+  const [selectedBackground, setSelectedBackground] = useState<SelectedBackground>(null);
+  const [terminals, dispatchTerminal] = useReducer(reduceTerminals, {});
+  const [terminalTabs, dispatchTerminalTabs] = useReducer(reduceTerminalTabs, {});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((list) => list.filter((t) => t.id !== id));
+  }, []);
+  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
+    const id = ++toastSeq.current;
+    setToasts((list) => [...list.slice(-2), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((list) => list.filter((t) => t.id !== id));
+    }, 6000);
+  }, []);
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void subscribeTerminal(
+      (event) => dispatchTerminal({ type: "output", event }),
+      (event) => dispatchTerminal({ type: "exit", event }),
+    ).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia("(max-width: 1119px)").matches);
-  const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia("(max-width: 1119px)").matches);
+  /** Closed until the user opens it, or something in it. */
+  const [panelOpen, setPanelOpen] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 1119px)");
     const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
@@ -100,10 +147,18 @@ export function App() {
   const activeId = state.activeId;
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
+  const activeSystem = systemOf(activePath);
+  /** The Linux that a new user chose before there is a project. */
+  const [firstSystem, setFirstSystem] = useState<string | null>(null);
+  /** A folder in the system whose keys and sign-ins are used. */
+  const keysAt = activePath ?? (firstSystem && rootOf(firstSystem));
   const project = projects.find((p) => p.path === activePath) ?? null;
   const snapshot = view?.snapshot ?? null;
 
-  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    applyTheme(theme);
+    void api.setWindowTheme(theme === "system" ? null : theme).catch(() => {});
+  }, [theme]);
   useEffect(() => {
     // The one in use comes first, so that the app opens with it the next time.
     const paths = projects.map((p) => p.path);
@@ -152,25 +207,62 @@ export function App() {
   );
 
   const [otherModels, setOtherModels] = useState<Record<string, ModelCatalogItem[]>>({});
+  const autoSelecting = useRef<string | null>(null);
+  const modelsRead = useRef(0);
   const readModels = useCallback(async () => {
-    const [auth, list] = await Promise.all([api.authStatus(), api.listModels(activeId)]);
+    const mine = ++modelsRead.current;
+    // The providers are asked for their models, and one can take some seconds to answer.
+    const list = api.listModels(activeId, keysAt);
+    list.catch(() => {});
+    const auth = await api.authStatus(keysAt);
+    if (mine !== modelsRead.current) return;
     setProviders(auth);
-    setModels(list);
+    const found = await list;
+    if (mine !== modelsRead.current) return;
+    setModels(found);
     setOtherModels({});
-  }, [activeId]);
+    // After a turn too, as ChatGPT only says then that an account does not have a model.
+  }, [activeId, keysAt, snapshot?.needsModel, snapshot?.running]);
   useEffect(() => {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
   }, [readModels, dispatch]);
+
+  // The user can have answered since whether a saved key may be read.
+  const isInSettings = overlay?.kind === "settings";
+  useEffect(() => {
+    if (isInSettings) api.authStatus(keysAt).then(setProviders, () => {});
+  }, [isInSettings, keysAt]);
+
+  // Kestrel chooses a model when a provider is connected. This is for a key that came otherwise,
+  // such as from the `.env` file of the project.
+  useEffect(() => {
+    if (!activeId || !snapshot?.needsModel || snapshot.running) {
+      autoSelecting.current = null;
+      return;
+    }
+    const auto = defaultModelFor(models);
+    if (!auto) return;
+    const key = `${activeId}:${auto.choice}`;
+    if (autoSelecting.current === key) return;
+    autoSelecting.current = key;
+    void api.switchModel(activeId, auto.choice).then(
+      (next) => dispatch({ type: "snapshot", snapshot: next }),
+      () => {
+        if (autoSelecting.current === key) autoSelecting.current = null;
+      },
+    );
+  }, [activeId, snapshot?.needsModel, snapshot?.running, models, dispatch]);
 
   // Only once the user looks for a model, as each provider is asked with the key of the user.
   const isChoosing = overlay?.kind === "model";
   useEffect(() => {
     if (!isChoosing) return;
     let isLate = false;
-    for (const { provider, hasCredentials } of providers) {
-      if (!hasCredentials) continue;
+    for (const { provider, hasCredentials, keyProblem } of providers) {
+      // The system would ask for a key again that the user did not let it hand over.
+      if (!hasCredentials || keyProblem) continue;
       // Without an answer, there are still those that Kestrel knows.
-      api.providerModels(provider).then(
+      api.providerModels(provider, keysAt).then(
         (list) => !isLate && setOtherModels((all) => ({ ...all, [provider]: list })),
         () => {},
       );
@@ -178,13 +270,15 @@ export function App() {
     return () => {
       isLate = true;
     };
-  }, [isChoosing, providers]);
+  }, [isChoosing, providers, keysAt]);
 
   start.current = () => {
     if (projects.length === 0) return;
     void newSession(projects[0].path);
     // A folder that is gone, such as on a drive that is not connected, stays on the list.
-    for (const other of projects.slice(1)) readProject(other.path).catch(() => {});
+    // A Linux only starts for a project that is opened.
+    const others = projects.slice(1).filter((other) => !systemOf(other.path));
+    for (const other of others) readProject(other.path).catch(() => {});
   };
 
   const place = snapshot?.workspace;
@@ -194,6 +288,14 @@ export function App() {
     changePanel({ type: "open", place, what });
     setPanelOpen(true);
   };
+  const openFileInPanel = useCallback(
+    (path: string, line?: number, endLine?: number) => {
+      if (!place) return;
+      changePanel({ type: "open", place, what: { kind: "file", path, line, endLine } });
+      setPanelOpen(true);
+    },
+    [place],
+  );
   const onPanel = (action: PanelAction) => {
     if (action.type === "close" && strip.tabs.length === 1) setPanelOpen(false);
     changePanel(action);
@@ -201,6 +303,7 @@ export function App() {
   usePages(panel, changePanel, (text) => dispatch({ type: "failed", text }));
 
   const openFolder = async () => {
+    if (isWindows && isTauriRuntime()) return setOverlay({ kind: "open" });
     const path = await attempt(pickFolder());
     if (path) void newSession(path);
   };
@@ -220,10 +323,11 @@ export function App() {
   // Shortcuts that work wherever the focus is.
   const shortcuts = useRef<Record<string, () => void>>({});
   shortcuts.current = {
-    k: () => view && setOverlay((now) => (now?.kind === "model" ? null : { kind: "model" })),
+    k: () => setOverlay((now) => (now?.kind === "palette" ? null : { kind: "palette" })),
     n: () => activePath && void newSession(activePath),
     o: () => void openFolder(),
     t: () => openInPanel({ kind: "new" }),
+    "`": () => openInPanel({ kind: "terminal" }),
     b: () => projects.length > 0 && showSidebar(!sidebarOpen),
     ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
   };
@@ -239,8 +343,7 @@ export function App() {
         setPanelOpen(false);
         return;
       }
-      if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const act = shortcuts.current[e.key.toLowerCase()];
+      const act = shortcuts.current[shortcutOf(e) ?? ""];
       if (!act) return;
       e.preventDefault();
       act();
@@ -288,7 +391,9 @@ export function App() {
 
   // Commands in the background. They end by themselves, so they are looked at now and then.
   const tasks = background?.id === activeId ? background.tasks : NO_TASKS;
-  const runningTasks = tasks.filter((task) => task.state === "running").length;
+  const runningHelpers =
+    view?.items.filter((item) => item.kind === "helper" && !item.done).length ?? 0;
+  const runningTasks = tasks.filter((task) => task.state === "running").length + runningHelpers;
   const isBusy = running || runningTasks > 0;
   useEffect(() => {
     if (!activeId) return;
@@ -310,6 +415,61 @@ export function App() {
     const tasks = await attempt(api.stopTask(activeId, id));
     if (tasks) setBackground({ id: activeId, tasks });
   };
+
+  // Notify with a quiet toast when a background task or sub-agent completes.
+  const prevTaskStates = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const next = new Map<string, string>();
+    for (const task of tasks) {
+      const key = `${activeId}:${task.id}`;
+      const was = prevTaskStates.current.get(key);
+      next.set(key, task.state);
+      if (was === "running" && task.state !== "running") {
+        const label = task.label ?? task.command;
+        const ok = task.exitCode === 0 || task.exitCode === null;
+        pushToast({
+          tone: ok ? "good" : "bad",
+          text: `${label} ${task.state === "stopped" ? "stopped" : ok ? "finished" : `exited (${task.exitCode})`}`,
+          actionLabel: "View",
+          onAction: () => {
+            setSelectedBackground({ kind: "task", id: task.id });
+            openInPanel({ kind: "backgrounds" });
+          },
+        });
+      }
+    }
+    prevTaskStates.current = next;
+  }, [tasks, activeId, pushToast]);
+
+  const prevHelperDone = useRef<Map<string, boolean>>(new Map());
+  useEffect(() => {
+    const next = new Map<string, boolean>();
+    for (const [sid, session] of Object.entries(state.sessions)) {
+      for (const item of session.items) {
+        if (item.kind !== "helper") continue;
+        const key = `${sid}:${item.helperId}`;
+        const wasDone = prevHelperDone.current.get(key);
+        next.set(key, item.done);
+        if (wasDone === false && item.done) {
+          const isOther = sid !== activeId;
+          pushToast({
+            tone: item.failed ? "bad" : "good",
+            text: `${item.role || "Sub-agent"} ${item.failed ? "failed" : "finished"}`,
+            actionLabel: isOther ? "Open" : "View",
+            onAction: () => {
+              if (isOther) {
+                const ws = session.snapshot.historyRoot ?? session.snapshot.workspace;
+                void show(ws, (p) => api.openSession(p, sid));
+              }
+              setSelectedBackground({ kind: "helper", id: item.helperId });
+              openInPanel({ kind: "backgrounds" });
+            },
+          });
+        }
+      }
+    }
+    prevHelperDone.current = next;
+  }, [state.sessions, activeId, pushToast, show]);
 
   // Titles and new sessions, once a turn is over, in whichever session.
   const runningNow = Object.values(state.sessions)
@@ -334,7 +494,7 @@ export function App() {
     (query: string) => (place ? api.listFiles(place, query) : Promise.resolve([])),
     [place],
   );
-  const loadUsage = useCallback(() => api.getUsageReport(30), []);
+  const loadUsage = useCallback(() => api.getUsageReport(30, keysAt), [keysAt]);
 
   const setDraft = (draft: Draft | ((prev: Draft) => Draft)) => {
     if (!activeId) return;
@@ -370,6 +530,17 @@ export function App() {
     });
     void readInspector(activeId);
   };
+  const undoFile = async (filePath: string) => {
+    if (!activeId) return;
+    const undone = await attempt(api.undoFile(activeId, filePath));
+    if (!undone) return;
+    const shortName = filePath.split(/[\\/]/).pop() ?? filePath;
+    pushToast({
+      tone: undone.files.length > 0 ? "good" : "info",
+      text: undone.files.length > 0 ? `Reverted ${shortName}` : `Nothing to revert for ${shortName}`,
+    });
+    void readInspector(activeId);
+  };
   const items = view?.items;
   const askToGoBack = useCallback(
     async (item: Own) => {
@@ -382,6 +553,58 @@ export function App() {
     },
     [activeId, items, attempt, dispatch],
   );
+  const editAndResend = useCallback(
+    async (item: Own, nextText: string) => {
+      if (!activeId || !items || !snapshot) return;
+      const earlier = await attempt(api.earlierMessages(activeId));
+      const number = earlier ? messageNumber(items, item.id, earlier) : null;
+      const goBack = async () => {
+        if (!number) return true;
+        const back = await attempt(api.goBack(activeId, number, item.text, true));
+        if (!back) return false;
+        dispatch({
+          type: "wentBack",
+          opened: back.opened,
+          message: EMPTY_DRAFT,
+          note: "",
+        });
+        readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
+        return true;
+      };
+      const send = () => attempt(api.sendMessage(activeId, nextText, item.images, false));
+      await resend(activeId, { text: nextText, images: item.images }, { goBack, send }, dispatch);
+      void readInspector(activeId);
+    },
+    [activeId, items, snapshot, attempt, dispatch, readInspector, readProject],
+  );
+  const exportActiveSession = useCallback(async () => {
+    if (!view || !activeId) return;
+    const title = titleOf(view);
+    if (!isTauriRuntime()) {
+      const md = [
+        `# ${title}`,
+        "",
+        ...view.items.flatMap((it) => {
+          if (it.kind === "user") return [`## You`, "", it.text, ""];
+          if (it.kind === "text") return [`## Kestrel`, "", it.text, ""];
+          return [];
+        }),
+      ].join("\n");
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${title.replace(/[^\w-]+/g, "-").slice(0, 50) || "session"}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({ tone: "good", text: "Exported session to Markdown" });
+      return;
+    }
+    const file = await attempt(pickExportFile(title));
+    if (!file) return;
+    const ok = await attempt(api.exportSession(activeId, file).then(() => true));
+    if (ok) pushToast({ tone: "good", text: "Exported session to Markdown" });
+  }, [view, activeId, attempt, pushToast]);
   const goBack = async (item: Own, number: number, keepFiles: boolean) => {
     setOverlay(null);
     if (!activeId || !snapshot) return;
@@ -398,6 +621,23 @@ export function App() {
     void readInspector(activeId);
     // The copy is new on the list.
     readProject(snapshot.historyRoot ?? snapshot.workspace).catch(() => {});
+  };
+  const editQueued = async (id: number) => {
+    if (!snapshot) return;
+    const { sessionId } = snapshot;
+    const message = await attempt(api.unqueueMessage(sessionId, id));
+    // It may have started a turn meanwhile.
+    if (message) dispatch({ type: "returned", sessionId, messages: [message] });
+  };
+  const sendQueuedNow = async (id: number) => {
+    if (!snapshot) return;
+    const { sessionId } = snapshot;
+    const message = await attempt(api.unqueueMessage(sessionId, id));
+    if (!message) return;
+    const { text, images } = message;
+    const delivery = await attempt(api.sendMessage(sessionId, text, images, true));
+    if (delivery) dispatch({ type: "delivered", sessionId, text, delivery });
+    else dispatch({ type: "returned", sessionId, messages: [message] });
   };
   const mergeWorktree = async () => {
     if (!activeId || !snapshot) return;
@@ -417,6 +657,7 @@ export function App() {
     readProject(root).catch(() => {});
   };
   const discardWorktree = async () => {
+    setOverlay(null);
     if (!activeId || !snapshot) return;
     const root = snapshot.historyRoot ?? snapshot.workspace;
     const ok = await attempt(api.removeWorktree(activeId));
@@ -496,7 +737,7 @@ export function App() {
     else readProject(to).catch(() => {});
   };
   const addFolder = async ({ id }: MenuSession, forProject: boolean) => {
-    const folder = await attempt(pickFolder("Add a folder"));
+    const folder = await attempt(pickFolder("Add a folder", startOf(activePath)));
     if (folder) await change(api.addFolder(id, folder, forProject));
   };
   const trust = async () => {
@@ -506,11 +747,11 @@ export function App() {
     void readInspector(activeId);
   };
   const answerApproval = (requestId: number, choice: ApprovalChoice, note?: string) => {
-    dispatch({ type: "answered", requestId });
+    dispatch({ type: "answered", requestId, at: Date.now() });
     void attempt(api.answerApproval(requestId, choice, note));
   };
   const answerQuestion = (requestId: number, answer: string | null) => {
-    dispatch({ type: "answered", requestId });
+    dispatch({ type: "answered", requestId, at: Date.now() });
     void attempt(api.answerQuestion(requestId, answer));
   };
 
@@ -535,7 +776,7 @@ export function App() {
       case "diff":
         return openInPanel({ kind: "changes" });
       case "tasks":
-        return openInPanel({ kind: "tasks" });
+        return openInPanel({ kind: "backgrounds" });
       case "undo":
         return undo();
       case "redo": {
@@ -682,6 +923,10 @@ export function App() {
           onOpenSettings={() =>
             setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
           }
+          onOpenFolders={
+            view ? () => setOverlay({ kind: "folders", session: menuSession(view) }) : undefined
+          }
+          linkedFolderCount={snapshot?.folders.length ?? 0}
           updater={updater}
           isAnySessionRunning={anyRunning || runningTasks > 0}
         />
@@ -689,6 +934,9 @@ export function App() {
       {projects.length === 0 && (
         <Welcome
           hasKey={providers.some((p) => p.hasCredentials)}
+          system={firstSystem}
+          onSystem={setFirstSystem}
+          onOpen={(path) => void newSession(path)}
           onOpenFolder={() => void openFolder()}
           onOpenKeys={openModels}
         />
@@ -707,12 +955,14 @@ export function App() {
               onMenu={(place) =>
                 setMenu(place && view && { from: "header", place, session: menuSession(view) })
               }
+              onOpenPalette={() => setOverlay({ kind: "palette" })}
+              onExport={() => void exportActiveSession()}
               onMergeWorktree={() => void mergeWorktree()}
-              onDiscardWorktree={() => void discardWorktree()}
+              onDiscardWorktree={() => setOverlay({ kind: "discard" })}
             />
             {!view && !openError && isOpening && (
               <div className="flex flex-1 items-center justify-center">
-                <Working>Starting session…</Working>
+                <Working>{activeSystem ? `Starting in ${activeSystem}…` : "Starting session…"}</Working>
               </div>
             )}
             {openError && project && (
@@ -736,9 +986,20 @@ export function App() {
                   <ChatView
                     key={activeId}
                     view={view}
+                    isAsking={Boolean(approval || question)}
                     onOpenKeys={openModels}
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
+                    onEditAndResend={(item, nextText) => void editAndResend(item, nextText)}
+                    onOpenHelper={(helperId) => {
+                      setSelectedBackground({ kind: "helper", id: helperId });
+                      openInPanel({ kind: "backgrounds" });
+                    }}
+                    onOpenFile={openFileInPanel}
+                    onOpenDiff={() => openInPanel({ kind: "changes" })}
+                    canUndo={Boolean(details?.canUndo)}
+                    onUndo={() => void undo()}
+                    onUndoFile={(path) => void undoFile(path)}
                   />
                 )}
                 <div className="k-scroll flex max-h-[55%] shrink-0 flex-col gap-2 overflow-y-auto px-6 pb-2 empty:hidden *:mx-auto *:w-full *:max-w-[740px]" aria-live="polite">
@@ -772,6 +1033,9 @@ export function App() {
                       options={question.options}
                       server={question.server ?? undefined}
                       url={question.url ?? undefined}
+                      renderText={(text) => (
+                        <MarkdownView text={text} onOpenFile={openFileInPanel} />
+                      )}
                       onOpenPage={(url) => void attempt(openPage(url))}
                       onAnswer={(answer) => answerQuestion(question.requestId, answer)}
                     />
@@ -782,6 +1046,7 @@ export function App() {
                   view={view}
                   draft={state.drafts[snapshot.sessionId] ?? EMPTY_DRAFT}
                   commands={commands}
+                  isNew={Boolean(isNew)}
                   onCommand={(command) => void carryOut(command)}
                   cannotSee={model?.supportsVision === false}
                   onDraft={setDraft}
@@ -790,6 +1055,8 @@ export function App() {
                   onLookupFiles={lookupFiles}
                   onSend={(steer) => void send(steer)}
                   onUnqueue={(id) => void attempt(api.unqueueMessage(snapshot.sessionId, id))}
+                  onSendQueuedNow={(msg) => void sendQueuedNow(msg.id)}
+                  onEditQueued={(msg) => void editQueued(msg.id)}
                   onStop={() => void attempt(api.stopTurn(snapshot.sessionId))}
                   onModeChange={(mode) => void change(api.setPermissionMode(snapshot.sessionId, mode))}
                   onThinkingChange={(level) =>
@@ -805,7 +1072,7 @@ export function App() {
                   onCompact={() => void attempt(api.compactSession(snapshot.sessionId))}
                   onLoadUsage={loadUsage}
                   runningTasks={runningTasks}
-                  onShowTasks={() => openInPanel({ kind: "tasks" })}
+                  onShowTasks={() => openInPanel({ kind: "backgrounds" })}
                   onProblem={(text) => dispatch({ type: "failed", text })}
                 />
                 {isNew && (
@@ -818,11 +1085,12 @@ export function App() {
               </>
             )}
           </div>
+          <ToastStack toasts={toasts} onDismiss={dismissToast} />
           {panelOpen && view && snapshot && (
             <>
               {isNarrow && (
                 <div
-                  className="fixed inset-0 z-10 bg-black/35"
+                  className="absolute inset-0 z-10 bg-black/50"
                   aria-hidden="true"
                   onClick={() => setPanelOpen(false)}
                 />
@@ -830,6 +1098,12 @@ export function App() {
               <SidePanel
                 strip={strip}
                 onPanel={onPanel}
+                terminals={terminals}
+                terminalTabs={terminalTabsOf(terminalTabs, snapshot.workspace)}
+                onTerminalTabs={dispatchTerminalTabs}
+                onTerminal={dispatchTerminal}
+                selectedBackground={selectedBackground}
+                onSelectBackground={setSelectedBackground}
                 isCovered={overlay !== null || (state.failures.length > 0 && isNarrow)}
                 onClose={isNarrow ? () => setPanelOpen(false) : undefined}
                 onLookupFiles={lookupFiles}
@@ -838,6 +1112,7 @@ export function App() {
                 data={details}
                 tasks={tasks}
                 onUndo={() => void undo()}
+                onUndoFile={(path) => void undoFile(path)}
                 onStopTask={(id) => void stopTask(id)}
               />
             </>
@@ -851,6 +1126,8 @@ export function App() {
           section={overlay.section}
           onSection={(section) => setOverlay({ kind: "settings", section })}
           workspace={openError ? null : activePath}
+          keysAt={keysAt}
+          projects={projects}
           projectName={project ? projectName(project) : ""}
           theme={theme}
           onTheme={setTheme}
@@ -891,12 +1168,32 @@ export function App() {
           onClose={() => setOverlay(null)}
         />
       )}
+      {overlay?.kind === "open" && (
+        <OpenProjectDialog
+          initial={activeSystem}
+          onOpen={(path) => {
+            setOverlay(null);
+            void newSession(path);
+          }}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "discard" && (
+        <DiscardDialog
+          branch={snapshot?.worktreeBranch ?? null}
+          onDiscard={() => void discardWorktree()}
+          onClose={() => setOverlay(null)}
+        />
+      )}
       {overlay?.kind === "move" && (
         <MoveDialog
-          projects={projects.filter((other) => other.path !== activePath)}
+          projects={projects.filter(
+            (other) =>
+              other.path !== activePath && systemOf(other.path) === systemOf(activePath),
+          )}
           onMove={(path) => void move(overlay.session, path)}
           onChooseFolder={() =>
-            void attempt(pickFolder("Move to project")).then((path) => move(overlay.session, path))
+            void attempt(pickFolder("Move to project", startOf(activePath))).then((path) => move(overlay.session, path))
           }
           onClose={() => setOverlay(null)}
         />
@@ -913,6 +1210,37 @@ export function App() {
       {overlay?.kind === "goBack" && (
         <GoBackDialog
           onGoBack={(keepFiles) => void goBack(overlay.item, overlay.number, keepFiles)}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+      {overlay?.kind === "palette" && (
+        <CommandPalette
+          hasSession={Boolean(view && snapshot)}
+          hasWorkspace={Boolean(activePath)}
+          sessions={project?.summary?.sessions ?? []}
+          activeSessionId={activeId}
+          projects={projects}
+          activePath={activePath}
+          onLookupFiles={lookupFiles}
+          onSwitchModel={() => setOverlay({ kind: "model" })}
+          onNewSession={() => activePath && void newSession(activePath)}
+          onNewWorktreeSession={() => activePath && void newWorktreeSession(activePath)}
+          onOpenFolder={() => void openFolder()}
+          onOpenSession={(id) =>
+            activePath && void show(activePath, (path) => api.openSession(path, id))
+          }
+          onSelectProject={(path) => void newSession(path)}
+          onOpenFile={(filePath) => openFileInPanel(filePath)}
+          onOpenPanel={(kind) => openInPanel({ kind })}
+          onExport={view && view.items.length > 0 ? () => void exportActiveSession() : undefined}
+          onCompact={
+            snapshot && snapshot.turnsCompleted > 0
+              ? () => void attempt(api.compactSession(snapshot.sessionId))
+              : undefined
+          }
+          onOpenSettings={() =>
+            setOverlay({ kind: "settings", section: activePath ? "general" : "models" })
+          }
           onClose={() => setOverlay(null)}
         />
       )}

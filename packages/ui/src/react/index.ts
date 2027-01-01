@@ -1,6 +1,7 @@
 export * from "./ApprovalCard.js";
 export * from "./Badge.js";
 export * from "./Button.js";
+export * from "./ChoicePromptCard.js";
 export * from "./ContextMeter.js";
 export * from "./Dialog.js";
 export * from "./DiffView.js";

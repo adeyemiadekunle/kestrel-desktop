@@ -133,6 +133,16 @@ pub struct HydratedTool {
     pub status: String,
 }
 
+/// An entry in a project directory, for the file explorer tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntry {
+    pub name: String,
+    /// Path relative to the workspace root, always using `/` separators.
+    pub path: String,
+    pub is_dir: bool,
+}
+
 /// A file of the project, as it can be shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -269,9 +279,22 @@ pub struct ProviderAuthStatus {
     pub has_credentials: bool,
     /// Where the key or the sign-in comes from.
     pub source: Option<String>,
-    /// Whether it is a key that Kestrel saved, and can remove.
-    pub is_saved: bool,
+    /// What Kestrel saved, and can remove. For OpenAI, this can be a key and a sign-in.
+    pub saved: Vec<SavedAccess>,
+    /// Why the key could not be read when it was last needed.
+    pub key_problem: Option<String>,
     pub place: Option<ProviderPlace>,
+}
+
+/// A key or a sign-in that Kestrel saved.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccess {
+    /// `chatgpt` for that sign-in, or else the provider that the key is for.
+    pub name: String,
+    pub location: String,
+    /// Not if another one is used, or a key from the environment.
+    pub is_used: bool,
 }
 
 /// Where the user's models are, such as in which region.

@@ -1,27 +1,54 @@
 import { FilePath } from "@kestrel-code/ui/react";
-import { FileDiff, FileText, Globe, type LucideIcon, Search, SquareTerminal } from "lucide-react";
+import {
+  FileDiff,
+  FileText,
+  FolderTree,
+  Globe,
+  Layers,
+  type LucideIcon,
+  Search,
+  Terminal,
+} from "lucide-react";
 import React, { useEffect, useState } from "react";
+import type { HelperItem } from "../lib/desk";
 import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
+import { TERMINAL_KEYS } from "../lib/shortcuts";
+import type { BackgroundTask } from "../types";
 
 export interface NewTabProps {
   /** Pages that commands in the background say they serve. */
   served: string[];
+  helpers: HelperItem[];
+  tasks: BackgroundTask[];
   onLookupFiles: (query: string) => Promise<string[]>;
   onOpen: (what: Content) => void;
+  /** Whether the user asked for this tab. Otherwise they may be writing a message. */
+  takesFocus: boolean;
 }
 
 interface Choice {
   label: string;
   icon: LucideIcon;
   what: Content;
+  /** At the end of its line: the shortcut, or how much of it there is. */
+  note?: string;
 }
 
 const VIEWS: Choice[] = [
   { label: "Changes", icon: FileDiff, what: { kind: "changes" } },
-  { label: "Tasks", icon: SquareTerminal, what: { kind: "tasks" } },
+  { label: "Files", icon: FolderTree, what: { kind: "files" } },
+  { label: "Terminal", icon: Terminal, what: { kind: "terminal" }, note: TERMINAL_KEYS },
+  { label: "Backgrounds", icon: Layers, what: { kind: "backgrounds" } },
 ];
 
-export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
+export function NewTab({
+  served,
+  helpers,
+  tasks,
+  onLookupFiles,
+  onOpen,
+  takesFocus,
+}: NewTabProps) {
   const [typed, setTyped] = useState("");
   const [files, setFiles] = useState<string[]>([]);
   const [chosen, setChosen] = useState(0);
@@ -49,11 +76,17 @@ export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
     icon: FileText,
     what: { kind: "file", path },
   }));
-  const views = VIEWS.filter((view) => view.label.toLowerCase().startsWith(query.toLowerCase()));
+  const running =
+    helpers.filter((helper) => !helper.done).length +
+    tasks.filter((task) => task.state === "running").length;
+  const all = VIEWS.map((view) =>
+    view.what.kind === "backgrounds" && running > 0 ? { ...view, note: `${running} running` } : view,
+  );
+  const views = all.filter((view) => view.label.toLowerCase().startsWith(query.toLowerCase()));
   // `main.rs` is a file, and could be an address too.
   const isSure = address !== null && (isLocal(address) || /^https?:/i.test(query));
   const choices = !query
-    ? [...served.map(page), ...VIEWS]
+    ? [...served.map(page), ...all]
     : [
         ...(address && isSure ? [page(address)] : []),
         ...views,
@@ -72,13 +105,13 @@ export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
             className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-k-subtle"
           />
           <input
-            autoFocus
+            autoFocus={takesFocus}
             role="combobox"
-            aria-label="Find a file or enter an address"
+            aria-label="Search or enter a URL"
             aria-expanded={choices.length > 0}
             aria-controls="new-tab-choices"
             aria-activedescendant={choices.length > 0 ? `new-tab-${at}` : undefined}
-            placeholder="Find a file or enter an address"
+            placeholder="Search or enter a URL"
             className="k-field k-field-quiet min-h-[28px]! py-[3px]! pl-7!"
             spellCheck={false}
             value={typed}
@@ -96,47 +129,46 @@ export function NewTab({ served, onLookupFiles, onOpen }: NewTabProps) {
           />
         </div>
       </div>
+
       {choices.length > 0 ? (
-        <div
-          id="new-tab-choices"
-          role="listbox"
-          aria-label="What to open"
-          className="k-scroll min-h-0 flex-1 overflow-y-auto p-2"
-        >
-          {choices.map(({ label, icon: Icon, what }, index) => (
-            <React.Fragment key={`${what.kind} ${label}`}>
-              {!query && served.length > 0 && index === 0 && (
-                <p
-                  role="presentation"
-                  className="px-[9px] pt-1 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
-                >
-                  Running servers
-                </p>
-              )}
-              {!query && served.length > 0 && index === served.length && (
-                <p
-                  role="presentation"
-                  className="px-[9px] pt-3 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
-                >
-                  Views
-                </p>
-              )}
-              <div
-                id={`new-tab-${index}`}
-                role="option"
-                aria-selected={index === at}
-                className="k-row"
-                onClick={() => onOpen(what)}
-              >
-                <Icon size={14} className="shrink-0 text-k-muted" />
-                {what.kind === "file" ? (
-                  <FilePath path={what.path} />
-                ) : (
-                  <span className="truncate">{label}</span>
+        <div className="k-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+          {/* What was found is a list. The views alone are in the middle, a little above it. */}
+          <div
+            id="new-tab-choices"
+            role="listbox"
+            aria-label="What to open"
+            className={query ? "" : "mx-auto my-auto w-full max-w-[300px] pb-[12vh]"}
+          >
+            {choices.map(({ label, icon: Icon, what, note }, index) => (
+              <React.Fragment key={`${what.kind} ${label}`}>
+                {!query && served.length > 0 && index === 0 && (
+                  <p role="presentation" className="k-group-head">
+                    Running servers
+                  </p>
                 )}
-              </div>
-            </React.Fragment>
-          ))}
+                {!query && served.length > 0 && index === served.length && (
+                  <p role="presentation" className="k-group-head pt-4!">
+                    Views
+                  </p>
+                )}
+                <div
+                  id={`new-tab-${index}`}
+                  role="option"
+                  aria-selected={index === at}
+                  className={`k-row ${query ? "" : "min-h-10! gap-3!"}`}
+                  onClick={() => onOpen(what)}
+                >
+                  <Icon size={16} className="shrink-0 text-k-muted" />
+                  {what.kind === "file" ? (
+                    <FilePath path={what.path} />
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                  )}
+                  {note && <span className="shrink-0 text-k-small text-k-muted">{note}</span>}
+                </div>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
       ) : (
         <p className="p-[16px] text-k-muted">Nothing found.</p>

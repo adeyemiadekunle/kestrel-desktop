@@ -8,7 +8,7 @@ import type { ModelCatalogItem } from "../types";
 
 export interface ModelPickerProps {
   models: ModelCatalogItem[];
-  /** Those that only the providers know, by provider. There can be hundreds. */
+  /** What each provider has right now. */
   others: Record<string, ModelCatalogItem[]>;
   activeModel: string;
   onSelect: (model: string) => void;
@@ -90,7 +90,7 @@ export function ModelPicker(props: ModelPickerProps) {
               <React.Fragment key={model.choice}>
                 {model.provider !== rows[index - 1]?.provider && (
                   <p
-                    className="px-[9px] pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.04em] text-k-subtle uppercase"
+                    className="px-[9px] pt-3 pb-1 font-bold text-k-text"
                     role="presentation"
                   >
                     {providerName(model.provider)}

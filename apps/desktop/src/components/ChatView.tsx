@@ -1,122 +1,197 @@
 import { formatDuration } from "@kestrel-code/ui/core";
-import {
-  Button,
-  IconButton,
-  LineCount,
-  StepGroup,
-  ThinkingBlock,
-  ToolCard,
-  Working,
-} from "@kestrel-code/ui/react";
-import {
-  ArrowDown,
-  Check,
-  Copy,
-  FileText,
-  Globe,
-  ListTodo,
-  type LucideIcon,
-  Pencil,
-  Search,
-  SquareTerminal,
-  Undo2,
-  Users,
-  Wrench,
-} from "lucide-react";
+import { Button, IconButton, Working } from "@kestrel-code/ui/react";
+import { ArrowDown, Check, Copy, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type ChatItem, describeStep, type SessionView, type StepWords } from "../lib/desk";
-import { renderSafeMarkdown } from "../lib/markdown";
+import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
-import { countEdit, partsOf, summarize, type Work } from "../lib/steps";
+import { shownError } from "../lib/providers";
+import {
+  answeredQuestions,
+  groupRuns,
+  latestPlan,
+  partsOf,
+  timeBetween,
+  turnFileChanges,
+  workTimes,
+} from "../lib/steps";
 import type { PromptImage } from "../types";
+import { AnsweredQuestionsCard } from "./AnsweredQuestionsCard";
+import { MarkdownView } from "./MarkdownView";
+import { StepTitle, TraceTimeline } from "./TraceView";
+import { TurnChangesCard } from "./TurnChangesCard";
 
 export type Own = Extract<ChatItem, { kind: "user" }>;
-/** Something the user said, or everything that Kestrel did until the user said more. */
-type Run = { id: number; own?: Own; work: ChatItem[] };
-
-function groupRuns(items: ChatItem[], running: boolean): Run[] {
-  const runs: Run[] = [];
-  for (const item of items) {
-    const last = runs.at(-1);
-    if (item.kind === "user") runs.push({ id: item.id, own: item, work: [] });
-    else if (last && !last.own) last.work.push(item);
-    else runs.push({ id: item.id, work: [item] });
-  }
-  // The bird needs a place.
-  if (running && (runs.length === 0 || runs.at(-1)?.own)) runs.push({ id: 0, work: [] });
-  return runs;
-}
 
 export interface ChatViewProps {
   view: SessionView;
+  /** Whether Kestrel waits for an approval or an answer. */
+  isAsking?: boolean;
   onOpenKeys: () => void;
   onContinue: () => void;
   onGoBack: (item: Own) => void;
+  onEditAndResend?: (item: Own, nextText: string) => void;
+  onOpenHelper?: (helperId: number) => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  onOpenDiff?: () => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
+  onUndoFile?: (path: string) => void;
 }
 
 export function ChatView({
   view,
+  isAsking = false,
   onOpenKeys,
   onContinue,
   onGoBack,
+  onEditAndResend,
+  onOpenHelper,
+  onOpenFile,
+  onOpenDiff,
+  canUndo = false,
+  onUndo,
+  onUndoFile,
 }: ChatViewProps) {
-  const { items, status, since } = view;
+  const { items, status } = view;
   const { running, stopping, workspace } = view.snapshot;
   const runs = useMemo(() => groupRuns(items, running), [items, running]);
   const { ref, isAway, toEnd } = useStickyEnd(items, running);
-  const last = items.at(-1);
-  const step = last?.kind === "step" && last.status === "running" ? last : null;
+  const step = runningStep(view);
   const working = running && (
     <Working>
       <span className="min-w-0 truncate">
-        {stopping ? "Stopping" : step ? <Title item={step} root={workspace} /> : status || "Working"}
-        <Elapsed since={since} />
+        {stopping ? (
+          "Stopping"
+        ) : isAsking ? (
+          "Waiting for your answer"
+        ) : step ? (
+          <StepTitle name={step.name} args={step.args} status={step.status} root={workspace} />
+        ) : (
+          status || "Working"
+        )}
+        {!isAsking && <Elapsed since={workingSince(view)} />}
       </span>
     </Working>
   );
+
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={ref} className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-8">
-        <div className="can-select mx-auto flex max-w-[740px] flex-col gap-6">
-          {runs.map((run, index) =>
-            run.own ? (
-              <Said key={run.id} item={run.own} onGoBack={running ? undefined : onGoBack} />
-            ) : (
+      <div
+        ref={ref}
+        className="k-scroll h-full overflow-y-auto px-6 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]"
+      >
+        <div className="can-select mx-auto flex max-w-[740px] flex-col gap-7">
+          {runs.map((run, index) => {
+            if (run.own) {
+              return (
+                <Said
+                  key={run.id}
+                  item={run.own}
+                  onGoBack={running ? undefined : onGoBack}
+                  onEditAndResend={running ? undefined : onEditAndResend}
+                />
+              );
+            }
+            const runAnswers = answeredQuestions(run.work);
+            const streamItems = run.work.filter(
+              (item) => !(item.kind === "step" && item.name === "ask_user" && item.status === "ok"),
+            );
+            const rawParts = partsOf(streamItems);
+            const times = workTimes(rawParts, run);
+            // If a trailing work block only updates `task_plan` (no other tools/thoughts), fold its
+            // updated plan steps onto the last real work block so the stream stays clean.
+            const trailingPlanOnly =
+              rawParts.length >= 2 &&
+              rawParts.at(-1)?.kind === "work" &&
+              (rawParts.at(-1) as Extract<(typeof rawParts)[number], { kind: "work" }>).items.every(
+                (i) => i.kind === "step" && (i.name === "task_plan" || i.name === "exit_plan_mode"),
+              );
+            const runParts = trailingPlanOnly ? rawParts.slice(0, -1) : rawParts;
+            const trailingPlan = trailingPlanOnly
+              ? latestPlan(
+                  (rawParts.at(-1) as Extract<(typeof rawParts)[number], { kind: "work" }>).items,
+                )
+              : [];
+            const lastWorkIndex = runParts.findLastIndex((part) => part.kind === "work");
+            const edited = turnFileChanges(run.work, workspace);
+            const isLastRun = index === runs.length - 1;
+            const turnText = run.work
+              .filter((item): item is Extract<ChatItem, { kind: "text" }> => item.kind === "text")
+              .map((item) => item.text.trim())
+              .filter(Boolean)
+              .join("\n\n");
+            const isTurnComplete = !(isLastRun && running) && (Boolean(turnText) || edited.length > 0);
+            return (
               <div key={run.id} className="reply">
-                {partsOf(run.work).map((part) =>
-                  part.kind === "work" ? (
-                    <Steps key={part.id} items={part.items} root={workspace} />
-                  ) : (
+                {runParts.map((part, partIdx) => {
+                  if (part.kind === "work") {
+                    const partPlan =
+                      partIdx === lastWorkIndex && trailingPlan.length > 0
+                        ? trailingPlan
+                        : latestPlan(part.items);
+                    return (
+                      <TraceTimeline
+                        key={part.id}
+                        items={part.items}
+                        root={workspace}
+                        planSteps={partPlan}
+                        durationMs={times.get(part.id)}
+                        onOpenHelper={onOpenHelper}
+                        onOpenFile={onOpenFile}
+                      />
+                    );
+                  }
+                  return (
                     <Entry
                       key={part.id}
                       item={part}
-                      running={part.kind === "error" ? running : false}
                       onOpenKeys={onOpenKeys}
-                      onContinue={onContinue}
+                      // Once the conversation went on, there is nothing left to continue.
+                      onContinue={isLastRun && !running ? onContinue : undefined}
+                      onOpenFile={onOpenFile}
                     />
-                  ),
+                  );
+                })}
+                {runAnswers.length > 0 && (
+                  <AnsweredQuestionsCard items={runAnswers} onOpenFile={onOpenFile} />
                 )}
-                {index === runs.length - 1 && working}
+                {edited.length > 0 && onOpenFile && onOpenDiff && (
+                  <TurnChangesCard
+                    files={edited}
+                    onOpenFile={(path) => onOpenFile(path)}
+                    onOpenDiff={onOpenDiff}
+                    canUndo={isLastRun && canUndo && !running}
+                    onUndoFile={onUndoFile}
+                  />
+                )}
+                {isLastRun && working}
+                {isTurnComplete && (
+                  <TurnFooter
+                    copyText={turnText}
+                    durationMs={timeBetween(run.from, run.to) ?? 0}
+                    canUndo={isLastRun && canUndo && Boolean(onUndo)}
+                    onUndo={onUndo}
+                  />
+                )}
               </div>
-            ),
-          )}
+            );
+          })}
         </div>
       </div>
       {isAway && (
-        <Button
-          size="sm"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full! px-3! shadow-k-md"
+        <IconButton
+          label="Scroll to latest"
+          className="absolute! bottom-3 left-1/2 -translate-x-1/2 rounded-full! border border-k-border! bg-k-popover! text-k-text! shadow-k-md hover:bg-k-surface-hover!"
           onClick={toEnd}
         >
-          <ArrowDown size={13} />
-          Latest
-        </Button>
+          <ArrowDown size={14} />
+        </IconButton>
       )}
     </div>
   );
 }
 
-/** How long the turn takes, once that is worth to know. */
+/** How long the turn or its current step takes, once that is worth to know. */
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -185,51 +260,113 @@ interface SaidProps {
   item: Own;
   /** Missing while Kestrel works. */
   onGoBack?: (item: Own) => void;
+  onEditAndResend?: (item: Own, nextText: string) => void;
 }
 
-const Said = memo(function Said({ item, onGoBack }: SaidProps) {
+const Said = memo(function Said({ item, onGoBack, onEditAndResend }: SaidProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.text);
+  const [copied, copy] = useCopied();
+
+  const commitEdit = () => {
+    const next = draft.trim();
+    setEditing(false);
+    if (next && next !== item.text.trim()) {
+      onEditAndResend?.(item, next);
+    }
+  };
+
   return (
-    <section aria-label="You" className="group flex items-start justify-end gap-1 pl-12">
-      {onGoBack && !item.steer && (
-        <IconButton
-          label="Go back to before this message"
-          className="mt-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => onGoBack(item)}
-        >
-          <Undo2 size={14} />
-        </IconButton>
-      )}
-      <div className="flex min-w-0 flex-col gap-2 rounded-k-lg border border-k-slate/15 bg-k-slate-soft px-4 py-2.5">
+    <section aria-label="You" className="group flex flex-col items-end gap-1 pl-12">
+      <div className="flex min-w-0 max-w-full flex-col gap-2 rounded-k-lg bg-k-text/6 px-4 py-2.5">
         <Images images={item.images} />
-        {item.text && (
-          <p className="text-k-read leading-[1.55] whitespace-pre-wrap wrap-anywhere">
-            {item.text}
-          </p>
+        {editing ? (
+          <div className="flex min-w-[260px] flex-col gap-2">
+            <textarea
+              autoFocus
+              rows={Math.min(6, Math.max(2, draft.split("\n").length))}
+              value={draft}
+              aria-label="Edit message"
+              className="w-full resize-none rounded-k-sm border border-k-border bg-k-surface px-2.5 py-1.5 text-k-read leading-[1.5] text-k-text outline-none focus:border-k-border-strong"
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEditing(false);
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  commitEdit();
+                }
+              }}
+            />
+            <div className="flex items-center justify-end gap-1.5">
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                <X size={12} />
+                Cancel
+              </Button>
+              <Button size="sm" variant="primary" disabled={!draft.trim()} onClick={commitEdit}>
+                Resend
+              </Button>
+            </div>
+          </div>
+        ) : (
+          item.text && (
+            <p className="text-k-read leading-[1.6] text-k-text whitespace-pre-wrap wrap-anywhere">
+              {item.text}
+            </p>
+          )
         )}
         {item.steer === "waiting" && (
           <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
         )}
       </div>
+      {/* It keeps its height also when it is empty, so that nothing moves. */}
+      {!editing && !item.steer && (
+        <div className="-mb-3 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          {onEditAndResend && item.text && (
+            <IconButton
+              label="Edit and resend"
+              onClick={() => {
+                setDraft(item.text);
+                setEditing(true);
+              }}
+            >
+              <Pencil size={13} />
+            </IconButton>
+          )}
+          {item.text && (
+            <IconButton label={copied ? "Copied" : "Copy message"} onClick={() => copy(item.text)}>
+              {copied ? <Check size={13} className="text-k-good" /> : <Copy size={13} />}
+            </IconButton>
+          )}
+          {onGoBack && (
+            <IconButton label="Go back to before this message" onClick={() => onGoBack(item)}>
+              <Undo2 size={13} />
+            </IconButton>
+          )}
+        </div>
+      )}
     </section>
   );
 });
 
 interface EntryProps {
   item: ChatItem;
-  running: boolean;
   onOpenKeys: () => void;
-  onContinue: () => void;
+  /** Missing if it is not the end of the conversation. */
+  onContinue?: () => void;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
 }
 
 const Entry = memo(function Entry({
   item,
-  running,
   onOpenKeys,
   onContinue,
+  onOpenFile,
 }: EntryProps) {
   switch (item.kind) {
     case "text":
-      return <Reply text={item.text} open={item.open} />;
+      return <Reply text={item.text} open={item.open} onOpenFile={onOpenFile} />;
     case "note":
       return <p className="text-k-ui text-k-muted whitespace-pre-wrap">{item.text}</p>;
     case "error": {
@@ -237,14 +374,14 @@ const Entry = memo(function Entry({
       const usageLimit = !aboutKeys && isUsageLimit(item.text);
       return (
         <div role="alert" className="k-notice k-notice-bad">
-          <p className="whitespace-pre-wrap">{item.text}</p>
+          <p className="whitespace-pre-wrap">{shownError(item.text)}</p>
           {aboutKeys && (
             <Button size="sm" onClick={onOpenKeys}>
               Open models
             </Button>
           )}
-          {usageLimit && (
-            <Button size="sm" variant="primary" disabled={running} onClick={onContinue}>
+          {usageLimit && onContinue && (
+            <Button size="sm" variant="primary" onClick={onContinue}>
               Continue
             </Button>
           )}
@@ -255,121 +392,6 @@ const Entry = memo(function Entry({
       return null;
   }
 });
-
-/** One line for all that Kestrel did before it said something. */
-const Steps = memo(function Steps({ items, root }: { items: Work[]; root: string }) {
-  const { text, changed, failed } = useMemo(() => summarize(items, root), [items, root]);
-  // What runs is next to the bird.
-  if (!text) return null;
-  const [only] = items;
-  if (items.length === 1 && only.kind === "step") return <Step item={only} root={root} isAlone />;
-  return (
-    <StepGroup
-      title={text}
-      note={
-        <>
-          {changed && <LineCount {...changed} />}
-          {failed > 0 && <span className="k-step-state k-step-state-bad">{failed} failed</span>}
-        </>
-      }
-    >
-      {items.map((item) =>
-        item.kind === "step" ? (
-          <Step key={item.id} item={item} root={root} />
-        ) : item.kind === "thinking" ? (
-          <ThinkingBlock key={item.id} text={item.text} streaming={item.open} />
-        ) : (
-          <ToolCard
-            key={item.id}
-            name={item.role}
-            icon={<Users size={14} />}
-            title={`${item.done ? "A helper is done" : "A helper works"}: ${item.role}`}
-            status={item.done ? "ok" : "running"}
-            outputText={item.steps.join("\n")}
-          />
-        ),
-      )}
-    </StepGroup>
-  );
-});
-
-const ICONS: Record<StepWords["icon"], LucideIcon> = {
-  read: FileText,
-  edit: Pencil,
-  run: SquareTerminal,
-  search: Search,
-  web: Globe,
-  helper: Users,
-  plan: ListTodo,
-  other: Wrench,
-};
-
-interface StepProps {
-  item: Extract<ChatItem, { kind: "step" }>;
-  root: string;
-  /** Whether it is the only one, so that no line leads to others. */
-  isAlone?: boolean;
-}
-
-function Title({ item: { name, args, status }, root }: StepProps) {
-  const { verb, target, code } = describeStep(name, args, status, root);
-  return (
-    <>
-      {verb} {code ? <code className="font-mono text-[0.92em]">{target}</code> : target}
-    </>
-  );
-}
-
-const Step = memo(function Step({ item, root, isAlone }: StepProps) {
-  const { name, args, status, output, durationMs } = item;
-  const Icon = ICONS[describeStep(name, args, status, root).icon];
-  const [before, after] = [args.old_string, args.new_string];
-  const isEdit = typeof before === "string" && typeof after === "string" && status !== "error";
-  return (
-    <ToolCard
-      name={name}
-      icon={isAlone ? null : <Icon size={14} />}
-      title={<Title item={item} root={root} />}
-      note={isEdit && !args.replace_all && <LineCount {...countEdit(before, after)} />}
-      status={status}
-      durationMs={durationMs}
-      argumentsText={inputOf(item)}
-      outputText={output}
-    >
-      {isEdit ? <Edit before={before} after={after} /> : undefined}
-    </ToolCard>
-  );
-});
-
-/** What went into a step, unless its title says all of it. */
-function inputOf({ args }: Extract<ChatItem, { kind: "step" }>): string {
-  if (typeof args.command === "string") return args.command;
-  if (typeof args.content === "string") return args.content;
-  if (typeof args.patch === "string") return args.patch;
-  return Object.keys(args).length > 1 ? JSON.stringify(args, null, 2) : "";
-}
-
-function Edit({ before, after }: { before: string; after: string }) {
-  const lines = (text: string, kind: "add" | "del", sign: string) =>
-    text === ""
-      ? null
-      : text.split("\n").map((line, index) => (
-          <div key={`${kind}${index}`} className={`k-diff-line k-diff-line-${kind} grid-cols-1! pl-2`}>
-            <span className="k-diff-text" data-sign={sign}>
-              {line}
-            </span>
-          </div>
-        ));
-  return (
-    <div
-      className="k-diff-lines k-scroll mt-1 max-h-80 overflow-y-auto rounded-k-md border border-k-border"
-      tabIndex={0}
-    >
-      {lines(before, "del", "−")}
-      {lines(after, "add", "+")}
-    </div>
-  );
-}
 
 /** Copies, and says so for a moment. */
 function useCopied(): [boolean, (text: string) => void] {
@@ -382,45 +404,48 @@ function useCopied(): [boolean, (text: string) => void] {
   return [copied, (text) => void navigator.clipboard.writeText(text).then(() => setCopied(true))];
 }
 
-const Reply = memo(function Reply({ text, open }: { text: string; open: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => ({ __html: renderSafeMarkdown(text) }), [text]);
-  const [copied, copy] = useCopied();
+const Reply = memo(function Reply({
+  text,
+  open,
+  onOpenFile,
+}: {
+  text: string;
+  open: boolean;
+  onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+}) {
+  return <MarkdownView text={text} streaming={open} onOpenFile={onOpenFile} />;
+});
 
-  // Each block of code gets a button once it is complete.
-  useEffect(() => {
-    if (open || !ref.current) return;
-    for (const block of ref.current.querySelectorAll("pre")) {
-      const code = block.textContent ?? "";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "k-btn k-btn-secondary k-btn-sm code-copy";
-      button.textContent = "Copy";
-      button.onclick = () =>
-        navigator.clipboard.writeText(code).then(() => {
-          button.textContent = "Copied";
-          window.setTimeout(() => {
-            button.textContent = "Copy";
-          }, 1500);
-        });
-      block.append(button);
-    }
-  }, [html, open]);
+/** Single compact icon-only footer at the end of each completed assistant turn. */
+function TurnFooter({
+  copyText,
+  durationMs,
+  canUndo,
+  onUndo,
+}: {
+  copyText: string;
+  durationMs: number;
+  canUndo: boolean;
+  onUndo?: () => void;
+}) {
+  const [copied, copy] = useCopied();
+  if (!copyText && !canUndo && durationMs <= 0) return null;
 
   return (
-    <div className="group">
-      <div ref={ref} className="k-prose" dangerouslySetInnerHTML={html} />
-      {!open && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="reply-copy mt-1 -ml-[9px] opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => copy(text)}
-        >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          {copied ? "Copied" : "Copy"}
-        </Button>
+    <div className="-ml-[7px] flex items-center gap-1 text-k-subtle">
+      {copyText && (
+        <IconButton label={copied ? "Copied" : "Copy reply"} onClick={() => copy(copyText)}>
+          {copied ? <Check size={13} className="text-k-good" /> : <Copy size={13} />}
+        </IconButton>
+      )}
+      {canUndo && onUndo && (
+        <IconButton label="Undo changes from this turn" onClick={onUndo}>
+          <Undo2 size={13} />
+        </IconButton>
+      )}
+      {durationMs > 0 && (
+        <span className="pl-1 text-k-small tabular-nums">{formatDuration(durationMs)}</span>
       )}
     </div>
   );
-});
+}

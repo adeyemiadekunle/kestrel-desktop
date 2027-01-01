@@ -1,6 +1,6 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
-import { Blocks, BookOpen, Brain, Cpu, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Blocks, BookOpen, Brain, Cpu, Folder, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
@@ -10,9 +10,12 @@ import { IntegrationsPanel } from "./settings/IntegrationsPanel";
 import { ModelsPanel, type ModelsPanelProps } from "./settings/ModelsPanel";
 import { Data, General, Memory, Permissions, Skills } from "./settings/panels";
 import type { PanelProps } from "./settings/parts";
+import { ProjectsPanel } from "./settings/ProjectsPanel";
+import type { Project } from "./WorkspaceSwitcher";
 
 const SECTIONS = [
   { id: "general", label: "General", Icon: SlidersHorizontal },
+  { id: "projects", label: "Projects", Icon: Folder },
   { id: "models", label: "Models", Icon: Cpu },
   { id: "permissions", label: "Permissions", Icon: ShieldCheck },
   { id: "integrations", label: "Integrations", Icon: Blocks },
@@ -29,6 +32,8 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   /** The open project, whose own settings are taken into account. */
   workspace: string | null;
   projectName: string;
+  /** All that the user has opened. */
+  projects: Project[];
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
   updater: UpdaterController;
@@ -80,24 +85,30 @@ export function SettingsDialog(props: SettingsDialogProps) {
     return true;
   };
 
-  // Without a project, models can be connected. The rest depends on where Kestrel works.
-  const sections = workspace ? SECTIONS : SECTIONS.filter((s) => s.id === "models");
+  // Without an open project, models can be connected. The rest depends on where Kestrel works.
+  const has = { models: true, projects: props.projects.length > 0 } as Record<string, boolean>;
+  const sections = workspace ? SECTIONS : SECTIONS.filter((s) => has[s.id]);
   const panel = view && workspace ? { view, workspace, projectName, isBusy, change, work } : null;
   return (
     <Dialog
       title="Settings"
       onClose={onClose}
       bare
-      className="h-[min(680px,calc(100vh-48px))] w-[min(880px,calc(100vw-48px))]!"
+      className="h-[min(740px,calc(100vh-48px))] max-h-none! w-[min(960px,calc(100vw-48px))]!"
     >
+      <div className="flex h-14 shrink-0 items-center border-b border-k-border pr-3.5 pl-5">
+        <h2 className="flex-1 text-k-read font-semibold">Settings</h2>
+        <IconButton label="Close" size="md" onClick={onClose}>
+          <CloseIcon />
+        </IconButton>
+      </div>
       <div className="flex min-h-0 flex-1">
         <nav
           aria-label="Settings"
-          className="w-48 shrink-0 border-r border-k-border bg-k-sky p-2 outline-none"
+          className="k-scroll flex w-54 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-k-border p-3 outline-none"
           tabIndex={-1}
           data-autofocus
         >
-          <h2 className="flex h-10 items-center px-2 text-k-read font-semibold">Settings</h2>
           {sections.map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -110,23 +121,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
               }}
             >
               <Icon
-                size={15}
-                className={`shrink-0 ${id === section ? "text-k-accent" : "text-k-muted"}`}
+                size={16}
+                className={`shrink-0 ${id === section ? "text-k-text" : "text-k-muted"}`}
               />
               {label}
             </button>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-14 shrink-0 items-center border-b border-k-border pr-3 pl-7">
-            <h2 className="flex-1 text-k-title font-semibold tracking-[-0.015em]">
-              {SECTIONS.find(({ id }) => id === section)?.label}
-            </h2>
-            <IconButton label="Close" onClick={onClose}>
-              <CloseIcon />
-            </IconButton>
-          </div>
-          <div key={section} className="k-scroll min-h-0 flex-1 overflow-y-auto px-7 pt-5 pb-7">
+          <div key={section} className="k-scroll min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-10">
+            <h2 className="sr-only">{SECTIONS.find(({ id }) => id === section)?.label}</h2>
             {problem && (
               <div role="alert" className="k-notice k-notice-bad mb-5">
                 <p className="can-select whitespace-pre-wrap">{problem}</p>
@@ -142,7 +146,26 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 )}
               </div>
             )}
-            {section === "models" && <ModelsPanel {...props} panel={panel} />}
+            {section === "projects" && (
+              <ProjectsPanel
+                projects={props.projects}
+                active={workspace}
+                onChanged={() => {
+                  onChanged();
+                  void read();
+                }}
+              />
+            )}
+            {section === "models" && (
+              <ModelsPanel
+                {...props}
+                onConnected={async () => {
+                  await props.onConnected();
+                  await read();
+                }}
+                panel={panel}
+              />
+            )}
             {panel && (
               <div key={`${workspace} ${section}`} className="flex flex-col">
                 {section === "general" && (

@@ -35,6 +35,14 @@ Download the file for your computer from the [latest release](https://github.com
 
 The files are not signed with a certificate of Apple or Microsoft, so your computer warns you the first time. On macOS, open the app once, then go to System Settings, Privacy & Security, and choose Open Anyway. On Windows, choose More info, then Run anyway. There, commands also need the shell of [Git for Windows](https://git-scm.com/download/win).
 
+### Projects in Linux on Windows
+
+If you have [WSL](https://learn.microsoft.com/windows/wsl/install), **Open folder** asks where the project is: on this computer, or in one of your Linux systems, such as Ubuntu. In Linux, Kestrel uses the Git, the shell and the programs there, also for worktrees and the terminal.
+
+- Kestrel puts a small program into that Linux, at `~/.local/share/kestrel-desktop`. It ends with the app.
+- Each Linux has its own settings, keys and sign-ins, so you connect a model there once.
+- For the sandbox, install `bubblewrap` there. It needs WSL 2.
+
 ## Build it
 
 You need [Rust](https://rustup.rs), Node 22, pnpm, and on Linux [what Tauri needs](https://tauri.app/start/prerequisites/).
@@ -45,19 +53,20 @@ pnpm --filter @kestrel-code/ui build
 pnpm tauri:dev
 ```
 
-`pnpm tauri:build` makes the installers.
+`pnpm tauri:build` makes the installers. For projects in WSL, the one for Windows also needs the helper for Linux: see the job `linux-helper` in [ci.yml](.github/workflows/ci.yml), and [tauri.wsl.conf.json](apps/desktop/src-tauri/tauri.wsl.conf.json).
 
 | Folder | |
 |---|---|
 | `packages/ui` | [`@kestrel-code/ui`](packages/ui/README.md), the design system: colors, type and components |
 | `apps/desktop/src` | The interface, in React. `lib/desk.ts` holds its state, and how each event changes it |
-| `apps/desktop/src-tauri` | The backend, in Rust. `backend/session.rs` runs the turns of a session |
+| `apps/desktop/src-tauri` | The window, in Rust |
+| `apps/desktop/src-tauri/engine` | What is behind it. `backend/session.rs` runs the turns of a session, and `environments.rs` finds the Linux that a project is in |
 
 The tests need no API key, as a small server stands in for the model:
 
 ```bash
 pnpm build && pnpm test && pnpm typecheck
-cd apps/desktop/src-tauri && cargo test
+cd apps/desktop/src-tauri && cargo test --workspace
 ```
 
 To try changes to Kestrel itself, point `kestrel-code`, `kestrel-code-core` and `kestrel-sdk` to your copy with a `[patch.crates-io]` in `.cargo/config.toml`.

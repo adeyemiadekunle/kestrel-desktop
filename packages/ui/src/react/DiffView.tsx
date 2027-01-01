@@ -3,7 +3,7 @@ import React, { useMemo, useState } from "react";
 import { type DiffFile, type DiffLine, parseUnifiedDiff } from "../core/diff.js";
 import { Badge } from "./Badge.js";
 import { IconButton } from "./Button.js";
-import { ChevronIcon, OpenIcon } from "./icons.js";
+import { ChevronIcon, OpenIcon, UndoIcon } from "./icons.js";
 import { FilePath } from "./FilePath.js";
 import { LineCount } from "./Trail.js";
 
@@ -12,6 +12,10 @@ export interface DiffViewProps {
   emptyLabel?: string;
   /** Adds a button to each file that is there, for opening it. */
   onOpen?: (path: string) => void;
+  /** Adds a per-file revert button to each file header. */
+  onUndoFile?: (path: string) => void;
+  /** Disables per-file revert while a turn is running. */
+  undoDisabled?: boolean;
   /** Shown at the end of the line that sums up the changes. */
   actions?: React.ReactNode;
 }
@@ -19,7 +23,14 @@ export interface DiffViewProps {
 /** Longer files start closed, and show a part at a time. */
 const LONG = 400;
 
-export function DiffView({ diff, emptyLabel = "No file changes.", onOpen, actions }: DiffViewProps) {
+export function DiffView({
+  diff,
+  emptyLabel = "No file changes.",
+  onOpen,
+  onUndoFile,
+  undoDisabled = false,
+  actions,
+}: DiffViewProps) {
   const { files, totalAdditions, totalDeletions } = useMemo(() => parseUnifiedDiff(diff), [diff]);
   if (files.length === 0) return <p className="k-diff-empty">{emptyLabel}</p>;
   return (
@@ -30,13 +41,24 @@ export function DiffView({ diff, emptyLabel = "No file changes.", onOpen, action
         <span className="k-pane-actions">{actions}</span>
       </div>
       {files.map((file, index) => (
-        <FileChanges key={`${file.path}:${index}`} file={file} onOpen={onOpen} />
+        <FileChanges
+          key={`${file.path}:${index}`}
+          file={file}
+          onOpen={onOpen}
+          onUndoFile={onUndoFile}
+          undoDisabled={undoDisabled}
+        />
       ))}
     </div>
   );
 }
 
-function FileChanges({ file, onOpen }: { file: DiffFile } & Pick<DiffViewProps, "onOpen">) {
+function FileChanges({
+  file,
+  onOpen,
+  onUndoFile,
+  undoDisabled,
+}: { file: DiffFile } & Pick<DiffViewProps, "onOpen" | "onUndoFile" | "undoDisabled">) {
   const [open, setOpen] = useState(file.lines.length <= LONG);
   const [shown, setShown] = useState(LONG);
   const left = file.lines.length - shown;
@@ -57,6 +79,15 @@ function FileChanges({ file, onOpen }: { file: DiffFile } & Pick<DiffViewProps, 
           )}
           <LineCount added={file.additions} removed={file.deletions} />
         </button>
+        {onUndoFile && (
+          <IconButton
+            label={`Revert ${file.path}`}
+            disabled={undoDisabled}
+            onClick={() => onUndoFile(file.path)}
+          >
+            <UndoIcon />
+          </IconButton>
+        )}
         {onOpen && file.status !== "deleted" && (
           <IconButton label={`Open ${file.path}`} onClick={() => onOpen(file.path)}>
             <OpenIcon />

@@ -22,6 +22,57 @@ export function partsOf(items: ChatItem[]): Part[] {
   return parts;
 }
 
+/** Something the user said, or everything that Kestrel did until the user said more. */
+export type Run = {
+  id: number;
+  own?: Extract<ChatItem, { kind: "user" }>;
+  work: ChatItem[];
+  /** When its work began and ended. Missing if that is not known, or not over. */
+  from?: number;
+  to?: number;
+};
+
+export function groupRuns(items: ChatItem[], running: boolean): Run[] {
+  const runs: Run[] = [];
+  for (const item of items) {
+    const last = runs.at(-1);
+    if (item.kind === "user") {
+      // The model goes on with what the user said meanwhile.
+      if (last && !last.own && item.steer === "seen") last.to ??= item.at;
+      runs.push({ id: item.id, own: item, work: [] });
+    } else if (last && !last.own) {
+      last.work.push(item);
+      last.to = item.until ?? last.to;
+    } else {
+      runs.push({ id: item.id, work: [item], from: last?.own?.at, to: item.until });
+    }
+  }
+  // The bird needs a place.
+  if (running && (runs.length === 0 || runs.at(-1)?.own)) runs.push({ id: 0, work: [] });
+  return runs;
+}
+
+/** The time between two moments, if both are known. */
+export function timeBetween(from?: number, to?: number): number | undefined {
+  return from === undefined || to === undefined ? undefined : Math.max(0, to - from);
+}
+
+/**
+ * How long each block of steps took, with the time in which the model was thinking: until Kestrel
+ * said something, or the turn ended. The first one begins with the turn.
+ */
+export function workTimes(parts: Part[], { from, to }: Pick<Run, "from" | "to">): Map<number, number> {
+  const times = new Map<number, number>();
+  const startOf = (part: Part) => (part.kind === "work" ? part.items[0].at : part.at);
+  for (const [index, part] of parts.entries()) {
+    if (part.kind !== "work") continue;
+    const next = parts.slice(index + 1).map(startOf).find((at) => at !== undefined);
+    const time = timeBetween(index === 0 ? from : startOf(part), next ?? to);
+    if (time !== undefined) times.set(part.id, time);
+  }
+  return times;
+}
+
 export interface Summary {
   /** Empty if nothing is done yet. */
   text: string;
@@ -138,4 +189,132 @@ export function countEdit(before: string, after: string): { added: number; remov
   const most = Math.min(old.length, now.length) - start;
   while (end < most && old[old.length - 1 - end] === now[now.length - 1 - end]) end += 1;
   return { added: now.length - start - end, removed: old.length - start - end };
+}
+
+export interface TurnFileChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/**
+ * Aggregates every edited/written file within a single turn for the checkpoint card. An edit that
+ * still waits for the user's answer has not changed anything.
+ */
+export function turnFileChanges(items: ChatItem[], root = ""): TurnFileChange[] {
+  const byPath = new Map<string, TurnFileChange>();
+  for (const item of items) {
+    if (item.kind !== "step" || item.status !== "ok") continue;
+    if (item.name !== "edit_file" && item.name !== "write_file" && item.name !== "apply_patch") {
+      continue;
+    }
+    const { target } = describeStep(item.name, item.args, item.status, root);
+    const edit = editOf(item, target);
+    const perFileAdded = edit.lines?.added ?? 0;
+    const perFileRemoved = edit.lines?.removed ?? 0;
+    for (const file of edit.files) {
+      if (!file || file === "files") continue;
+      const clean = file.replace(/\\/g, "/");
+      const prev = byPath.get(clean) ?? { path: clean, added: 0, removed: 0 };
+      if (item.name === "write_file" && typeof item.args.content === "string") {
+        const lines = item.args.content === "" ? 0 : item.args.content.split("\n").length;
+        prev.added += lines;
+      } else {
+        prev.added += perFileAdded;
+        prev.removed += perFileRemoved;
+      }
+      byPath.set(clean, prev);
+    }
+  }
+  return [...byPath.values()];
+}
+
+export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped";
+
+export interface PlanStep {
+  title: string;
+  status: PlanStepStatus;
+}
+
+/** Parses `steps` from a `task_plan` tool call's arguments. */
+export function parsePlanSteps(args: Record<string, unknown>): PlanStep[] {
+  if (!Array.isArray(args.steps)) return [];
+  const out: PlanStep[] = [];
+  for (const raw of args.steps) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const rec = raw as Record<string, unknown>;
+    const title = typeof rec.title === "string" ? rec.title.trim() : "";
+    if (!title) continue;
+    const s = String(rec.status ?? "pending");
+    const status: PlanStepStatus =
+      s === "done" || s === "in_progress" || s === "skipped" ? s : "pending";
+    out.push({ title, status });
+  }
+  return out;
+}
+
+/** Returns the latest active `task_plan` or `exit_plan_mode` checklist from the session's items. */
+export function latestPlan(items: ChatItem[]): PlanStep[] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (
+      item.kind === "step" &&
+      (item.name === "task_plan" || item.name === "exit_plan_mode") &&
+      item.status !== "error"
+    ) {
+      const steps = parsePlanSteps(item.args);
+      if (steps.length > 0) return steps;
+    }
+  }
+  return [];
+}
+
+export interface AnsweredQuestion {
+  question: string;
+  answer: string | null;
+}
+
+/** Extracts answered `ask_user` question/answer pairs from a turn's completed tool steps. */
+export function answeredQuestions(items: ChatItem[]): AnsweredQuestion[] {
+  const out: AnsweredQuestion[] = [];
+  for (const item of items) {
+    if (item.kind !== "step" || item.name !== "ask_user" || item.status !== "ok") continue;
+    const rawOut = item.output ?? "";
+    const parsedFromOut = parseQaOutput(rawOut);
+    if (parsedFromOut.length > 0) {
+      out.push(...parsedFromOut);
+      continue;
+    }
+    const q = typeof item.args.question === "string" ? item.args.question.trim() : "";
+    if (!q) continue;
+    const ansMatch = rawOut.match(/The user answered:\s*(.+)/);
+    out.push({ question: q, answer: ansMatch ? ansMatch[1].trim() : null });
+  }
+  return out;
+}
+
+function parseQaOutput(output: string): AnsweredQuestion[] {
+  const lines = output.split(/\r?\n/);
+  const pairs: AnsweredQuestion[] = [];
+  let currentQ: string | null = null;
+  for (const line of lines) {
+    const qMatch = line.match(/^\s*(?:\d+\.\s*)?Question:\s*(.+)$/);
+    if (qMatch) {
+      currentQ = qMatch[1].trim();
+      continue;
+    }
+    if (currentQ !== null) {
+      const aMatch = line.match(/^\s*The user answered:\s*(.+)$/);
+      if (aMatch) {
+        pairs.push({ question: currentQ, answer: aMatch[1].trim() });
+        currentQ = null;
+        continue;
+      }
+      if (/The user gave no answer/i.test(line)) {
+        pairs.push({ question: currentQ, answer: null });
+        currentQ = null;
+      }
+    }
+  }
+  return pairs;
 }

@@ -1,17 +1,37 @@
 import { formatDuration } from "@kestrel-code/ui/core";
 import type { BackgroundTask, PermissionMode, SessionSnapshot } from "../types";
 
-export const MODES: Array<{ value: PermissionMode; label: string }> = [
-  { value: "interactive", label: "Ask first" },
-  { value: "workspace-write", label: "Work in project" },
-  { value: "read-only", label: "Read only" },
+type Mode = { value: PermissionMode; label: string };
+
+/** The modes to choose from. */
+export const MODES: Mode[] = [
+  { value: "workspace-write", label: "Auto" },
+  { value: "accept-edits", label: "Accept edits" },
+  { value: "interactive", label: "Manual" },
 ];
 
+/**
+ * The modes for a menu that shows `current`. Planning, an administrator or the settings can make a
+ * session read-only. That is not offered, but the menu has to say so while it is the case.
+ */
+export function modesWith(current: PermissionMode): Mode[] {
+  return current === "read-only" ? [...MODES, { value: current, label: "Read only" }] : MODES;
+}
+
 export const MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
+  "workspace-write": "Edit files and run commands in this project without asking. Ask before a command uses the network.",
+  "accept-edits": "Edit files in this project without asking. Ask before running commands.",
   interactive: "Ask before editing files or running commands.",
-  "workspace-write": "Edit files and run commands in this project without asking.",
   "read-only": "Read files and search only; no edits or commands.",
 };
+
+/** The mode that someone means who types its name, as in the menu or in the settings. */
+export function modeNamed(text: string): PermissionMode | undefined {
+  const wanted = text.trim().toLowerCase().replace(/\s+/g, "-");
+  return MODES.find(({ value, label }) => {
+    return value === wanted || label.toLowerCase().replace(/\s+/g, "-") === wanted;
+  })?.value;
+}
 
 /** The part of a model's name that tells it from others: `openai/gpt-6.2` is `gpt-6.2`. */
 export function modelName(spec: string): string {
@@ -36,7 +56,7 @@ export function isAboutKeys(error: string): boolean {
 
 /** Whether the turn stopped due to a provider usage, rate, or quota limit. */
 export function isUsageLimit(error: string): boolean {
-  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
+  return /\brate[ _-]?limit|usage[ _-]?limit|quota|credit balance|no credit left|not enough credit|insufficient_quota|too many requests|overloaded|\b429\b|\b529\b/i.test(
     error,
   );
 }
@@ -47,6 +67,8 @@ export const CONTINUE_AFTER_LIMIT_MESSAGE =
 
 export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
 /** The key that shortcuts start with. */
+export const isWindows = typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+
 export const MOD = isMac ? "⌘" : "Ctrl+";
 
 export function errorText(error: unknown): string {

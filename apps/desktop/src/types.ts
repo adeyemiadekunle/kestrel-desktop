@@ -24,7 +24,7 @@ export interface QueuedMessage {
   imageCount: number;
 }
 
-export type PermissionMode = "read-only" | "workspace-write" | "interactive";
+export type PermissionMode = "read-only" | "workspace-write" | "accept-edits" | "interactive";
 
 export interface SessionSnapshot {
   sessionId: string;
@@ -76,6 +76,40 @@ export interface OpenedSession {
 }
 
 export type Delivery = "started" | "steered" | "queued";
+
+/** An entry in a workspace directory for the file explorer. */
+export interface DirEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+/** A shell available for the built-in side-panel terminal. */
+export interface TerminalShell {
+  id: string;
+  label: string;
+}
+
+export interface TerminalRunResult {
+  runId: number;
+  cwd: string;
+  immediateExit: boolean;
+}
+
+export interface TerminalOutputEvent {
+  terminalId: string;
+  runId: number;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+export interface TerminalExitEvent {
+  terminalId: string;
+  runId: number;
+  exitCode: number | null;
+  cwd: string;
+  stopped: boolean;
+}
 
 /** A file of the project, as it can be shown. */
 export type ShownFile =
@@ -167,13 +201,24 @@ export interface ModelCatalogItem {
   notes: string;
 }
 
+/** A key or a sign-in that Kestrel saved. */
+export interface SavedAccess {
+  /** `chatgpt` for that sign-in, or else the provider that the key is for. */
+  name: string;
+  location: string;
+  /** Not if another one is used, or a key from the environment. */
+  isUsed: boolean;
+}
+
 export interface ProviderAuthStatus {
   provider: string;
   hasCredentials: boolean;
   /** Where the key or the sign-in comes from. */
   source: string | null;
-  /** Whether it is a key that Kestrel saved, and can remove. */
-  isSaved: boolean;
+  /** What Kestrel saved, and can remove. For OpenAI, this can be a key and a sign-in. */
+  saved: SavedAccess[];
+  /** Why the key could not be read when it was last needed. */
+  keyProblem: string | null;
   /** Where the user's models are, such as in which region. */
   place: { variable: string; value: string | null; isFixed: boolean } | null;
 }

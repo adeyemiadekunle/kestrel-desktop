@@ -35,6 +35,15 @@ pub struct Queued {
     images: Vec<PromptImageInput>,
 }
 
+impl Queued {
+    fn returned(&self) -> ReturnedMessage {
+        ReturnedMessage {
+            text: self.text.clone(),
+            images: self.images.iter().map(Into::into).collect(),
+        }
+    }
+}
+
 enum Work {
     Message(Queued),
     Compact(Option<String>),
@@ -243,7 +252,7 @@ impl ManagedSession {
     /// Goes back to before a message, counted from the last one, which is 1. `text` is what the user
     /// saw there, so that it is never another one.
     pub fn go_back(&self, number: usize, text: &str, keep_files: bool) -> Result<WentBack> {
-        let rewound = self.with_agent(|agent| {
+        let mut rewound = self.with_agent(|agent| {
             let earlier = agent.earlier_messages();
             let target = number.checked_sub(1).and_then(|at| earlier.get(at));
             if target.is_none_or(|message| message.text != text) {
@@ -251,6 +260,10 @@ impl ManagedSession {
             }
             agent.rewind(number, keep_files)
         })?;
+        if let Some(copy) = &rewound.copy {
+            let noted = super::worktrees::remember(&self.history_root, copy, &self.workspace);
+            rewound.notes.extend(noted.err().map(|e| format!("{e:#}")));
+        }
         Ok(WentBack {
             opened: OpenedSession {
                 snapshot: self.snapshot(),
@@ -295,7 +308,8 @@ impl ManagedSession {
         self.live().folders.clone()
     }
 
-    fn tell(&self) {
+    /// Shows the interface what the session is like now.
+    pub fn tell(&self) {
         self.events.emit_session_changed(self.snapshot());
     }
 
@@ -342,12 +356,12 @@ impl ManagedSession {
                 live.thinking_choice,
             )
         };
-        let new_default_mode = config.default_mode;
         let new_default_model = config.default_model.clone();
+        let new_mode = config.default_mode;
         let new_thinking = config.thinking_level;
         agent.apply_settings(config);
         if mode_choice.is_none() {
-            agent.set_permission_mode(new_default_mode);
+            agent.set_permission_mode(new_mode);
         }
         if thinking_choice.is_none() {
             agent.set_thinking_level(new_thinking);
@@ -428,14 +442,13 @@ impl ManagedSession {
     }
 
     /// Takes a message back that has not started a turn yet.
-    pub fn unqueue(&self, id: u64) -> bool {
+    pub fn unqueue(&self, id: u64) -> Option<ReturnedMessage> {
         let mut live = self.live();
-        let before = live.queue.len();
-        live.queue.retain(|message| message.id != id);
-        let was_there = live.queue.len() < before;
+        let at = live.queue.iter().position(|message| message.id == id)?;
+        let message = live.queue.remove(at)?;
         drop(live);
         self.tell();
-        was_there
+        Some(message.returned())
     }
 
     pub fn compact(self: &Arc<Self>, focus: Option<String>) -> Result<()> {
@@ -479,6 +492,11 @@ impl ManagedSession {
             return Ok(());
         }
         self.with_agent(|agent| agent.switch_model(&choice).map(|_| ()))
+    }
+
+    /// Keeps the mode that a saved session came with when the settings change.
+    pub fn keep_mode(&self, mode: PermissionMode) {
+        self.live().mode_choice = Some(mode);
     }
 
     pub fn set_mode(&self, mode: PermissionMode) -> Result<()> {
@@ -599,10 +617,7 @@ impl ManagedSession {
                 });
             }
             if !returned.is_empty() {
-                let messages = returned.iter().map(|message| ReturnedMessage {
-                    text: message.text.clone(),
-                    images: message.images.iter().map(Into::into).collect(),
-                });
+                let messages = returned.iter().map(Queued::returned);
                 self.events.emit_messages_returned(MessagesReturnedEvent {
                     session_id: self.id.clone(),
                     messages: messages.collect(),

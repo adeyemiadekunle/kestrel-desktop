@@ -1,8 +1,8 @@
 import { Badge, Button, IconButton } from "@kestrel-code/ui/react";
-import { GitBranch, GitMerge, SquarePaddingRight, Trash2 } from "lucide-react";
+import { Download, GitBranch, GitMerge, Search, SquarePaddingRight, Trash2 } from "lucide-react";
 import React from "react";
 import type { SessionView } from "../lib/desk";
-import { isMac } from "../lib/names";
+import { isMac, MOD } from "../lib/names";
 import { titleOf } from "../lib/sessions";
 import { MenuButton, type MenuPlace } from "./SessionMenu";
 
@@ -14,6 +14,8 @@ export interface SessionHeaderProps {
   onTogglePanel: () => void;
   isMenuOpen: boolean;
   onMenu: (place: MenuPlace | null) => void;
+  onOpenPalette?: () => void;
+  onExport?: () => void;
   onMergeWorktree?: () => void;
   onDiscardWorktree?: () => void;
 }
@@ -30,6 +32,8 @@ export function SessionHeader(props: SessionHeaderProps) {
     onTogglePanel,
     isMenuOpen,
     onMenu,
+    onOpenPalette,
+    onExport,
     onMergeWorktree,
     onDiscardWorktree,
   } = props;
@@ -38,12 +42,13 @@ export function SessionHeader(props: SessionHeaderProps) {
   const { snapshot } = view;
   const inWorktree = Boolean(snapshot.worktreeId) || isWorktreeWorkspace(snapshot.workspace);
   const branchLabel = snapshot.worktreeBranch ?? snapshot.worktreeId ?? "Worktree";
+  const canExport = view.items.length > 0 && Boolean(onExport);
   return (
     <header
       data-tauri-drag-region
       className={`flex h-[44px] shrink-0 items-center gap-1.5 border-b border-k-border pr-2 ${start}`}
     >
-      <h1 data-tauri-drag-region className="min-w-0 truncate font-semibold tracking-[-0.01em]">
+      <h1 data-tauri-drag-region className="min-w-0 truncate font-medium">
         {titleOf(view)}
       </h1>
       {inWorktree && (
@@ -78,6 +83,16 @@ export function SessionHeader(props: SessionHeaderProps) {
       )}
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      {onOpenPalette && (
+        <IconButton label={`Command palette (${MOD}K)`} onClick={onOpenPalette}>
+          <Search size={15} />
+        </IconButton>
+      )}
+      {canExport && onExport && (
+        <IconButton label="Export Markdown" onClick={onExport}>
+          <Download size={15} />
+        </IconButton>
+      )}
       <IconButton
         label={panelOpen ? "Hide side panel" : "Show side panel"}
         onClick={onTogglePanel}

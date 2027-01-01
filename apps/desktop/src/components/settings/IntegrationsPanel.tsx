@@ -26,13 +26,13 @@ export function IntegrationsPanel(
   );
 }
 
-function GitHub({ work }: PanelProps) {
+function GitHub({ work, workspace }: PanelProps) {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [code, setCode] = useState<{ code: string; page: string } | null>(null);
   const read = useCallback(() => {
     // Without an answer, the button to sign in says what is wrong.
-    api.githubStatus().then(setStatus, () => setStatus({ state: "signedOut" }));
-  }, []);
+    api.githubStatus(workspace).then(setStatus, () => setStatus({ state: "signedOut" }));
+  }, [workspace]);
   useEffect(() => {
     read();
     // For somebody who has installed `gh` meanwhile.
@@ -43,19 +43,19 @@ function GitHub({ work }: PanelProps) {
   useEffect(
     () => () => {
       isCancelled.current = true;
-      void api.githubCancel();
+      void api.githubCancel(workspace);
     },
-    [],
+    [workspace],
   );
 
   // Not as `work`, as the user can do other things here meanwhile.
   const signIn = async () => {
-    const started = await work(api.githubStart);
+    const started = await work(() => api.githubStart(workspace));
     if (!started) return;
     setCode(started);
     isCancelled.current = false;
     try {
-      setStatus(await api.githubFinish());
+      setStatus(await api.githubFinish(workspace));
     } catch (error) {
       if (!isCancelled.current) await work(() => Promise.reject(error));
     }
@@ -63,7 +63,7 @@ function GitHub({ work }: PanelProps) {
   };
   const cancel = () => {
     isCancelled.current = true;
-    void api.githubCancel();
+    void api.githubCancel(workspace);
   };
   const open = async () => {
     if (!code) return;

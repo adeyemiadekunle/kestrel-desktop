@@ -13,15 +13,18 @@ mod providers;
 mod session;
 pub mod settings;
 pub mod types;
+mod worktrees;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use approvals::{
     ApprovalChoice, DesktopApprovalHandler, InteractionBroker, InteractionEmitter, OpenInteractions,
 };
-use events::EventForwarder;
+use events::{EventForwarder, ReturnedMessage};
 use github::GitHub;
+use kestrel::config::NO_MODEL;
 use kestrel::plugins::TrustedPluginsStore;
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
+use kestrel::turn::StopSignal;
 use kestrel_sdk::{
     HarnessConfig, HeadlessHarness, PermissionMode, Session, ThinkingLevel, UsageReport,
 };
@@ -72,7 +75,8 @@ pub trait EngineBackend: Send + Sync {
     /// Takes a folder away again that was added to this session.
     fn remove_folder(&self, session_id: &str, folder: &Path) -> Result<SessionSnapshot>;
     fn compact_session(&self, session_id: &str, focus: Option<String>) -> Result<()>;
-    fn export_session(&self, session_id: &str, to: &Path) -> Result<()>;
+    /// The conversation as Markdown.
+    fn session_text(&self, session_id: &str) -> Result<String>;
     fn usage_report(&self, days: u32) -> Result<UsageReport>;
     fn send_message(
         &self,
@@ -81,7 +85,9 @@ pub trait EngineBackend: Send + Sync {
         images: Vec<PromptImageInput>,
         steer: bool,
     ) -> Result<Delivery>;
-    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool>;
+    /// Gives a waiting message back, with its images. `None` if it is no longer waiting.
+    fn unqueue_message(&self, session_id: &str, message_id: u64)
+        -> Result<Option<ReturnedMessage>>;
     fn stop(&self, session_id: &str) -> Result<bool>;
     fn switch_model(&self, session_id: &str, model: &str) -> Result<SessionSnapshot>;
     fn set_permission_mode(
@@ -95,6 +101,7 @@ pub trait EngineBackend: Send + Sync {
         level: Option<ThinkingLevel>,
     ) -> Result<SessionSnapshot>;
     fn undo(&self, session_id: &str) -> Result<UndoneTurn>;
+    fn undo_file(&self, session_id: &str, path: &str) -> Result<UndoneTurn>;
     /// Brings back what was undone last, and says which files that changed.
     fn redo(&self, session_id: &str) -> Result<Vec<String>>;
     /// The messages of the user that the conversation can go back to, the last one first.
@@ -112,6 +119,7 @@ pub trait EngineBackend: Send + Sync {
     fn inspector(&self, session_id: &str) -> Result<InspectorSnapshot>;
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>>;
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>>;
+    fn list_directory(&self, workspace: &Path, dir: &str) -> Result<Vec<DirEntry>>;
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile>;
     fn open_interactions(&self) -> OpenInteractions;
     fn resolve_approval(
@@ -141,7 +149,10 @@ pub trait EngineBackend: Send + Sync {
         address: Option<&str>,
         check: bool,
     ) -> Result<()>;
-    fn auth_remove(&self, provider: &str) -> Result<()>;
+    /// `name` is a provider, or `chatgpt`.
+    fn auth_remove(&self, name: &str) -> Result<()>;
+    /// Uses this one of two that are saved, such as `openai` and `chatgpt`.
+    fn auth_use(&self, name: &str) -> Result<()>;
     /// Lets the user sign in with their browser, and waits for that.
     fn provider_sign_in(&self, provider: &str) -> Result<()>;
     /// Says where the user's models are, such as in which region.
@@ -164,9 +175,8 @@ pub struct EmbeddedKestrelBackend {
     /// Per-session / per-workspace open locks (`4a`): one slow MCP server never blocks other
     /// sessions or projects.
     opening_keys: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Remembered `(history_root, workspace)` for every opened session so evicted (>6) idle
-    /// sessions reload on demand (preserving worktree isolation when still present).
-    session_workspaces: Mutex<HashMap<String, (PathBuf, PathBuf)>>,
+    /// The project of every opened session, so that evicted (>6) idle sessions reload on demand.
+    history_roots: Mutex<HashMap<String, PathBuf>>,
     /// Session-scoped "Allow in this session" rules kept outside individual agents (`4d`).
     session_approvals: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// The settings of each project that the user was shown, as a hash.
@@ -194,7 +204,7 @@ impl EmbeddedKestrelBackend {
         Arc::new(Self {
             sessions: Mutex::default(),
             opening_keys: Mutex::default(),
-            session_workspaces: Mutex::default(),
+            history_roots: Mutex::default(),
             session_approvals: Mutex::default(),
             shown_settings: Mutex::default(),
             broker: InteractionBroker::new(),
@@ -252,31 +262,44 @@ impl EmbeddedKestrelBackend {
             return Ok(session);
         }
         let remembered = self
-            .session_workspaces
+            .history_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .cloned();
-        if let Some((history_root, workspace)) = remembered {
+        if let Some(history_root) = remembered {
             let lock = self.open_lock(id);
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(session) = self.sessions().get(id).cloned() {
                 return Ok(session);
             }
             if let Ok(earlier) = Session::find(&history_root, id) {
-                let run_dir = if workspace.is_dir() {
-                    workspace
-                } else {
-                    history_root.clone()
-                };
-                let (mut agent, model) = self.build(&run_dir, Some(earlier))?;
-                agent.inner_mut().session.workspace_root = history_root;
-                return Ok(self.add(agent, model));
+                return self.reopen(&history_root, earlier);
             }
         }
         Err(anyhow!(
             "this session is not open any more. Choose it again."
         ))
+    }
+
+    /// Opens a saved session where it worked before, which can be a worktree.
+    fn reopen(&self, project: &Path, earlier: Session) -> Result<Arc<ManagedSession>> {
+        let id = earlier.id.clone();
+        let (folder, note) = worktrees::folder_of(project, &id)?;
+        let (mut agent, model) = self.build(&folder, Some(earlier))?;
+        let inner = agent.inner_mut();
+        inner.session.workspace_root = project.to_path_buf();
+        inner.notes.extend(note.map(String::from));
+        let mode = inner.policy.mode;
+        let session = self.add(agent, model)?;
+        if mode != session.config().default_mode {
+            session.keep_mode(mode);
+        }
+        if note.is_some() {
+            // It was said now.
+            worktrees::forget(project, &id);
+        }
+        Ok(session)
     }
 
     fn trust(&self) -> WorkspaceTrust {
@@ -307,7 +330,12 @@ impl EmbeddedKestrelBackend {
         let of_session = earlier.as_ref();
         let of_session = of_session.and_then(|s| config.model_of_session(&s.model_spec));
         let model = of_session.unwrap_or_else(|| config.default_model.clone());
-        let mut mode = self.first_mode(workspace, &config);
+        let model = if model == NO_MODEL {
+            providers::first_ready_default_model().unwrap_or(model)
+        } else {
+            model
+        };
+        let mut mode = config.default_mode;
         // The file of a session can come with the project, so it can only make this stricter.
         if let Some(earlier) = earlier.as_ref().and_then(|s| s.mode) {
             if earlier.is_stricter_than(mode) {
@@ -347,35 +375,13 @@ impl EmbeddedKestrelBackend {
         Ok((agent, model))
     }
 
-    /// The mode of a new session: the user's own choice, or one that asks before it changes files.
-    fn first_mode(&self, workspace: &Path, config: &HarnessConfig) -> PermissionMode {
-        let careful = PermissionMode::Interactive;
-        let user_file = HarnessConfig::default_user_config_path(workspace, false);
-        let files = [Some(user_file), self.options.config_path.clone()];
-        let has_choice = files.into_iter().flatten().any(|file| {
-            std::fs::read_to_string(file).is_ok_and(|text| {
-                text.lines()
-                    .filter_map(|line| line.split_once('='))
-                    .any(|(name, _)| name.trim() == "default_mode")
-            })
-        });
-        // The settings of a project do not make it less careful.
-        if has_choice || config.default_mode.is_stricter_than(careful) {
-            config.default_mode
-        } else {
-            careful
-        }
-    }
-
-    fn add(&self, agent: HeadlessHarness, model: String) -> Arc<ManagedSession> {
+    fn add(&self, agent: HeadlessHarness, model: String) -> Result<Arc<ManagedSession>> {
         let session = ManagedSession::new(agent, model, self.events.clone());
-        self.session_workspaces
+        worktrees::remember(&session.history_root, &session.id, &session.workspace)?;
+        self.history_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                session.id.clone(),
-                (session.history_root.clone(), session.workspace.clone()),
-            );
+            .insert(session.id.clone(), session.history_root.clone());
         let mut sessions = self.sessions();
         sessions.insert(session.id.clone(), session.clone());
         let mut idle: Vec<_> = sessions
@@ -392,7 +398,44 @@ impl EmbeddedKestrelBackend {
         drop(sessions);
         // Their MCP servers may take a while to end.
         std::thread::spawn(move || drop(old));
-        session
+        Ok(session)
+    }
+
+    /// Whether no session works in the worktree of this one, which is about to go.
+    fn ensure_worktree_is_idle(&self, session: &ManagedSession) -> Result<()> {
+        let is_busy = |other: &Arc<ManagedSession>| {
+            other.id != session.id && other.workspace == session.workspace && other.is_running()
+        };
+        ensure!(
+            !self.sessions().values().any(is_busy),
+            "Another session still works in this worktree. Stop it, or wait until it is done."
+        );
+        Ok(())
+    }
+
+    /// Closes the sessions of a worktree that is gone. They open in the project the next time.
+    fn close_sessions_in(&self, project: &Path, worktree: &Path) {
+        let mut closed = Vec::new();
+        self.sessions().retain(|_, session| {
+            let stays = session.workspace != worktree;
+            if !stays {
+                closed.push(session.clone());
+            }
+            stays
+        });
+        let ids: Vec<String> = closed.iter().map(|session| session.id.clone()).collect();
+        drop(closed);
+        for id in ids {
+            wait_until_free(project, &id);
+        }
+    }
+}
+
+/// Its MCP servers may take a moment to end, and something may still read from it.
+fn wait_until_free(project: &Path, id: &str) {
+    let start = Instant::now();
+    while Session::is_open(project, id) && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -484,7 +527,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
             }
             None => {
                 let (agent, model) = self.build(&folder, None)?;
-                self.add(agent, model)
+                self.add(agent, model)?
             }
         };
         Ok(opened(&session))
@@ -509,7 +552,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
         let (mut agent, model) = self.build(&wt.path, None)?;
         // Store session history in the main project root so it survives worktree removal (`2B`).
         agent.inner_mut().session.workspace_root = main_folder;
-        let session = self.add(agent, model);
+        let session = self.add(agent, model)?;
         Ok(opened(&session))
     }
 
@@ -523,6 +566,7 @@ impl EngineBackend for EmbeddedKestrelBackend {
             .snapshot()
             .worktree_id
             .context("this session is not running in an isolated worktree")?;
+        self.ensure_worktree_is_idle(&session)?;
         let _ = kestrel::worktree::WorktreeManager::commit_all_if_dirty(
             &session.workspace,
             "kestrel desktop worktree changes",
@@ -534,10 +578,19 @@ impl EngineBackend for EmbeddedKestrelBackend {
             commit,
             &|_| Ok(()),
         )?;
+        if outcome.cleaned_up {
+            let (project, worktree) = (session.history_root.clone(), session.workspace.clone());
+            drop(session);
+            self.close_sessions_in(&project, &worktree);
+        }
         Ok(WorktreeMergeResult {
             merged: outcome.merged,
             cleaned_up: outcome.cleaned_up,
-            summary: outcome.summary,
+            // Neither works here. The first knows only of what this session wrote, and the second
+            // would also take what the user had changed in these files.
+            summary: outcome
+                .summary
+                .replace("; use `/undo` or `git checkout` to revert", ""),
             conflicts: outcome.conflicts,
         })
     }
@@ -552,7 +605,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
             .snapshot()
             .worktree_id
             .context("this session is not running in an isolated worktree")?;
+        self.ensure_worktree_is_idle(&session)?;
         kestrel::worktree::WorktreeManager::remove(&session.history_root, &wt_id, true)?;
+        let (project, worktree) = (session.history_root.clone(), session.workspace.clone());
+        drop(session);
+        self.close_sessions_in(&project, &worktree);
         Ok(())
     }
 
@@ -565,23 +622,35 @@ impl EngineBackend for EmbeddedKestrelBackend {
             return Ok(opened(&session));
         }
         let earlier = Session::find(&folder, session_id)?;
-        let remembered_wt = self
-            .session_workspaces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session_id)
-            .map(|(_, wt)| wt.clone())
-            .filter(|wt| wt != &folder && wt.is_dir());
-        let run_dir = remembered_wt.unwrap_or_else(|| folder.clone());
-        let (mut agent, model) = self.build(&run_dir, Some(earlier))?;
-        agent.inner_mut().session.workspace_root = folder;
-        Ok(opened(&self.add(agent, model)))
+        Ok(opened(&*self.reopen(&folder, earlier)?))
     }
 
     fn fork_session(&self, session_id: &str) -> Result<OpenedSession> {
         let session = self.session_or_reload(session_id)?;
         let copy = session.with_agent(HeadlessHarness::fork)?;
-        self.open_session(&session.history_root, &copy)
+        let project = &session.history_root;
+        // With a worktree of its own, neither is in the way of the other.
+        let (own, note) = match worktrees::copy_of(project, &session.workspace) {
+            Ok(own) => (own, None),
+            Err(e) => (None, Some(format!("{}: {e:#}", worktrees::IS_SHARED))),
+        };
+        let folder = own.as_ref().map_or(&session.workspace, |tree| &tree.path);
+        worktrees::remember(project, &copy, folder).inspect_err(|_| {
+            let _ = Session::delete(project, &copy);
+            if let Some(own) = &own {
+                let _ = kestrel::worktree::WorktreeManager::remove(project, &own.id, true);
+            }
+        })?;
+        let fork = self.open_session(project, &copy)?;
+        let Some(note) = note else {
+            return Ok(fork);
+        };
+        let fork = self.session(&copy)?;
+        fork.with_agent(|agent| {
+            agent.inner_mut().notes.push(note);
+            Ok(())
+        })?;
+        Ok(opened(&fork))
     }
 
     fn rename_session(&self, workspace: &Path, session_id: &str, name: &str) -> Result<()> {
@@ -617,14 +686,18 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn delete_session(&self, workspace: &Path, session_id: &str) -> Result<()> {
         let folder = canonical(workspace)?;
         self.close(&folder, session_id)?;
-        Session::delete(&folder, session_id)
+        Session::delete(&folder, session_id)?;
+        worktrees::forget(&folder, session_id);
+        Ok(())
     }
 
     fn move_session(&self, workspace: &Path, session_id: &str, to: &Path) -> Result<String> {
         let folder = canonical(workspace)?;
         let to = canonical(to)?;
         self.close(&folder, session_id)?;
-        Session::move_to(&folder, session_id, &to)
+        let there = Session::move_to(&folder, session_id, &to)?;
+        worktrees::forget(&folder, session_id);
+        Ok(there)
     }
 
     fn add_folder(
@@ -664,10 +737,9 @@ impl EngineBackend for EmbeddedKestrelBackend {
         self.session_or_reload(session_id)?.compact(focus)
     }
 
-    fn export_session(&self, session_id: &str, to: &Path) -> Result<()> {
+    fn session_text(&self, session_id: &str) -> Result<String> {
         let session = self.session_or_reload(session_id)?;
-        let text = session.with_agent(|agent| Ok(agent.export_markdown()))?;
-        std::fs::write(to, text).with_context(|| format!("{} cannot be written", to.display()))
+        session.with_agent(|agent| Ok(agent.export_markdown()))
     }
 
     fn usage_report(&self, days: u32) -> Result<UsageReport> {
@@ -699,7 +771,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(session.deliver(text, images, steer))
     }
 
-    fn unqueue_message(&self, session_id: &str, message_id: u64) -> Result<bool> {
+    fn unqueue_message(
+        &self,
+        session_id: &str,
+        message_id: u64,
+    ) -> Result<Option<ReturnedMessage>> {
         Ok(self.session(session_id)?.unqueue(message_id))
     }
 
@@ -743,6 +819,15 @@ impl EngineBackend for EmbeddedKestrelBackend {
     fn undo(&self, session_id: &str) -> Result<UndoneTurn> {
         let session = self.session(session_id)?;
         let undone = session.with_agent(|agent| agent.inner_mut().undo())?;
+        Ok(UndoneTurn {
+            files: session.names_of(&undone.restored),
+            note: undone.note(),
+        })
+    }
+
+    fn undo_file(&self, session_id: &str, path: &str) -> Result<UndoneTurn> {
+        let session = self.session(session_id)?;
+        let undone = session.with_agent(|agent| agent.inner_mut().undo_file(path))?;
         Ok(UndoneTurn {
             files: session.names_of(&undone.restored),
             note: undone.note(),
@@ -794,15 +879,19 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>> {
         let session = session_id.and_then(|id| self.session(id).ok());
-        let models = match session {
-            Some(session) => session.config().all_models(),
-            None => HarnessConfig::default().all_models(),
-        };
-        Ok(providers::known(models))
+        // A project can have keys of its own.
+        let project = session.as_ref().map(|session| session.workspace.as_path());
+        let _project = kestrel::turn::join(Some(StopSignal::for_project(project)));
+        let config = session.map(|session| session.config()).unwrap_or_default();
+        Ok(providers::usable(config.available_models()))
     }
 
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>> {
         Ok(project::find_files(&canonical(workspace)?, query, 40))
+    }
+
+    fn list_directory(&self, workspace: &Path, dir: &str) -> Result<Vec<DirEntry>> {
+        project::list_directory(&canonical(workspace)?, dir)
     }
 
     fn read_file(&self, workspace: &Path, file: &str) -> Result<ShownFile> {
@@ -901,18 +990,26 @@ impl EngineBackend for EmbeddedKestrelBackend {
         check: bool,
     ) -> Result<()> {
         providers::save_key(provider, key, address, check)?;
+        self.apply_default_on_connect(provider);
         self.renew_keys();
         Ok(())
     }
 
-    fn auth_remove(&self, provider: &str) -> Result<()> {
-        providers::remove_key(provider)?;
+    fn auth_remove(&self, name: &str) -> Result<()> {
+        providers::remove(name)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn auth_use(&self, name: &str) -> Result<()> {
+        providers::use_saved(name)?;
         self.renew_keys();
         Ok(())
     }
 
     fn provider_sign_in(&self, provider: &str) -> Result<()> {
         providers::sign_in(provider)?;
+        self.apply_default_on_connect(provider);
         self.renew_keys();
         Ok(())
     }
@@ -941,7 +1038,6 @@ impl EmbeddedKestrelBackend {
         Ok(Place {
             file: self.settings_file(workspace),
             workspace,
-            first_mode: self.first_mode(workspace, &config),
             config,
             plugin_trust: TrustedPluginsStore::new(
                 trust_store.unwrap_or_else(TrustedPluginsStore::default_path),
@@ -965,7 +1061,7 @@ impl EmbeddedKestrelBackend {
             );
             self.sessions().remove(id);
         }
-        self.session_workspaces
+        self.history_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(id);
@@ -974,11 +1070,7 @@ impl EmbeddedKestrelBackend {
             .unwrap_or_else(|e| e.into_inner())
             .remove(id);
         drop(open);
-        // Its MCP servers may take a moment to end, and something may still read from it.
-        let start = Instant::now();
-        while Session::is_open(workspace, id) && start.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_until_free(workspace, id);
         Ok(())
     }
 
@@ -1005,12 +1097,9 @@ impl EmbeddedKestrelBackend {
             &session.workspace,
             &trust,
         ) {
-            let same_mcp = fresh.mcp_servers.len() == current.mcp_servers.len()
-                && fresh
-                    .mcp_servers
-                    .iter()
-                    .zip(&current.mcp_servers)
-                    .all(|(a, b)| a.name == b.name && a.command == b.command && a.url == b.url);
+            // All of it: another argument, header or key makes another server.
+            let same_mcp = serde_json::to_value(&fresh.mcp_servers).ok()
+                == serde_json::to_value(&current.mcp_servers).ok();
             let same_folders = fresh.folders == current.folders
                 && fresh.project_folders.len() == current.project_folders.len()
                 && fresh
@@ -1026,10 +1115,44 @@ impl EmbeddedKestrelBackend {
             }
         }
         let earlier = (!session.is_empty())
-            .then(|| Session::find(&session.workspace, &session.id))
+            .then(|| Session::find(&session.history_root, &session.id))
             .transpose()?;
-        let (agent, model) = self.build(&session.workspace, earlier)?;
+        let (mut agent, model) = self.build(&session.workspace, earlier)?;
+        agent.inner_mut().session.workspace_root = session.history_root.clone();
         session.replace_agent(agent, model)
+    }
+
+    /// When a provider (such as OpenRouter) is connected and no default model is configured yet,
+    /// persists that provider's starter model and switches any open `NO_MODEL` sessions to it.
+    fn apply_default_on_connect(&self, provider_name: &str) {
+        let Ok(provider) = providers::parse(provider_name) else {
+            return;
+        };
+        let Some(default_model) = providers::default_model_for(provider) else {
+            return;
+        };
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        let workspace = sessions
+            .first()
+            .map(|s| s.workspace.clone())
+            .or_else(|| std::env::current_dir().ok());
+        if let Some(workspace) = workspace {
+            let needs_default = HarnessConfig::load_with_trust(
+                self.options.config_path.as_deref(),
+                &workspace,
+                &self.trust(),
+            )
+            .is_ok_and(|cfg| cfg.default_model == NO_MODEL);
+            if needs_default {
+                let file = self.settings_file(&workspace);
+                let _ = HarnessConfig::set_default_model(&file, &default_model);
+            }
+        }
+        for session in sessions {
+            if session.snapshot().needs_model && session.switch_model(&default_model).is_ok() {
+                session.tell();
+            }
+        }
     }
 
     /// Sessions that are open already use a key from now on, too.

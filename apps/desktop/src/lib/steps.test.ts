@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "./desk";
-import { countEdit, partsOf, summarize, type Work } from "./steps";
+import {
+  answeredQuestions,
+  countEdit,
+  latestPlan,
+  partsOf,
+  summarize,
+  turnFileChanges,
+  type Work,
+} from "./steps";
 
 let id = 0;
 const step = (name: string, args: Record<string, unknown> = {}, status: "ok" | "error" | "running" = "ok") =>
@@ -64,5 +72,67 @@ describe("the steps of a reply", () => {
     expect(countEdit("a\na", "a")).toEqual({ added: 0, removed: 1 });
     expect(countEdit("", "a\nb")).toEqual({ added: 2, removed: 0 });
     expect(countEdit("a", "a")).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("extracts latest plan steps from task_plan and exit_plan_mode", () => {
+    const planStep = step("exit_plan_mode", {
+      title: "Add auth",
+      plan: "Details",
+      steps: [
+        { title: "Add middleware", status: "done" },
+        { title: "Add tests", status: "in_progress" },
+      ],
+    });
+    expect(latestPlan([planStep])).toEqual([
+      { title: "Add middleware", status: "done" },
+      { title: "Add tests", status: "in_progress" },
+    ]);
+  });
+
+  it("aggregates edited files per turn across edit_file and write_file", () => {
+    const items: ChatItem[] = [
+      edit("src/app.py", "x = 1", "x = 2\ny = 3"),
+      step("write_file", { path: "cmd/main.go", content: "package main\nfunc main() {}" }),
+    ];
+    expect(turnFileChanges(items)).toEqual([
+      { path: "src/app.py", added: 2, removed: 1 },
+      { path: "cmd/main.go", added: 2, removed: 0 },
+    ]);
+  });
+
+  it("count a file as changed only once the edit is made", () => {
+    const args = { path: "a.js", old_string: "1", new_string: "2" };
+    // While Kestrel still asks, and after the user said no.
+    for (const status of ["running", "error"] as const) {
+      expect(turnFileChanges([step("edit_file", args, status)])).toEqual([]);
+    }
+    expect(turnFileChanges([step("edit_file", args)])).toEqual([{ path: "a.js", added: 1, removed: 1 }]);
+  });
+
+  it("extracts answered single and multi-question Q&A pairs from ask_user steps", () => {
+    const single: ChatItem = {
+      id: ++id,
+      kind: "step",
+      callId: "q1",
+      name: "ask_user",
+      args: { question: "Host binding?" },
+      status: "ok",
+      output: "Question: Host binding?\nThe user answered: Bind to 127.0.0.1 locally",
+    };
+    const multi: ChatItem = {
+      id: ++id,
+      kind: "step",
+      callId: "q2",
+      name: "ask_user",
+      args: {},
+      status: "ok",
+      output:
+        "1. Question: Database?\n   The user answered: PostgreSQL\n2. Question: Cache?\n   The user gave no answer.",
+    };
+    expect(answeredQuestions([single, multi])).toEqual([
+      { question: "Host binding?", answer: "Bind to 127.0.0.1 locally" },
+      { question: "Database?", answer: "PostgreSQL" },
+      { question: "Cache?", answer: null },
+    ]);
   });
 });

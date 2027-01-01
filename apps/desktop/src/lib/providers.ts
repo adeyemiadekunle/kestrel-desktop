@@ -1,4 +1,4 @@
-import type { ModelCatalogItem } from "../types";
+import type { ModelCatalogItem, ProviderAuthStatus } from "../types";
 import { modelName } from "./names";
 import { rank } from "./suggest";
 
@@ -43,15 +43,92 @@ const PROVIDERS: Record<string, Provider> = {
   compatible: { name: "Other server" },
 };
 
+/** What Kestrel calls the sign-in to OpenAI that is not a key. */
+export const CHATGPT = "chatgpt";
+
+/**
+ * What the user can do about the access to a provider. For OpenAI, they choose between ChatGPT and
+ * a key, which can both be saved. `picked` is what they have clicked on since.
+ */
+export function choicesOf(
+  { provider, source, saved }: ProviderAuthStatus,
+  picked: string | null = null,
+) {
+  const used = saved.find((one) => one.isUsed)?.name ?? null;
+  // A key from the environment comes first, so to save another would change nothing.
+  const canAdd = !source || used !== null || Boolean(providerOf(provider).command);
+  const has = (name: string) => saved.some((one) => one.name === name);
+  const hasChoice = provider === "openai" && canAdd;
+  const chosen = hasChoice ? (picked ?? used) : null;
+  return {
+    /** Where the access comes from if Kestrel did not save it. */
+    otherSource: used ? null : source,
+    hasChoice,
+    chosen,
+    used,
+    shown: hasChoice ? saved.filter((one) => one.name === chosen) : saved,
+    canAddKey:
+      canAdd && provider !== "ollama" && !has(provider) && (!hasChoice || chosen === provider),
+    canSignIn:
+      canAdd &&
+      ((provider === "openrouter" && !has(provider)) || (chosen === CHATGPT && !has(CHATGPT))),
+  };
+}
+
+export const OPENROUTER_DEFAULT_MODEL = "openrouter/nvidia/nemotron-3.5-super-vl:free";
+
+/** Default starter model for a provider when the user connects it. */
+export function providerDefaultModel(
+  models: ModelCatalogItem[],
+  provider: string,
+): ModelCatalogItem | null {
+  const ofProvider = models.filter((m) => m.provider === provider);
+  if (provider === "openrouter") {
+    return (
+      ofProvider.find((m) => m.spec === OPENROUTER_DEFAULT_MODEL) ??
+      ofProvider[0] ??
+      null
+    );
+  }
+  return ofProvider[0] ?? null;
+}
+
+/** The model for a session that has none yet: the first that can be used. */
+export function defaultModelFor(models: ModelCatalogItem[]): ModelCatalogItem | null {
+  const ready = models.filter((m) => m.hasCredentials);
+  if (ready.length === 0) return null;
+  const openrouter = providerDefaultModel(ready, "openrouter");
+  if (ready.every((m) => m.provider === "openrouter") && openrouter) {
+    return openrouter;
+  }
+  return ready[0] ?? null;
+}
+
 export function providerOf(id: string): Provider {
   return PROVIDERS[id] ?? { name: id };
+}
+
+/**
+ * An error of Kestrel as the app shows it. If a key is missing, Kestrel tells what to do in a
+ * terminal, which is of no use here.
+ */
+export function shownError(error: string): string {
+  const missing = /no API key for \S+?(?: \((.*)\))?\. Run `kestrel auth login (\S+)`/s.exec(error);
+  if (!missing) return error;
+  const [, problem, account = ""] = missing;
+  const name = providerName(account);
+  if (!problem) return `There is no API key for ${name} yet. Add one in Models.`;
+  if (problem.includes("macOS did not get your permission")) {
+    return `Kestrel couldn't read your saved ${name} key because macOS didn't get your permission. Send the message again and choose Always Allow.`;
+  }
+  return `Kestrel couldn't read your saved ${name} key: ${problem.replace(/^could not read the saved key from /, "")}`;
 }
 
 export function providerName(id: string): string {
   return providerOf(id).name;
 }
 
-/** The models that Kestrel knows, and then all others that the providers themselves have. */
+/** The models that Kestrel offers, and then those that the providers have got since. */
 export function withOthers(
   known: ModelCatalogItem[],
   others: ModelCatalogItem[],

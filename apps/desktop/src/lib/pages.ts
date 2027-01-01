@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { type Dispatch, useEffect, useRef } from "react";
 import { errorText } from "./names";
 import { pageAt, type PanelAction, type PanelState } from "./panel";
+import { isTauriRuntime } from "./webPreview";
 
 export type Steer = { to: "back" | "forward" | "reload" } | { to: "address"; url: string };
 type Place = { x: number; y: number; width: number; height: number };
@@ -58,6 +59,7 @@ export function usePages(
   latest.current = { panel, onProblem };
 
   useEffect(() => {
+    if (!isTauriRuntime()) return;
     const failed = (error: unknown) => latest.current.onProblem(errorText(error));
     if (!open.current) {
       // Of an interface that was loaded before this one.
@@ -77,6 +79,7 @@ export function usePages(
   }, [panel]);
 
   useEffect(() => {
+    if (!isTauriRuntime()) return;
     const end = listen<PageEvent>("kestrel://page", ({ payload }) => {
       const { id, url } = payload;
       if (payload.kind === "loaded") {

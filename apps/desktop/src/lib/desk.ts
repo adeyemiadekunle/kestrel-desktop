@@ -15,8 +15,44 @@ import type {
   QuestionRequest,
   SessionSnapshot,
 } from "../types";
+import { ownPath } from "./places";
 
-export type ChatItem = { id: number } & (
+export interface HelperToolTrace {
+  callId: string;
+  name: string;
+  title: string;
+  args: Record<string, unknown>;
+  status: "running" | "ok" | "error";
+  output: string;
+  durationMs?: number;
+}
+
+export type HelperItem = {
+  id: number;
+  kind: "helper";
+  helperId: number;
+  /** The one that started it. Without it, that was Kestrel itself. */
+  parent?: number;
+  /** Which call started it, and which task of that call it has. */
+  call?: string;
+  role: string;
+  input?: string;
+  steps: string[];
+  traces: HelperToolTrace[];
+  thinking: string;
+  output: string;
+  costUsd?: number;
+  done: boolean;
+  failed?: boolean;
+};
+
+export type ChatItem = {
+  id: number;
+  /** When it began, on the clock of its turn. Missing if that is not known, as for saved messages. */
+  at?: number;
+  /** When the turn ended whose last item this is, on the same clock. */
+  until?: number;
+} & (
   | {
       kind: "user";
       text: string;
@@ -36,7 +72,7 @@ export type ChatItem = { id: number } & (
       output: string;
       durationMs?: number;
     }
-  | { kind: "helper"; helperId: number; role: string; steps: string[]; done: boolean }
+  | Omit<HelperItem, "id">
   | { kind: "note" | "error"; text: string }
 );
 type NewItem = ChatItem extends infer Item ? (Item extends ChatItem ? Omit<Item, "id"> : never) : never;
@@ -46,8 +82,16 @@ export interface SessionView {
   items: ChatItem[];
   /** What Kestrel does right now, in its own words. */
   status: string;
-  /** When the turn began, in milliseconds since 1970. 0 if that is not known. */
+  /** The kind of that, such as `running_tool`. */
+  activity: string;
+  /** When what `status` names began, in milliseconds since 1970. 0 if that is not known. */
+  stepSince: number;
+  /** When the turn began, in milliseconds since 1970. 0 if that is not known, or it is over. */
   since: number;
+  /** How long this turn has waited for the user so far, in milliseconds. That is no work. */
+  waited: number;
+  /** When it began to wait for the user, in milliseconds since 1970. 0 if it does not wait. */
+  waitsSince: number;
   /** Whether what was said earlier has been loaded. */
   loaded: boolean;
   /** Whether a part of the turn is missing, as the window opened in the middle of it. */
@@ -96,8 +140,8 @@ export type DeskAction =
   | { type: "snapshot"; snapshot: SessionSnapshot }
   | { type: "started"; sessionId: string; text: string; images: PromptImage[]; at: number }
   | { type: "delivered"; sessionId: string; text: string; delivery: Delivery }
-  | { type: "harness"; sessionId: string; event: { type: string } }
-  | { type: "turnError"; sessionId: string; error: string }
+  | { type: "harness"; sessionId: string; event: { type: string }; at?: number }
+  | { type: "turnError"; sessionId: string; error: string; at?: number }
   | {
       type: "returned";
       sessionId: string;
@@ -106,8 +150,8 @@ export type DeskAction =
   /** The conversation went back to before a message, which is for the user to change. */
   | { type: "wentBack"; opened: OpenedSession; message: Draft; note: string }
   | { type: "note"; sessionId: string; text: string }
-  | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[] }
-  | { type: "answered"; requestId: number }
+  | { type: "asked"; approvals: ApprovalRequest[]; questions: QuestionRequest[]; at?: number }
+  | { type: "answered"; requestId: number; at?: number }
   | { type: "draft"; sessionId: string; draft: Draft }
   | { type: "draftUpdate"; sessionId: string; update: (prev: Draft) => Draft }
   | { type: "failed"; text: string }
@@ -132,10 +176,13 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
       return takeSnapshot(state, action.snapshot);
     case "started":
       return change(state, action.sessionId, (chat) => {
+        chat.view.waited = 0;
+        chat.view.waitsSince = 0;
         chat.add({ kind: "user", text: action.text, images: action.images });
         chat.view.status = "";
         chat.view.since = action.at;
-      });
+        chat.view.stepSince = 0;
+      }, action.at);
     case "delivered":
       if (action.delivery !== "steered") return state;
       return change(state, action.sessionId, (chat) => {
@@ -146,13 +193,17 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         if (!seen) chat.add({ kind: "user", text: action.text, images: [], steer: "waiting" });
       });
     case "harness":
-      return change(state, action.sessionId, (chat) => takeEvent(chat, action.event as HarnessEvent));
+      return change(state, action.sessionId, (chat) =>
+        takeEvent(chat, action.event as HarnessEvent, action.at),
+        action.at,
+      );
     case "turnError":
       return change(state, action.sessionId, (chat) => {
         chat.close();
         chat.add({ kind: "error", text: action.error });
+        chat.end();
         chat.view.status = "";
-      });
+      }, action.at);
     case "returned":
       return giveBack(state, action.sessionId, action.messages);
     case "wentBack": {
@@ -171,18 +222,40 @@ export function reduceDesk(state: DeskState, action: DeskAction): DeskState {
         <T extends { requestId: number }>(known: T[]) =>
         (ask: T) =>
           known.every((other) => other.requestId !== ask.requestId);
-      return {
+      const approvals = action.approvals.filter(isNew(state.approvals));
+      const questions = action.questions.filter(isNew(state.questions));
+      const next = {
         ...state,
-        approvals: [...state.approvals, ...action.approvals.filter(isNew(state.approvals))],
-        questions: [...state.questions, ...action.questions.filter(isNew(state.questions))],
+        approvals: [...state.approvals, ...approvals],
+        questions: [...state.questions, ...questions],
       };
+      const waiting = new Set([...approvals, ...questions].map((ask) => ask.sessionId));
+      return [...waiting].reduce(
+        (desk, id) =>
+          change(desk, id, (chat) => {
+            chat.view.waitsSince ||= action.at ?? 0;
+          }),
+        next,
+      );
     }
-    case "answered":
-      return {
+    case "answered": {
+      const isIt = (ask: { requestId: number }) => ask.requestId === action.requestId;
+      const answered = [...state.approvals, ...state.questions].find(isIt);
+      if (!answered) return state;
+      const next = {
         ...state,
-        approvals: state.approvals.filter((ask) => ask.requestId !== action.requestId),
-        questions: state.questions.filter((ask) => ask.requestId !== action.requestId),
+        approvals: state.approvals.filter((ask) => !isIt(ask)),
+        questions: state.questions.filter((ask) => !isIt(ask)),
       };
+      // The tool only starts now.
+      return change(next, answered.sessionId, (chat) => {
+        chat.view.stepSince = action.at ?? 0;
+        if (waitingSessions(next).has(answered.sessionId)) return;
+        const { waitsSince } = chat.view;
+        if (waitsSince && action.at) chat.view.waited += Math.max(0, action.at - waitsSince);
+        chat.view.waitsSince = 0;
+      });
+    }
     case "draft":
       return { ...state, drafts: { ...state.drafts, [action.sessionId]: action.draft } };
     case "draftUpdate": {
@@ -211,6 +284,8 @@ class Chat {
   constructor(
     view: SessionView,
     private nextId: number,
+    /** When what changes it happened, in milliseconds since 1970. 0 if that is not known. */
+    private now = 0,
   ) {
     this.view = { ...view, items: [...view.items] };
   }
@@ -224,7 +299,20 @@ class Chat {
     return this.items[this.items.length - 1];
   }
   add(item: NewItem) {
-    this.items.push({ ...item, id: this.nextId++ } as ChatItem);
+    this.items.push({ ...item, id: this.nextId++, ...(this.now && { at: this.clock }) } as ChatItem);
+  }
+  /** The time without that in which Kestrel waited for the user, so it stands still meanwhile. */
+  private get clock() {
+    const { waited, waitsSince } = this.view;
+    return (waitsSince ? Math.min(this.now, waitsSince) : this.now) - waited;
+  }
+  /** The turn ended now. What fails later, such as another command, is not a part of it. */
+  end() {
+    if (!this.view.since) return;
+    // The model never saw a message that still waits, so that goes away.
+    const at = this.items.findLastIndex((item) => item.kind !== "user" || item.steer !== "waiting");
+    if (at >= 0 && this.now) this.put(at, { ...this.items[at], until: this.clock });
+    this.view.since = 0;
   }
   put(at: number, item: ChatItem) {
     this.items[at] = item;
@@ -264,10 +352,15 @@ class Chat {
   }
 }
 
-function change(state: DeskState, sessionId: string, act: (chat: Chat) => void): DeskState {
+function change(
+  state: DeskState,
+  sessionId: string,
+  act: (chat: Chat) => void,
+  at = 0,
+): DeskState {
   const view = state.sessions[sessionId];
   if (!view) return state;
-  const chat = new Chat(view, state.nextId);
+  const chat = new Chat(view, state.nextId, at);
   act(chat);
   return {
     ...state,
@@ -277,7 +370,36 @@ function change(state: DeskState, sessionId: string, act: (chat: Chat) => void):
 }
 
 function newView(snapshot: SessionSnapshot): SessionView {
-  return { snapshot, items: [], status: "", since: 0, loaded: false, partial: false, steps: 0 };
+  return {
+    snapshot,
+    items: [],
+    status: "",
+    activity: "",
+    stepSince: 0,
+    since: 0,
+    waited: 0,
+    waitsSince: 0,
+    loaded: false,
+    partial: false,
+    steps: 0,
+  };
+}
+
+/**
+ * The step that runs now. The model can ask for several at once, which then run one after the other,
+ * so that is the first which is not done. `null` if the status says it better.
+ */
+export function runningStep({ items, activity }: SessionView): (ChatItem & { kind: "step" }) | null {
+  const isRunning = (item?: ChatItem): item is ChatItem & { kind: "step" } =>
+    item?.kind === "step" && item.status === "running";
+  if (activity === "preparing_sandbox" || !isRunning(items.at(-1))) return null;
+  return items.find(isRunning) ?? null;
+}
+
+/** The start of what the line below the chat names, or that of the turn if it names nothing. */
+export function workingSince(view: SessionView): number {
+  if (runningStep(view) || view.status) return view.stepSince;
+  return view.since && view.since + view.waited;
 }
 
 function takeSnapshot(state: DeskState, snapshot: SessionSnapshot): DeskState {
@@ -361,16 +483,27 @@ const OUTCOMES: Record<string, string> = {
   checks_failed: "Kestrel ended while the checks of the project still fail.",
 };
 
-function takeEvent(chat: Chat, event: HarnessEvent) {
+/** What a tool returned. The web preview has only the start of it. */
+const outputOf = (event: Record<string, unknown>) => String(event.output ?? event.preview ?? "");
+
+function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
   const text = String(event.text ?? "");
   const note = (words: string) => {
     chat.closeText();
     chat.add({ kind: "note", text: words });
   };
   switch (event.type) {
-    case "status":
-      chat.view.status = String(event.detail ?? "");
+    case "status": {
+      const activity = String(event.activity ?? "");
+      // Kestrel's own words name the model here, which the message box does already.
+      const status = activity === "waiting" ? "Working" : String(event.detail ?? "");
+      const isSame = status === chat.view.status && activity === chat.view.activity;
+      // Two tools in a row can have the same words.
+      if (!isSame || activity === "running_tool") chat.view.stepSince = at;
+      chat.view.status = status;
+      chat.view.activity = activity;
       break;
+    }
     case "text_delta":
       chat.write("text", text);
       break;
@@ -404,12 +537,14 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
       );
       const item = chat.items[at];
       if (item?.kind !== "step") break;
+      const output = outputOf(event);
       chat.put(at, {
         ...item,
         status: event.is_error ? "error" : "ok",
-        output: String(event.preview ?? ""),
+        output,
         durationMs: Number(event.duration_ms ?? 0),
       });
+      takeReports(chat, `${item.id}`, item.name, output, Boolean(event.is_error));
       break;
     }
     case "subagent":
@@ -447,6 +582,7 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
     case "retry_scheduled": {
       const seconds = Math.ceil(Number(event.wait_ms ?? 0) / 1000);
       chat.view.status = `Trying again in ${seconds} s: ${String(event.reason ?? "")}`;
+      chat.view.stepSince = at;
       break;
     }
     case "model_failover":
@@ -479,29 +615,191 @@ function takeEvent(chat: Chat, event: HarnessEvent) {
       chat.close();
       const words = OUTCOMES[String(event.outcome)];
       if (words) note(words);
+      chat.end();
       break;
     }
   }
 }
 
+/** A task that a call of `subagent` or `subagents_parallel` gives to a sub-agent. */
+interface HelperTask {
+  call: string;
+  parent?: number;
+  role: string;
+  prompt?: string;
+}
+
+function tasksOf(site: string, name: string, args: Record<string, unknown>, parent?: number): HelperTask[] {
+  const tasks =
+    name === "subagent"
+      ? [args]
+      : name === "subagents_parallel" && Array.isArray(args.tasks)
+        ? args.tasks.map(asRecord)
+        : [];
+  return tasks.map((task, index) => {
+    const prompt = task.prompt ?? task.task ?? task.instruction;
+    return {
+      call: `${site}#${index}`,
+      parent,
+      role: String(task.role ?? task.agent ?? task.preset ?? "subagent").toLowerCase(),
+      prompt: typeof prompt === "string" && prompt.trim() ? prompt.trim() : undefined,
+    };
+  });
+}
+
+/**
+ * The task of a sub-agent that has just started. Kestrel says which one started it from 0.14.0 on.
+ * Before, it is the first running call that nobody has taken, and those of Kestrel itself come first.
+ */
+function findHelperTask(chat: Chat, role: string, parent: unknown): HelperTask | undefined {
+  const taken = new Set<string>();
+  const open: HelperTask[] = [];
+  const nested: HelperTask[] = [];
+  for (const item of chat.items) {
+    if (item.kind === "step" && item.status === "running") {
+      open.push(...tasksOf(`${item.id}`, item.name, item.args));
+    } else if (item.kind === "helper") {
+      if (item.call) taken.add(item.call);
+      for (const [at, trace] of item.traces.entries()) {
+        if (trace.status !== "running") continue;
+        const site = `${item.helperId}/${at}`;
+        nested.push(...tasksOf(site, trace.name, trace.args, item.helperId));
+      }
+    }
+  }
+  const free = [...open, ...nested].filter(
+    (task) => !taken.has(task.call) && (typeof parent !== "number" || task.parent === parent),
+  );
+  return free.find((task) => task.role === role.toLowerCase()) ?? free[0];
+}
+
+/** Gives the sub-agents of a call that has ended what they reported. */
+function takeReports(chat: Chat, site: string, name: string, output: string, isError: boolean) {
+  if (name !== "subagent" && name !== "subagents_parallel") return;
+  let reports: unknown = null;
+  if (name === "subagents_parallel") {
+    try {
+      reports = JSON.parse(output);
+    } catch {
+      // It was too long, so the end is missing.
+    }
+  }
+  for (const [at, item] of chat.items.entries()) {
+    if (item.kind !== "helper" || !item.call?.startsWith(`${site}#`)) continue;
+    const report = Array.isArray(reports)
+      ? asRecord(reports[Number(item.call.slice(site.length + 1))])
+      : null;
+    const said = name === "subagent" ? output : String(report?.output ?? report?.error ?? "");
+    const failed = name === "subagent" ? isError : report?.ok === false;
+    chat.put(at, {
+      ...item,
+      output: item.output || said,
+      done: true,
+      failed: failed || item.failed,
+    });
+  }
+}
+
+export interface HelperRow {
+  helper: HelperItem;
+  /** How many others are above it. */
+  depth: number;
+}
+
+/** Each sub-agent below the one that started it, in one group for each that Kestrel started itself. */
+export function helperTrees(helpers: HelperItem[]): HelperRow[][] {
+  const known = new Set(helpers.map((helper) => helper.helperId));
+  const below = (helper: HelperItem, depth: number): HelperRow[] => [
+    { helper, depth },
+    ...helpers
+      .filter((other) => other.parent === helper.helperId && other !== helper)
+      .flatMap((other) => below(other, depth + 1)),
+  ];
+  return helpers
+    .filter((helper) => helper.parent === undefined || !known.has(helper.parent))
+    .map((helper) => below(helper, 0));
+}
+
 function takeHelperEvent(chat: Chat, event: HarnessEvent) {
   const inner = asRecord(event.event);
   const helperId = Number(event.id ?? 0);
+  const role = String(event.role ?? "");
   let at = chat.items.findIndex((item) => item.kind === "helper" && item.helperId === helperId);
   if (at < 0) {
     chat.closeText();
-    chat.add({ kind: "helper", helperId, role: String(event.role ?? ""), steps: [], done: false });
+    const task = findHelperTask(chat, role, event.parent);
+    chat.add({
+      kind: "helper",
+      helperId,
+      parent: typeof event.parent === "number" ? event.parent : task?.parent,
+      call: task?.call,
+      role,
+      input: task?.prompt,
+      steps: [],
+      traces: [],
+      thinking: "",
+      output: "",
+      done: false,
+    });
     at = chat.items.length - 1;
   }
   const helper = chat.items[at];
   if (helper.kind !== "helper") return;
-  if (inner.type === "tool_call_requested") {
-    const step = describeStep(String(inner.name ?? ""), asRecord(inner.arguments), "running");
-    chat.put(at, { ...helper, steps: [...helper.steps, `${step.verb} ${step.target}`.trim()] });
+  if (inner.type === "thinking_delta") {
+    const delta = String(inner.text ?? "");
+    if (delta) chat.put(at, { ...helper, thinking: helper.thinking + delta });
+  } else if (inner.type === "text_delta") {
+    const delta = String(inner.text ?? "");
+    if (delta) chat.put(at, { ...helper, output: helper.output + delta });
+  } else if (inner.type === "tool_call_requested") {
+    const name = String(inner.name ?? "");
+    const args = asRecord(inner.arguments);
+    const step = describeStep(name, args, "running");
+    const title = `${step.verb} ${step.target}`.trim();
+    const trace: HelperToolTrace = {
+      callId: String(inner.id ?? `${helper.traces.length + 1}`),
+      name,
+      title,
+      args,
+      status: "running",
+      output: "",
+    };
+    chat.put(at, {
+      ...helper,
+      steps: [...helper.steps, title],
+      traces: [...helper.traces, trace],
+    });
   } else if (inner.type === "tool_call_completed") {
     chat.view.steps += 1;
+    const callId = String(inner.id ?? "");
+    const nextStatus = inner.is_error ? "error" : "ok";
+    const traces = helper.traces.map((trace) => {
+      if (trace.status !== "running") return trace;
+      if (callId && trace.callId !== callId) return trace;
+      const doneWords = describeStep(trace.name, trace.args, nextStatus);
+      return {
+        ...trace,
+        title: `${doneWords.verb} ${doneWords.target}`.trim(),
+        status: nextStatus as "ok" | "error",
+        output: outputOf(inner),
+        durationMs: Number(inner.duration_ms ?? 0),
+      };
+    });
+    chat.put(at, { ...helper, traces });
+    for (const [n, trace] of helper.traces.entries()) {
+      if (trace.status !== "running" || (callId && trace.callId !== callId)) continue;
+      const site = `${helperId}/${n}`;
+      takeReports(chat, site, trace.name, outputOf(inner), Boolean(inner.is_error));
+    }
   } else if (inner.type === "turn_finished") {
-    chat.put(at, { ...helper, done: true });
+    const costUsd = typeof inner.cost_usd === "number" ? inner.cost_usd : helper.costUsd;
+    const outcome = String(inner.outcome ?? "");
+    chat.put(at, {
+      ...helper,
+      done: true,
+      costUsd,
+      failed: outcome === "error" || outcome === "checks_failed",
+    });
   }
 }
 
@@ -542,6 +840,7 @@ const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> 
   subagents_parallel: ["Asking several helpers", "Asked several helpers", null, "helper"],
   task_plan: ["Planning", "Planned the work", null, "plan"],
   plan: ["Planning", "Planned the work", null, "plan"],
+  ask_user: ["Asking you", "Asked you", "question", "other"],
   skill_load: ["Loading the skill", "Loaded the skill", "name", "other"],
   skill_list: ["Looking for a skill", "Looked for a skill", null, "other"],
   memory_save: ["Remembering", "Remembered", "content", "other"],
@@ -549,14 +848,14 @@ const STEPS: Record<string, [string, string, string | null, StepWords["icon"]]> 
   memory_delete: ["Forgetting something", "Forgot something", null, "other"],
   check_edits: ["Checking the changes", "The checks of the project fail", null, "other"],
 };
-const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search"]);
+const NOT_CODE = new Set(["web_search", "memory_save", "memory_search", "skill_load", "tool_search", "ask_user"]);
 
-/** Says what a step does in words. `root` is left out of paths. */
+/** Says what a step does in words. The project folder is left out of paths. */
 export function describeStep(
   name: string,
   args: Record<string, unknown>,
   status: "running" | "ok" | "error",
-  root = "",
+  workspace = "",
 ): StepWords {
   const words = STEPS[name];
   if (!words) {
@@ -568,6 +867,7 @@ export function describeStep(
   const [now, done, argument, icon] = words;
   let target = argument ? String(args[argument] ?? "").trim() : "";
   if (argument === "path") {
+    const root = ownPath(workspace);
     if (root && target.startsWith(root)) target = target.slice(root.length).replace(/^[/\\]/, "");
     if (target === "" || target === ".") target = "the project folder";
   }
@@ -577,4 +877,19 @@ export function describeStep(
     code: !NOT_CODE.has(name) && target !== "the project folder",
     icon,
   };
+}
+
+/**
+ * Sends a changed message, after going back to before the old one. Whatever fails, the text and
+ * images go back to where the user writes.
+ */
+export async function resend(
+  sessionId: string,
+  message: Draft,
+  steps: { goBack: () => Promise<boolean>; send: () => Promise<Delivery | undefined> },
+  dispatch: (action: DeskAction) => void,
+): Promise<void> {
+  const delivery = (await steps.goBack()) ? await steps.send() : undefined;
+  if (delivery) dispatch({ type: "delivered", sessionId, text: message.text, delivery });
+  else dispatch({ type: "returned", sessionId, messages: [message] });
 }

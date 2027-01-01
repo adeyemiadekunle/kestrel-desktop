@@ -6,9 +6,15 @@ import {
   type DeskState,
   describeStep,
   EMPTY_DESK,
+  type HelperItem,
+  helperTrees,
   reduceDesk,
+  resend,
+  runningStep,
   waitingSessions,
+  workingSince,
 } from "./desk";
+import { groupRuns, partsOf, timeBetween, workTimes } from "./steps";
 
 let revision = 0;
 const snapshot = (sessionId: string, more: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
@@ -185,6 +191,145 @@ describe("a turn", () => {
     expect(new Set(items(state).map((item) => item.id)).size).toBe(6);
   });
 
+  it("shows all that a tool returned, and not only the start", () => {
+    const long = "line\n".repeat(200);
+    const done = { is_error: false, preview: long.slice(0, 180), output: long };
+    const state = run(
+      opened("a"),
+      event("tool_call_requested", { id: "1", name: "bash", arguments: { command: "x" } }),
+      event("tool_call_completed", { id: "1", ...done }),
+      event("subagent", { id: 1, event: { type: "tool_call_requested", id: "2", name: "bash" } }),
+      event("subagent", { id: 1, event: { type: "tool_call_completed", id: "2", ...done } }),
+    );
+    expect(items(state)).toMatchObject([{ output: long }, { traces: [{ output: long }] }]);
+  });
+
+  it("names the command that runs, and counts only its own time", () => {
+    const at = (time: number, type: string, more: object): DeskAction =>
+      ({ ...event(type, more), at: time }) as DeskAction;
+    const asks = (id: string, command: string) =>
+      event("tool_call_requested", { id, name: "bash", arguments: { command } });
+    const runs = (time: number) => at(time, "status", { activity: "running_tool", detail: "x" });
+    const now = (state: DeskState) => runningStep(state.sessions.a)?.args.command;
+    const start = [opened("a", { running: true }), asks("1", "first"), asks("2", "second"), runs(100)];
+    const state = run(...start);
+    expect([now(state), state.sessions.a.stepSince]).toEqual(["first", 100]);
+
+    const next = run(...start, event("tool_call_completed", { id: "1", is_error: false }), runs(200));
+    expect([now(next), next.sessions.a.stepSince]).toEqual(["second", 200]);
+
+    // A command that needs an approval starts with the answer.
+    const answered = run(
+      ...start,
+      { type: "asked", approvals: [approval(1, "a")], questions: [] },
+      { type: "answered", requestId: 1, at: 900 },
+    );
+    expect([now(answered), answered.sessions.a.stepSince]).toEqual(["first", 900]);
+
+    const preparing = { activity: "preparing_sandbox", detail: "Preparing" };
+    const waits = run(...start, event("status", preparing));
+    expect([now(waits), waits.sessions.a.status]).toEqual([undefined, "Preparing"]);
+    expect(now(run(...start, event("status", preparing), runs(300)))).toBe("first");
+  });
+
+  it("says “Working” until the model answers, and not the name of the model", () => {
+    const waiting = event("status", { activity: "waiting", detail: "Waiting for some-model" });
+    const status = (...actions: DeskAction[]) =>
+      run(opened("a", { running: true }), ...actions).sessions.a.status;
+    expect(status(waiting)).toBe("Working");
+    expect(status(waiting, event("status", { activity: "thinking", detail: "Thinking" }))).toBe("Thinking");
+    const again = event("retry_scheduled", { wait_ms: 5000, reason: "busy" });
+    expect(status(waiting, again)).toBe("Trying again in 5 s: busy");
+    expect(status(waiting, again, waiting)).toBe("Working");
+  });
+
+  it("counts from the start of what it names, and else from that of the turn", () => {
+    const status = (time: number, activity: string, detail: string) =>
+      ({ ...event("status", { activity, detail }), at: time }) as DeskAction;
+    const since = (...actions: DeskAction[]) => workingSince(run(...start, ...actions).sessions.a);
+    const start: DeskAction[] = [
+      opened("a", { running: true }),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 100 },
+    ];
+    expect(since()).toBe(100);
+    expect(since(status(200, "answering", ""))).toBe(100);
+
+    const asks = event("tool_call_requested", { id: "1", name: "subagent" });
+    const preparing = (time: number) => status(time, "preparing_sandbox", "Preparing");
+    expect(since(asks, status(200, "running_tool", "x"), preparing(900))).toBe(900);
+    // The same said again is no new start.
+    expect(since(asks, preparing(900), preparing(950))).toBe(900);
+
+    // A note below the step, such as that a command ended, changes nothing.
+    const works = [asks, status(800, "running_tool", "A subagent is working")];
+    const ended: DeskAction = { type: "note", sessionId: "a", text: "A command ended." };
+    expect([since(...works), since(...works, ended)]).toEqual([800, 800]);
+    expect(since(...works, ended, status(990, "thinking", ""))).toBe(100);
+  });
+
+  describe("takes as long as", () => {
+    const at = (time: number, action: DeskAction) => ({ ...action, at: time }) as DeskAction;
+    const go: DeskAction[] = [
+      opened("a", { running: true }),
+      { type: "started", sessionId: "a", text: "go", images: [], at: 1000 },
+    ];
+    const ls = at(4000, event("tool_call_requested", { id: "1", name: "bash" }));
+    const done = (time: number) =>
+      at(time, event("tool_call_completed", { id: "1", name: "bash", duration_ms: 387 }));
+    const says = (time: number) => at(time, event("text_delta", { text: "Done." }));
+    const over = (time: number) => at(time, event("turn_finished", { outcome: "completed" }));
+    const times = (state: DeskState) => {
+      const runs = groupRuns(items(state), false).filter((run) => run.work.length > 0);
+      return runs.map((run) => [
+        timeBetween(run.from, run.to),
+        ...workTimes(partsOf(run.work), run).values(),
+      ]);
+    };
+
+    it("the model was thinking, and not only its commands", () => {
+      expect(times(run(...go, ls, done(4387), says(9000), over(12_000)))).toEqual([[11_000, 8000]]);
+      // Each block has the time until Kestrel said something.
+      const again = at(10_000, event("tool_call_requested", { id: "2", name: "bash" }));
+      const state = run(...go, ls, done(4387), says(9000), again, over(12_000));
+      expect(times(state)).toEqual([[11_000, 8000, 2000]]);
+    });
+
+    it("Kestrel worked, without the time in which it waited for the user", () => {
+      const asks = (time: number, id: number) =>
+        at(time, { type: "asked", approvals: [approval(id, "a")], questions: [] });
+      const answers = (time: number, requestId: number): DeskAction => ({ type: "answered", requestId, at: time });
+      const waits = [...go, ls, asks(5000, 1), asks(6000, 2), answers(50_000, 1), answers(65_000, 2)];
+      expect(times(run(...waits, done(65_387), says(66_000), over(67_000)))).toEqual([[6000, 5000]]);
+      expect(workingSince(run(...waits, done(65_387)).sessions.a)).toBe(61_000);
+      // The next turn does not count it again.
+      const next = at(70_000, { type: "started", sessionId: "a", text: "more", images: [], at: 70_000 });
+      const both = run(...waits, over(67_000), next, says(71_000), over(72_000));
+      expect(times(both).at(-1)).toEqual([2000]);
+    });
+
+    it("it took to fail, and no longer if something else fails later", () => {
+      const fails = (time: number): DeskAction => ({ type: "turnError", sessionId: "a", error: "No.", at: time });
+      expect(times(run(...go, ls, fails(6000), fails(900_000)))).toEqual([[5000, 5000]]);
+    });
+
+    it("nothing that is known, for a turn that still runs or was saved", () => {
+      expect(times(run(...go, ls, done(4387)))).toEqual([[undefined]]);
+      const said = { role: "user" as const, thinking: null, tools: [], images: [] };
+      const messages = [{ ...said, id: "1", text: "old" }];
+      const saved: DeskAction = {
+        type: "opened",
+        opened: { snapshot: snapshot("a", { running: true }), messages },
+        show: true,
+      };
+      expect(times(run(saved, ls, done(4387), says(9000), over(12_000)))).toEqual([[undefined]]);
+    });
+
+    it("the part before and after a message to it", () => {
+      const steered = at(6000, event("steered", { text: "faster" }));
+      expect(times(run(...go, ls, done(4387), steered, says(8000), over(9000)))).toEqual([[5000, 5000], [3000]]);
+    });
+  });
+
   it("drops only the reply that starts again", () => {
     const state = run(
       opened("a"),
@@ -206,6 +351,78 @@ describe("a turn", () => {
     expect(short(items(limit))[1]).toContain("limit of steps");
     const gone = run(...start, { type: "snapshot", snapshot: snapshot("a") });
     expect(short(items(gone))).toEqual(["bash:error"]);
+  });
+
+  describe("sub-agents that start others", () => {
+    const helper = (id: number, role: string, inner: object, more: object = {}) =>
+      event("subagent", { id, role, event: inner, ...more });
+    const asks = (id: string, role: string, prompt: string) => ({
+      type: "tool_call_requested",
+      id,
+      name: "subagent",
+      arguments: { role, prompt },
+    });
+    const answers = (id: string, preview: string) => ({
+      type: "tool_call_completed",
+      id,
+      name: "subagent",
+      preview,
+      is_error: false,
+    });
+    const about = (state: DeskState) =>
+      items(state).flatMap((item) =>
+        item.kind === "helper" ? [[item.role, item.parent, item.input, item.output]] : [],
+      );
+    const { type: _, ...first } = asks("c1", "reviewer", "Review it");
+    const { type: __, ...last } = answers("c1", "It is fine");
+    // Up to 0.13, Kestrel does not say which one started another.
+    it.each([{}, { parent: 1 }])("keeps their tasks and reports apart", (more) => {
+      const state = run(
+        opened("a", { running: true }),
+        event("tool_call_requested", first),
+        helper(1, "reviewer", { type: "step_started", model: "m" }),
+        // Providers can use the same ids again.
+        helper(1, "reviewer", asks("c1", "finder", "Find it")),
+        helper(2, "finder", { type: "step_started", model: "m" }, more),
+        helper(2, "finder", { type: "turn_finished", outcome: "finished" }, more),
+        helper(1, "reviewer", answers("c1", "Found it")),
+        helper(1, "reviewer", { type: "turn_finished", outcome: "finished" }),
+        event("tool_call_completed", last),
+      );
+      expect(about(state)).toEqual([
+        ["reviewer", undefined, "Review it", "It is fine"],
+        ["finder", 1, "Find it", "Found it"],
+      ]);
+    });
+
+    it("tells those apart that run at the same time in the same role", () => {
+      const tasks = ["one", "two"].map((prompt) => ({ role: "finder", prompt }));
+      const reports = ["1", "2"].map((output) => ({ role: "finder", ok: true, output }));
+      const state = run(
+        opened("a", { running: true }),
+        event("tool_call_requested", { id: "p", name: "subagents_parallel", arguments: { tasks } }),
+        helper(7, "finder", { type: "step_started" }),
+        helper(8, "finder", { type: "step_started" }),
+        event("tool_call_completed", {
+          id: "p",
+          name: "subagents_parallel",
+          preview: JSON.stringify(reports),
+          is_error: false,
+        }),
+      );
+      expect(about(state)).toEqual([
+        ["finder", undefined, "one", "1"],
+        ["finder", undefined, "two", "2"],
+      ]);
+    });
+
+    it("are shown below the one that started them", () => {
+      const of = (helperId: number, parent?: number) =>
+        ({ helperId, parent, kind: "helper", id: helperId }) as HelperItem;
+      const trees = helperTrees([of(1), of(2), of(3, 1), of(4, 3), of(5, 99)]);
+      const shown = trees.map((tree) => tree.map(({ helper, depth }) => [helper.helperId, depth]));
+      expect(shown).toEqual([[[1, 0], [3, 1], [4, 2]], [[2, 0]], [[5, 0]]]);
+    });
   });
 
   it("groups what helpers do", () => {
@@ -310,5 +527,38 @@ describe("concurrent draft updates and event replay", () => {
       "text:Switching to pnpm.",
     ]);
     expect(short(items(state, "b"))).toEqual(["user:test", "text:checking..."]);
+  });
+});
+
+describe("sending a changed message again", () => {
+  const image = { mediaType: "image/png", dataBase64: "AA==" } as never;
+  const run = async (canGoBack: boolean, delivery?: "started") => {
+    let state = { ...EMPTY_DESK, drafts: { a: { text: "written since", images: [] } } } as DeskState;
+    const sent: string[] = [];
+    const send = async () => {
+      sent.push("sent");
+      return delivery;
+    };
+    const steps = { goBack: async () => canGoBack, send };
+    const actions: DeskAction[] = [];
+    await resend("a", { text: "better", images: [image] }, steps, (action) => {
+      actions.push(action);
+      state = reduceDesk(state, action);
+    });
+    return { actions, sent, draft: state.drafts.a };
+  };
+
+  it("puts the text and images back if it fails", async () => {
+    for (const canGoBack of [true, false]) {
+      const { sent, draft } = await run(canGoBack);
+      expect(sent).toHaveLength(canGoBack ? 1 : 0);
+      expect(draft).toEqual({ text: "better\n\nwritten since", images: [image] });
+    }
+  });
+
+  it("leaves what is written alone if it works", async () => {
+    const { actions, draft } = await run(true, "started");
+    expect(actions.map(({ type }) => type)).toEqual(["delivered"]);
+    expect(draft.text).toBe("written since");
   });
 });

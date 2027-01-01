@@ -1,6 +1,9 @@
+[workspace]
+members = ["engine"]
+
 [package]
 name = "kestrel-desktop"
-version = "0.3.0"
+version = "0.4.0"
 description = "Kestrel Desktop — native cross-platform coding agent powered by Kestrel"
 authors = ["Kestrel Contributors"]
 license = "MIT"
@@ -16,10 +19,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
-base64 = "0.23"
-dirs = "7"
-kestrel = { package = "kestrel-code", version = "0.13.0" }
-kestrel-sdk = "0.13.0"
+kestrel-desktop-engine = { path = "engine" }
+kestrel-sdk = "0.14.0"
+# Not the plugin of Tauri, which also changes what web pages in the side panel see.
+notify-rust = "4.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # "unstable" is what Tauri calls several web views in one window, for the pages in the side panel.
@@ -28,7 +31,3 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
-toml_edit = "0.25"
-
-[dev-dependencies]
-tempfile = "3"

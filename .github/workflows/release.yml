@@ -41,7 +41,7 @@ jobs:
             args: "-- --locked"
           - platform: windows-x86_64
             os: windows-latest
-            args: "-- --locked"
+            args: "--config src-tauri/tauri.wsl.conf.json -- --locked"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +62,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @kestrel-code/ui build
+      # The checks have built and tried it.
+      - name: Get the helper for Linux in WSL
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-helper
+          path: apps/desktop/src-tauri
       - name: Read what the changelog says about this version
         id: notes
         if: github.ref_type == 'tag'
@@ -73,6 +80,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           grep -q "\"version\": \"${version}\"" apps/desktop/src-tauri/tauri.conf.json || { echo "tauri.conf.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "^version = \"${version}\"" apps/desktop/src-tauri/Cargo.toml || { echo "Cargo.toml has another version than $GITHUB_REF_NAME" >&2; exit 1; }
+          grep -q "^version = \"${version}\"" apps/desktop/src-tauri/engine/Cargo.toml || { echo "engine/Cargo.toml has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "\"version\": \"${version}\"" apps/desktop/package.json || { echo "apps/desktop/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           grep -q "\"version\": \"${version}\"" packages/ui/package.json || { echo "packages/ui/package.json has another version than $GITHUB_REF_NAME" >&2; exit 1; }
           { echo 'notes<<END_OF_NOTES'; echo "$notes"; echo END_OF_NOTES; } >> "$GITHUB_OUTPUT"
@@ -89,7 +97,7 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           args: ${{ matrix.args }}
       # Upload installers as artifacts for dry-run inspection and tag checksum/attestation generation.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,8 +132,16 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          find . -maxdepth 6 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          # Only file names, because the downloads of a release are all in one place.
+          find . -maxdepth 6 -type f ! -name SHA256SUMS.txt -print0 | sort -z |
+            while IFS= read -r -d '' file; do
+              (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")
+            done > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          # Check it as someone does who has downloaded them.
+          flat=$(mktemp -d)
+          find . -maxdepth 6 -type f -exec cp --no-clobber -t "$flat" {} +
+          (cd "$flat" && sha256sum --check --strict SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksums
