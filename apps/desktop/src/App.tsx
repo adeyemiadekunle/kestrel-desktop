@@ -32,7 +32,7 @@ import { type ToastItem, ToastStack } from "./components/ToastStack";
 import { FirstMessage, Ideas, Welcome } from "./components/Welcome";
 import { type Draft, EMPTY_DRAFT, resend, waitingSessions } from "./lib/desk";
 import { messageNumber } from "./lib/goBack";
-import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isMac, isWindows } from "./lib/names";
+import { CONTINUE_AFTER_LIMIT_MESSAGE, errorText, isWindows } from "./lib/names";
 import { allCommands, lastPlan, lastReply, type OwnCommand } from "./lib/ownCommands";
 import { usePages } from "./lib/pages";
 import { type Content, EMPTY_PANEL, isLocal, pageAt, type PanelAction, reducePanel, stripOf } from "./lib/panel";
@@ -40,6 +40,7 @@ import { rootOf, systemOf } from "./lib/places";
 import { loadProjects, saveProjects } from "./lib/projects";
 import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
+import { shortcutOf } from "./lib/shortcuts";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
 import { api, openPage, pickExportFile, pickFolder, subscribeTerminal } from "./lib/tauri";
 import { reduceTerminals, reduceTerminalTabs, terminalTabsOf } from "./lib/terminal";
@@ -342,8 +343,7 @@ export function App() {
         setPanelOpen(false);
         return;
       }
-      if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const act = shortcuts.current[e.key.toLowerCase()];
+      const act = shortcuts.current[shortcutOf(e) ?? ""];
       if (!act) return;
       e.preventDefault();
       act();

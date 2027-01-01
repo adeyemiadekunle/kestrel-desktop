@@ -197,11 +197,14 @@ export interface TurnFileChange {
   removed: number;
 }
 
-/** Aggregates every edited/written file within a single turn for the checkpoint card. */
+/**
+ * Aggregates every edited/written file within a single turn for the checkpoint card. An edit that
+ * still waits for the user's answer has not changed anything.
+ */
 export function turnFileChanges(items: ChatItem[], root = ""): TurnFileChange[] {
   const byPath = new Map<string, TurnFileChange>();
   for (const item of items) {
-    if (item.kind !== "step" || item.status === "error") continue;
+    if (item.kind !== "step" || item.status !== "ok") continue;
     if (item.name !== "edit_file" && item.name !== "write_file" && item.name !== "apply_patch") {
       continue;
     }
