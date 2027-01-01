@@ -8,7 +8,7 @@ import type { ModelCatalogItem } from "../types";
 
 export interface ModelPickerProps {
   models: ModelCatalogItem[];
-  /** Those that only the providers know, by provider. There can be hundreds. */
+  /** What each provider has right now. */
   others: Record<string, ModelCatalogItem[]>;
   activeModel: string;
   onSelect: (model: string) => void;

@@ -33,5 +33,5 @@ tauri-plugin-updater = "2"
 # Kestrel 0.14.0 is not on crates.io yet. It starts programs without opening a terminal window on
 # Windows. Once it is published, this goes away and `cargo update -p kestrel-code` takes it.
 [patch.crates-io]
-kestrel-code = { git = "https://github.com/kunemi-group/kestrel", rev = "e150abb50041650ecedd23125f8103567cc89554" }
-kestrel-sdk = { git = "https://github.com/kunemi-group/kestrel", rev = "e150abb50041650ecedd23125f8103567cc89554" }
+kestrel-code = { git = "https://github.com/kunemi-group/kestrel", rev = "3079f6414025d7723b11b20801164f36fa56bf29" }
+kestrel-sdk = { git = "https://github.com/kunemi-group/kestrel", rev = "3079f6414025d7723b11b20801164f36fa56bf29" }

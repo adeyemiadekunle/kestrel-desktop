@@ -24,6 +24,7 @@ use github::GitHub;
 use kestrel::config::NO_MODEL;
 use kestrel::plugins::TrustedPluginsStore;
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
+use kestrel::turn::StopSignal;
 use kestrel_sdk::{
     HarnessConfig, HeadlessHarness, PermissionMode, Session, ThinkingLevel, UsageReport,
 };
@@ -895,11 +896,11 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn list_models(&self, session_id: Option<&str>) -> Result<Vec<ModelCatalogItem>> {
         let session = session_id.and_then(|id| self.session(id).ok());
-        let models = match session {
-            Some(session) => session.config().all_models(),
-            None => HarnessConfig::default().all_models(),
-        };
-        Ok(providers::known(models))
+        // A project can have keys of its own.
+        let project = session.as_ref().map(|session| session.workspace.as_path());
+        let _project = kestrel::turn::join(Some(StopSignal::for_project(project)));
+        let config = session.map(|session| session.config()).unwrap_or_default();
+        Ok(providers::usable(config.available_models()))
     }
 
     fn list_files(&self, workspace: &Path, query: &str) -> Result<Vec<String>> {
@@ -1161,8 +1162,8 @@ impl EmbeddedKestrelBackend {
             }
         }
         for session in sessions {
-            if session.snapshot().needs_model {
-                let _ = session.switch_model(&default_model);
+            if session.snapshot().needs_model && session.switch_model(&default_model).is_ok() {
+                session.tell();
             }
         }
     }

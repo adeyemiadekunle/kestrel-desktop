@@ -14,7 +14,7 @@ export interface ModelsPanelProps {
   /** A folder in the system that has the keys. */
   keysAt: string | null;
   /** Reads providers and models again; receives the provider just connected if any. */
-  onConnected: (provider?: string) => Promise<void>;
+  onConnected: () => Promise<void>;
   /** Missing while no project is open, as settings depend on it. */
   panel: PanelProps | null;
 }
@@ -128,7 +128,7 @@ interface ProviderProps {
   defaultModel: ModelCatalogItem | null;
   isOpen: boolean;
   onToggle: () => void;
-  onConnected: (provider?: string) => Promise<void>;
+  onConnected: () => Promise<void>;
 }
 
 function Provider(props: ProviderProps) {
@@ -163,7 +163,7 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
 
   // A sign-in in the browser can be given up for a key. What comes of it then does not matter.
   const latest = useRef(0);
-  const work = async (what: string, act: () => Promise<void>, connectedProvider?: string) => {
+  const work = async (what: string, act: () => Promise<void>) => {
     const mine = ++latest.current;
     setBusy(what);
     setProblem(null);
@@ -171,17 +171,17 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
       await act();
       setKey("");
       setAsksRemoval(false);
-      await onConnected(connectedProvider);
+      await onConnected();
     } catch (error) {
       if (mine === latest.current) setProblem(errorText(error));
     } finally {
       if (mine === latest.current) setBusy(null);
     }
   };
-  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check, keysAt), id);
+  const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check, keysAt));
   const savePlace = () => {
     const typed = where.trim();
-    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed, keysAt), id);
+    if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed, keysAt));
   };
   const takesKey = id !== "ollama";
   const knowsPlace = !place || !takesKey || place.value !== null;
@@ -257,7 +257,7 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
           {(id === "openrouter" || id === "openai") && (
             <Button
               disabled={busy !== null}
-              onClick={() => void work("sign-in", () => api.providerSignIn(id, keysAt), id)}
+              onClick={() => void work("sign-in", () => api.providerSignIn(id, keysAt))}
             >
               {busy === "sign-in"
                 ? "Waiting for your browser"
