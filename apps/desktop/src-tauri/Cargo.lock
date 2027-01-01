@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "kestrel-desktop-engine",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-desktop-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
