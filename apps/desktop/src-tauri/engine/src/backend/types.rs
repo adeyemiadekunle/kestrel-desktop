@@ -281,6 +281,8 @@ pub struct ProviderAuthStatus {
     pub source: Option<String>,
     /// Whether it is a key that Kestrel saved, and can remove.
     pub is_saved: bool,
+    /// Why the key could not be read when it was last needed.
+    pub key_problem: Option<String>,
     pub place: Option<ProviderPlace>,
 }
 

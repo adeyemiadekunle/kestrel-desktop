@@ -13,6 +13,7 @@ pub mod places;
 pub mod terminal;
 pub mod wsl;
 
+pub use kestrel::credentials::let_system_ask;
 use serde::Serialize;
 use serde_json::Value;
 

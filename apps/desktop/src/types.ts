@@ -208,6 +208,8 @@ export interface ProviderAuthStatus {
   source: string | null;
   /** Whether it is a key that Kestrel saved, and can remove. */
   isSaved: boolean;
+  /** Why the key could not be read when it was last needed. */
+  keyProblem: string | null;
   /** Where the user's models are, such as in which region. */
   place: { variable: string; value: string | null; isFixed: boolean } | null;
 }

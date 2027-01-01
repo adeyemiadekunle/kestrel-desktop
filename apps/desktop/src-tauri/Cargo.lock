@@ -2226,7 +2226,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=3079f6414025d7723b11b20801164f36fa56bf29#3079f6414025d7723b11b20801164f36fa56bf29"
+source = "git+https://github.com/kunemi-group/kestrel?rev=242505d4e9fb0889a74826e75fc43cf901e0ea8b#242505d4e9fb0889a74826e75fc43cf901e0ea8b"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2256,7 +2256,7 @@ dependencies = [
 [[package]]
 name = "kestrel-code-core"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=3079f6414025d7723b11b20801164f36fa56bf29#3079f6414025d7723b11b20801164f36fa56bf29"
+source = "git+https://github.com/kunemi-group/kestrel?rev=242505d4e9fb0889a74826e75fc43cf901e0ea8b#242505d4e9fb0889a74826e75fc43cf901e0ea8b"
 dependencies = [
  "anyhow",
  "indexmap 2.15.0",
@@ -2302,7 +2302,7 @@ dependencies = [
 [[package]]
 name = "kestrel-sdk"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=3079f6414025d7723b11b20801164f36fa56bf29#3079f6414025d7723b11b20801164f36fa56bf29"
+source = "git+https://github.com/kunemi-group/kestrel?rev=242505d4e9fb0889a74826e75fc43cf901e0ea8b#242505d4e9fb0889a74826e75fc43cf901e0ea8b"
 dependencies = [
  "anyhow",
  "kestrel-code",

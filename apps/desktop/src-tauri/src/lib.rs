@@ -41,6 +41,8 @@ fn wsl(app: &App) -> Option<Wsl> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // There is a window, so the user can answer when macOS asks for a saved key.
+    kestrel_desktop_engine::let_system_ask();
     let of_pages: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
             pages::open_page,
