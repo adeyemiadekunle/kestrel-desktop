@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import type { HelperItem } from "../lib/desk";
-import { MOD } from "../lib/names";
 import { addressOf, type Content, hostOf, isLocal, pageAt } from "../lib/panel";
+import { TERMINAL_KEYS } from "../lib/shortcuts";
 import type { BackgroundTask } from "../types";
 
 export interface NewTabProps {
@@ -37,7 +37,7 @@ interface Choice {
 const VIEWS: Choice[] = [
   { label: "Changes", icon: FileDiff, what: { kind: "changes" } },
   { label: "Files", icon: FolderTree, what: { kind: "files" } },
-  { label: "Terminal", icon: Terminal, what: { kind: "terminal" }, note: `${MOD}\`` },
+  { label: "Terminal", icon: Terminal, what: { kind: "terminal" }, note: TERMINAL_KEYS },
   { label: "Backgrounds", icon: Layers, what: { kind: "backgrounds" } },
 ];
 
