@@ -1,11 +1,12 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Button, CloseIcon, Dialog, IconButton } from "@kestrel-code/ui/react";
-import { Blocks, BookOpen, Brain, Cpu, Folder, HardDrive, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Blocks, BookOpen, Brain, Cpu, Folder, HardDrive, Info, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { errorText } from "../lib/names";
 import { api } from "../lib/tauri";
 import type { UpdaterController } from "../lib/updater";
 import type { SettingsView } from "../types";
+import { About } from "./settings/About";
 import { IntegrationsPanel } from "./settings/IntegrationsPanel";
 import { ModelsPanel, type ModelsPanelProps } from "./settings/ModelsPanel";
 import { Data, General, Memory, Permissions, Skills } from "./settings/panels";
@@ -22,6 +23,7 @@ const SECTIONS = [
   { id: "skills", label: "Skills", Icon: BookOpen },
   { id: "memory", label: "Memory", Icon: Brain },
   { id: "data", label: "Data", Icon: HardDrive },
+  { id: "about", label: "About", Icon: Info },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; Icon: LucideIcon }>;
 
 export type SettingsSection = (typeof SECTIONS)[number]["id"];
@@ -37,7 +39,6 @@ export interface SettingsDialogProps extends Omit<ModelsPanelProps, "panel"> {
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
   updater: UpdaterController;
-  isAnySessionRunning: boolean;
   /** What did not work of the servers, skills and plugins in the open session. */
   problems: string[];
   onClose: () => void;
@@ -85,8 +86,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
     return true;
   };
 
-  // Without an open project, models can be connected. The rest depends on where Kestrel works.
-  const has = { models: true, projects: props.projects.length > 0 } as Record<string, boolean>;
+  // Without an open project, models can be connected and the app can be updated. The rest depends on where Kestrel works.
+  const has = { models: true, about: true, projects: props.projects.length > 0 } as Record<string, boolean>;
   const sections = workspace ? SECTIONS : SECTIONS.filter((s) => has[s.id]);
   const panel = view && workspace ? { view, workspace, projectName, isBusy, change, work } : null;
   return (
@@ -166,6 +167,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 panel={panel}
               />
             )}
+            {section === "about" && <About updater={props.updater} work={work} />}
             {panel && (
               <div key={`${workspace} ${section}`} className="flex flex-col">
                 {section === "general" && (
@@ -173,8 +175,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     {...panel}
                     theme={props.theme}
                     onTheme={props.onTheme}
-                    updater={props.updater}
-                    isAnySessionRunning={props.isAnySessionRunning}
                   />
                 )}
                 {section === "permissions" && <Permissions {...panel} />}

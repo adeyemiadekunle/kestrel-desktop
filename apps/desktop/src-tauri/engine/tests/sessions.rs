@@ -781,6 +781,76 @@ fn a_plugin_is_trusted_as_it_was_shown() {
     assert!(!change(&desk, off).unwrap().plugins[0].is_on);
 }
 
+#[cfg(unix)]
+#[test]
+fn plugins_and_the_cost_history_stop_in_open_sessions() {
+    let desk = desk("", |_| say("ok"));
+    let folder = desk.project.path().join(".kestrel/plugins/helper");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ran = desk.project.path().join("ran");
+    let text = format!(
+        "name = \"helper\"\nversion = \"1.0.0\"\ndescription = \"Helps\"\n\n[[hooks]]\nevent = \"PrePrompt\"\ncommand = \"echo x >> '{}'\"\n",
+        ran.display()
+    );
+    std::fs::write(folder.join("kestrel-plugin.toml"), text).unwrap();
+    let times = || std::fs::read_to_string(&ran).map_or(0, |text| text.lines().count());
+    let session = desk.new_session();
+    desk.talk(&session, "one");
+    assert_eq!(times(), 0);
+
+    // It works in a session that was open before, once it is trusted.
+    let shown = desk.backend.settings(desk.project.path()).unwrap();
+    let digest = &shown.plugins[0].digest;
+    let trust = json!({ "type": "trustPlugin", "name": "helper", "digest": digest });
+    change(&desk, trust).unwrap();
+    desk.talk(&session, "two");
+    assert_eq!(times(), 1);
+
+    let turn = |on: bool| {
+        let turn = json!({ "type": "turnPlugin", "name": "helper", "on": on });
+        change(&desk, turn).unwrap();
+    };
+    turn(false);
+    desk.talk(&session, "three");
+    assert_eq!(times(), 1);
+    turn(true);
+    desk.talk(&session, "four");
+    assert_eq!(times(), 2);
+    assert_eq!(desk.words(&session), ["one", "two", "three", "four"]);
+
+    let folder = kestrel::usage::default_dir().unwrap();
+    let project = canonical(desk.project.path());
+    let noted = || {
+        let report = kestrel::usage::report(&folder, 1, Some(&project)).unwrap();
+        serde_json::to_value(report.total).unwrap()
+    };
+    let before = noted();
+    desk.talk(&session, "five");
+    let after = noted();
+    assert_ne!(before, after);
+    let off = json!({ "type": "set", "name": "usage_log", "value": false });
+    change(&desk, off).unwrap();
+    desk.talk(&session, "six");
+    assert_eq!(noted(), after);
+}
+
+#[test]
+fn says_what_would_stop_with_the_app() {
+    let (gate, model) = gated("slow");
+    let desk = desk("", model);
+    let session = desk.new_session();
+    let work = || {
+        let work = desk.backend.at_work();
+        (work.sessions, work.commands)
+    };
+    assert_eq!(work(), (0, 0));
+    desk.send(&session, "slow");
+    assert_eq!(work(), (1, 0));
+    gate.open();
+    while desk.wait("idle")["sessionId"] != json!(session.session_id) {}
+    assert_eq!(work(), (0, 0));
+}
+
 #[test]
 fn sessions_are_found_by_what_was_said() {
     let desk = desk("", |_| say("The answer is blue"));

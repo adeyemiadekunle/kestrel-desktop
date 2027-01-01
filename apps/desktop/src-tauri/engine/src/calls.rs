@@ -252,6 +252,9 @@ enum Call {
     GithubStart {},
     GithubFinish {},
     GithubCancel {},
+    GithubSignOut {},
+    /// What would stop with the app.
+    AtWork {},
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -442,6 +445,12 @@ impl Engine {
             Call::GithubCancel {} => {
                 b.github().cancel();
                 reply(())
+            }
+            Call::GithubSignOut {} => reply(b.github().sign_out()?),
+            Call::AtWork {} => {
+                let mut work = b.at_work();
+                work.commands += self.terminals.running_count();
+                reply(work)
             }
         }
     }

@@ -78,6 +78,13 @@ impl Environments {
             }
             "place_in_environment" => return self.place(&params),
             "open_interactions" => return self.open_interactions(params),
+            "at_work" => return self.at_work(params),
+            "versions" => {
+                return Ok(json!({
+                    "app": env!("CARGO_PKG_VERSION"),
+                    "kestrel": env!("KESTREL_VERSION"),
+                }))
+            }
             _ => {}
         }
         let target = self.target(&params);
@@ -198,12 +205,8 @@ impl Environments {
 
     fn open_interactions(&self, params: Value) -> Result<Value> {
         let mut all = self.local.answer("open_interactions", params)?;
-        let slots: Vec<_> = lock(&self.links).values().cloned().collect();
-        // Only of those that run. Another one has nobody who could ask.
-        let running = slots
-            .iter()
-            .filter_map(|slot| slot.try_lock().ok()?.clone());
-        for remote in running.collect::<Vec<_>>() {
+        // Another one has nobody who could ask.
+        for remote in self.running() {
             let Ok(mut there) = remote.link.call("open_interactions", json!({})) else {
                 continue;
             };
@@ -217,6 +220,30 @@ impl Environments {
                 if let Some(all) = all[kind].as_array_mut() {
                     all.append(asked);
                 }
+            }
+        }
+        Ok(all)
+    }
+
+    /// The helpers that run now.
+    fn running(&self) -> Vec<Arc<Remote>> {
+        let slots: Vec<_> = lock(&self.links).values().cloned().collect();
+        let running = slots
+            .iter()
+            .filter_map(|slot| slot.try_lock().ok()?.clone());
+        running.collect()
+    }
+
+    /// How much would stop with the app, here and in each Linux.
+    fn at_work(&self, params: Value) -> Result<Value> {
+        let mut all = self.local.answer("at_work", params)?;
+        for remote in self.running() {
+            let Ok(there) = remote.link.call("at_work", json!({})) else {
+                continue;
+            };
+            for kind in ["sessions", "commands"] {
+                let count = |of: &Value| of[kind].as_u64().unwrap_or(0);
+                all[kind] = (count(&all) + count(&there)).into();
             }
         }
         Ok(all)

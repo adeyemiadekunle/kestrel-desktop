@@ -223,6 +223,12 @@ export interface ProviderAuthStatus {
   place: { variable: string; value: string | null; isFixed: boolean } | null;
 }
 
+/** What would stop if the app closed. */
+export interface AtWork {
+  sessions: number;
+  commands: number;
+}
+
 export type GitHubStatus =
   | { state: "missing" }
   | { state: "signedOut" }
@@ -274,9 +280,6 @@ export interface SettingsView {
   models: Array<{ alias: string; spec: string; address: string | null; isOwn: boolean }>;
   others: Array<{ kind: "hook" | "tool" | "helper"; name: string; about: string }>;
   administrator: string[];
-  appVersion: string;
-  /** The version of the Kestrel in the app. */
-  kestrelVersion: string;
   sandboxAvailable: boolean;
   sandboxNote: string | null;
 }

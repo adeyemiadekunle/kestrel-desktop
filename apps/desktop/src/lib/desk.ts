@@ -15,6 +15,7 @@ import type {
   QuestionRequest,
   SessionSnapshot,
 } from "../types";
+import { isBlank, newDraftKey } from "./drafts";
 import { ownPath } from "./places";
 
 export interface HelperToolTrace {
@@ -278,6 +279,14 @@ export function waitingSessions(state: DeskState): Set<string> {
   return new Set([...state.approvals, ...state.questions].map((ask) => ask.sessionId));
 }
 
+/** Whether a session of this project waits for the user, also one in a worktree of its own. */
+export function waitsIn(state: DeskState, project: string): boolean {
+  return [...waitingSessions(state)].some((id) => {
+    const snapshot = state.sessions[id]?.snapshot;
+    return (snapshot?.historyRoot ?? snapshot?.workspace) === project;
+  });
+}
+
 /** A copy of one session, with what changes it. */
 class Chat {
   view: SessionView;
@@ -429,7 +438,17 @@ function open(state: DeskState, { snapshot, messages }: OpenedSession, show: boo
       chat.view.partial = running;
     });
   }
+  next = takeNewDraft(next, snapshot, messages.length === 0);
   return show ? { ...next, activeId: id } : next;
+}
+
+/** What the user wrote in a new session of this project before the app was closed. */
+function takeNewDraft(state: DeskState, snapshot: SessionSnapshot, isEmpty: boolean): DeskState {
+  const key = newDraftKey(snapshot.workspace);
+  const { [key]: kept, ...drafts } = state.drafts;
+  const isNew = isEmpty && snapshot.turnsCompleted === 0 && !snapshot.running;
+  if (!kept || !isNew || !isBlank(drafts[snapshot.sessionId] ?? EMPTY_DRAFT)) return state;
+  return { ...state, drafts: { ...drafts, [snapshot.sessionId]: kept } };
 }
 
 function hydrate(chat: Chat, messages: HydratedMessage[]) {

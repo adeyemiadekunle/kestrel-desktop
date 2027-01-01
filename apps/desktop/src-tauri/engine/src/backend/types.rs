@@ -333,3 +333,10 @@ pub struct FoundInSession {
     pub id: String,
     pub excerpt: String,
 }
+
+/// What would stop if the app closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AtWork {
+    pub sessions: usize,
+    pub commands: usize,
+}

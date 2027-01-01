@@ -42,7 +42,7 @@ import { defaultModelFor } from "./lib/providers";
 import { titleOf } from "./lib/sessions";
 import { shortcutOf } from "./lib/shortcuts";
 import { loadSidebar, saveSidebar } from "./lib/sidebar";
-import { api, openPage, pickExportFile, pickFolder, subscribeTerminal } from "./lib/tauri";
+import { api, openPage, pickExportFile, pickFolder, subscribeClose, subscribeTerminal } from "./lib/tauri";
 import { reduceTerminals, reduceTerminalTabs, terminalTabsOf } from "./lib/terminal";
 import { useUpdater } from "./lib/updater";
 import { useDesk } from "./lib/useDesk";
@@ -331,6 +331,26 @@ export function App() {
     b: () => projects.length > 0 && showSidebar(!sidebarOpen),
     ",": () => setOverlay({ kind: "settings", section: activePath ? "general" : "models" }),
   };
+  /** Closes what is in front: a dialog, a tab beside the conversation, or the window. */
+  const closeFront = useRef(() => {});
+  closeFront.current = () => {
+    if (overlay?.kind === "settings") void closeSettings();
+    else if (overlay) setOverlay(null);
+    else if (panelOpen && place) onPanel({ type: "close", place, id: strip.activeId });
+    else void attempt(api.closeWindow());
+  };
+  useEffect(() => {
+    let isOver = false;
+    let stop = () => {};
+    void subscribeClose(() => closeFront.current()).then((end) => {
+      if (isOver) end();
+      else stop = end;
+    });
+    return () => {
+      isOver = true;
+      stop();
+    };
+  }, []);
   const follow = useRef((_url: string) => {});
   follow.current = (url) => {
     if (isLocal(url) && place) openInPanel(pageAt(url));
@@ -928,7 +948,7 @@ export function App() {
           }
           linkedFolderCount={snapshot?.folders.length ?? 0}
           updater={updater}
-          isAnySessionRunning={anyRunning || runningTasks > 0}
+          onOpenUpdates={() => setOverlay({ kind: "settings", section: "about" })}
         />
       )}
       {projects.length === 0 && (
@@ -1132,7 +1152,6 @@ export function App() {
           theme={theme}
           onTheme={setTheme}
           updater={updater}
-          isAnySessionRunning={anyRunning || runningTasks > 0}
           providers={providers}
           models={models}
           onConnected={readModels}

@@ -9,7 +9,7 @@ import {
   Search,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
-import type { DeskState } from "../lib/desk";
+import { type DeskState, waitsIn } from "../lib/desk";
 import { folderName } from "../lib/names";
 import { ownPath, systemOf } from "../lib/places";
 import { usePopover } from "../lib/usePopover";
@@ -50,7 +50,6 @@ export interface WorkspaceSwitcherProps {
   projects: Project[];
   active: Project | null;
   desk: DeskState;
-  waiting: Set<string>;
   linkedFolderCount?: number;
   onOpenFolder: () => void;
   onSelectProject: (path: string) => void;
@@ -68,7 +67,6 @@ export function WorkspaceSwitcher({
   projects,
   active,
   desk,
-  waiting,
   linkedFolderCount = 0,
   onOpenFolder,
   onSelectProject,
@@ -77,9 +75,6 @@ export function WorkspaceSwitcher({
 }: WorkspaceSwitcherProps) {
   const menu = usePopover<HTMLDivElement>();
   const [filter, setFilter] = useState("");
-
-  const waitsIn = (path: string) =>
-    [...waiting].some((id) => desk.sessions[id]?.snapshot.workspace === path);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -91,7 +86,7 @@ export function WorkspaceSwitcher({
 
   if (projects.length === 0) return null;
 
-  const elsewhere = projects.some((project) => project !== active && waitsIn(project.path));
+  const elsewhere = projects.some((project) => project !== active && waitsIn(desk, project.path));
 
   return (
     <div ref={menu.ref} className="relative px-3">
@@ -203,7 +198,7 @@ export function WorkspaceSwitcher({
                     </span>
                   </button>
                   <span className="pointer-events-none absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center transition-opacity group-hover:opacity-0">
-                    {waitsIn(project.path) ? (
+                    {waitsIn(desk, project.path) ? (
                       <span className="k-dot" role="img" aria-label="Waits for your answer" />
                     ) : (
                       isCurrent && <Check size={14} className="text-k-slate" />

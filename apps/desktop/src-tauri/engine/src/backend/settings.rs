@@ -87,9 +87,6 @@ pub struct SettingValue {
 pub struct SettingsView {
     /// The user's file.
     pub file: String,
-    /// The version of the app, and of the Kestrel in it.
-    pub app_version: &'static str,
-    pub kestrel_version: &'static str,
     pub values: BTreeMap<&'static str, SettingValue>,
     pub servers: Vec<ServerRow>,
     pub rules: Vec<RuleRow>,
@@ -296,8 +293,6 @@ impl Place<'_> {
         });
         Ok(SettingsView {
             file: self.file.display().to_string(),
-            app_version: env!("CARGO_PKG_VERSION"),
-            kestrel_version: env!("KESTREL_VERSION"),
             values: values.collect(),
             servers: self.servers(&doc),
             rules: self.rules(&doc),

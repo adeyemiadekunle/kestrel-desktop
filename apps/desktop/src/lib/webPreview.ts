@@ -87,6 +87,7 @@ interface PreviewState {
   connectedProviders: Set<string>;
   defaultModel: string;
   sessions: Record<string, OpenedSession>;
+  github: GitHubStatus;
   deskListeners: Set<(action: DeskAction) => void>;
   terminalOutputListeners: Set<(e: TerminalOutputEvent) => void>;
   terminalExitListeners: Set<(e: TerminalExitEvent) => void>;
@@ -102,6 +103,7 @@ const preview: PreviewState = {
   connectedProviders: new Set(["openrouter"]),
   defaultModel: OPENROUTER_DEFAULT_MODEL,
   sessions: {},
+  github: { state: "signedOut" },
   deskListeners: new Set(),
   terminalOutputListeners: new Set(),
   terminalExitListeners: new Set(),
@@ -1004,8 +1006,6 @@ export const webPreviewApi = {
     models: [],
     others: [],
     administrator: [],
-    appVersion: "0.4.0",
-    kestrelVersion: "0.14.0",
     sandboxAvailable: true,
     sandboxNote: null,
   }),
@@ -1066,12 +1066,17 @@ export const webPreviewApi = {
   },
   setProviderPlace: async (): Promise<void> => {},
   providerModels: async (): Promise<ModelCatalogItem[]> => [],
-  githubStatus: async (): Promise<GitHubStatus> => ({ state: "signedOut" }),
+  versions: async () => ({ app: "0.4.0", kestrel: "0.14.0" }),
+  atWork: async () => ({ sessions: 0, commands: 0 }),
+  closeWindow: async (): Promise<void> => {},
+  githubStatus: async (): Promise<GitHubStatus> => preview.github,
+  githubSignOut: async (): Promise<GitHubStatus> => (preview.github = { state: "signedOut" }),
   githubStart: async (): Promise<{ code: string; page: string }> => ({
     code: "ABCD-1234",
     page: "https://github.com/login/device",
   }),
-  githubFinish: async (): Promise<GitHubStatus> => ({ state: "signedIn", name: "preview" }),
+  githubFinish: async (): Promise<GitHubStatus> =>
+    (preview.github = { state: "signedIn", name: "preview" }),
   githubCancel: async (): Promise<void> => {},
 };
 

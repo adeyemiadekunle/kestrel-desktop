@@ -173,6 +173,30 @@ impl GitHub {
         }
     }
 
+    /// Signs the account out that is in use. That is so in terminals too, as they use the same one.
+    pub fn sign_out(&self) -> Result<GitHubStatus> {
+        self.cancel();
+        let GitHubStatus::SignedIn { name } = self.status()? else {
+            return self.status();
+        };
+        let sign_out = |more: &[&str]| {
+            let all = [&["auth", "logout", "--hostname", HOST], more].concat();
+            // It asks GitHub to forget the sign-in, and must not end halfway.
+            run_captured(self.command(&all), None, Duration::from_secs(120))
+        };
+        let mut answer = sign_out(&["--user", &name])?;
+        if answer.stderr.contains("unknown flag") {
+            // Older versions only have one account.
+            answer = sign_out(&[])?;
+        }
+        ensure!(
+            answer.success(),
+            "{}",
+            reason(&(answer.stdout + &answer.stderr))
+        );
+        self.status()
+    }
+
     pub fn cancel(&self) {
         if let Some(mut login) = self.login().take() {
             let _ = login.child.kill();
@@ -241,6 +265,24 @@ mod tests {
             "[ \"$5\" = --json ] && { echo 'unknown flag: --json' >&2; exit 1; }\necho '  Logged in to github.com account old-name (keyring)' >&2",
         );
         assert_eq!(github.status().unwrap(), signed_in("old-name"));
+    }
+
+    #[test]
+    fn signing_out_names_the_account() {
+        let text = r#"if [ "$2" = logout ]; then OLD; echo "$*" > out; exit; fi
+[ -e out ] && { echo '{"hosts":{}}'; exit; }
+echo '{"hosts":{"github.com":[{"state":"success","active":true,"login":"a"}]}}'"#;
+        let old = "[ -n \"$5\" ] && { echo 'unknown flag: --user' >&2; exit 1; }";
+        for (is_old, expected) in [(":", " --user a"), (old, "")] {
+            let (folder, github) = program(&text.replace("OLD", is_old));
+            assert_eq!(github.sign_out().unwrap(), GitHubStatus::SignedOut);
+            let called = std::fs::read_to_string(folder.path().join("out")).unwrap();
+            let wanted = format!("auth logout --hostname github.com{expected}");
+            assert_eq!(called.trim(), wanted);
+        }
+        let (_folder, github) = program(&text.replace("OLD", "echo 'no network' >&2; exit 1"));
+        let problem = github.sign_out().unwrap_err().to_string();
+        assert_eq!(problem, "no network");
     }
 
     #[test]

@@ -5,10 +5,17 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 ## [Unreleased]
 
 ### Added
-- **Versions in Settings**: **General > Updates** shows the version of the app, and of the Kestrel in it.
+- **About in Settings**: the version of the app and of the Kestrel in it, updates, what is new, and where to report a problem. Updates were in **General** before. An update names what it would stop.
+- **Disconnect GitHub**, or change the account, in **Settings > Integrations**. Disconnecting signs you out of GitHub's program `gh` in your terminal too, and Kestrel says so first.
+- **A question before the app closes** while Kestrel works in a session, or a command runs. On macOS that is so for Cmd+Q too. Cmd+W first closes a dialog, or a tab beside the conversation.
 
 ### Changed
 - **Simpler permissions page**: it starts with what Kestrel may do without asking, then the internet, and your saved commands. Each setting says what it does, lists are edited entry by entry, and what few people need is under **Advanced**. The mode for new sessions moved here from **General**.
+
+### Fixed
+- **Messages that you have not sent** are still there after the app was closed.
+- **A plugin that you switch off** stops in open sessions too, with their next message. So does **Cost history**.
+- **The dot at a project that waits for you** also shows for its sessions in worktrees.
 
 ## [0.4.0] - 2027-01-01
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { type DeskAction, EMPTY_DESK, reduceDesk } from "./desk";
+import { draftsToKeep, loadDrafts, saveDrafts } from "./drafts";
 import { errorText } from "./names";
 import { api, subscribe } from "./tauri";
 
@@ -8,7 +9,15 @@ const FRAME = 30;
 
 /** The state of the interface, connected to the backend. `onReady` runs once events come in. */
 export function useDesk(onReady: () => void) {
-  const [state, update] = useReducer(reduceDesk, EMPTY_DESK);
+  const [state, update] = useReducer(reduceDesk, EMPTY_DESK, (desk) => ({
+    ...desk,
+    drafts: loadDrafts(),
+  }));
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveDrafts(draftsToKeep(state)), 300);
+    return () => window.clearTimeout(timer);
+    // A session that gets its first message is no longer a new one.
+  }, [state.drafts, state.sessions]);
   const waiting = useRef<DeskAction[]>([]);
   const timer = useRef<number | undefined>(undefined);
 

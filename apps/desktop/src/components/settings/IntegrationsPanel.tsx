@@ -26,7 +26,7 @@ export function IntegrationsPanel(
   );
 }
 
-function GitHub({ work, workspace }: PanelProps) {
+function GitHub({ work, workspace, isBusy }: PanelProps) {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [code, setCode] = useState<{ code: string; page: string } | null>(null);
   const read = useCallback(() => {
@@ -61,6 +61,13 @@ function GitHub({ work, workspace }: PanelProps) {
     }
     setCode(null);
   };
+  const [isLeaving, setIsLeaving] = useState(false);
+  const signOut = async () => {
+    const next = await work(() => api.githubSignOut(workspace));
+    setIsLeaving(false);
+    if (next) setStatus(next);
+    else read();
+  };
   const cancel = () => {
     isCancelled.current = true;
     void api.githubCancel(workspace);
@@ -87,17 +94,43 @@ function GitHub({ work, workspace }: PanelProps) {
                 )}
                 {status?.state === "signedOut" && !code && (
                   <Button size="sm" onClick={() => void signIn()}>
-                    Sign in
+                    Connect
                   </Button>
+                )}
+                {status?.state === "signedIn" && !code && !isLeaving && (
+                  <>
+                    <Button variant="ghost" size="sm" disabled={isBusy} onClick={() => void signIn()}>
+                      Change account
+                    </Button>
+                    <Button size="sm" disabled={isBusy} onClick={() => setIsLeaving(true)}>
+                      Disconnect
+                    </Button>
+                  </>
                 )}
               </>
             }
           >
+            {isLeaving && (
+              <div className="k-notice" role="alert">
+                <p>
+                  This signs you out in your terminal too, as both use GitHub’s program <code>gh</code>.
+                  If Git uses it, you cannot push until you connect again.
+                </p>
+                <Button variant="danger" size="sm" disabled={isBusy} onClick={() => void signOut()}>
+                  Disconnect
+                </Button>
+                <Button size="sm" disabled={isBusy} onClick={() => setIsLeaving(false)}>
+                  Keep
+                </Button>
+              </div>
+            )}
             {code && (
               <div className="k-notice" role="status">
                 <p>
                   Your code is{" "}
                   <strong className="can-select font-k-mono text-k-title">{code.code}</strong>
+                  {status?.state === "signedIn" &&
+                    ". GitHub takes the account that your browser is signed in to."}
                 </p>
                 <Button variant="primary" size="sm" onClick={() => void open()}>
                   Copy and open GitHub
