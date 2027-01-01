@@ -1,6 +1,5 @@
 import type { ThemeMode } from "@kestrel-code/ui/core";
 import { Badge, Button, Select, Switch } from "@kestrel-code/ui/react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import { MODE_DESCRIPTIONS, modesWith } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
@@ -8,11 +7,12 @@ import { api } from "../../lib/tauri";
 import { type UpdaterController, updaterSummary } from "../../lib/updater";
 import type { PermissionMode, RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
+  Advanced,
   asText,
   ChoiceField,
   Group,
   Line,
-  ListField,
+  ListRows,
   type PanelProps,
   Row,
   Rows,
@@ -38,11 +38,8 @@ export function General(
     isAnySessionRunning: boolean;
   },
 ) {
-  const [isOpen, setIsOpen] = useState(false);
   const [confirmInstall, setConfirmInstall] = useState(false);
-  const Chevron = isOpen ? ChevronDown : ChevronRight;
   const { updater, isAnySessionRunning } = props;
-  const firstMode = String(props.view.values.default_mode.now ?? "workspace-write") as PermissionMode;
   const isUpdating =
     updater.state.status === "checking" ||
     updater.state.status === "downloading" ||
@@ -59,7 +56,14 @@ export function General(
         >
           <Switch checked={updater.autoCheck} onChange={updater.setAutoCheck} />
         </Line>
-        <Line label="Kestrel Desktop" about={updaterSummary(updater.state)}>
+        <Line
+          label={`Kestrel Desktop ${props.view.appVersion}`}
+          about={
+            <>
+              Built on Kestrel {props.view.kestrelVersion}. <br /> {updaterSummary(updater.state)}
+            </>
+          }
+        >
           {updater.state.status === "available" ? (
             confirmInstall ? (
               <div className="flex items-center gap-1.5">
@@ -122,13 +126,6 @@ export function General(
         )}
       </Group>
       <Group title="New sessions">
-        <ChoiceField
-          {...props}
-          name="default_mode"
-          label="Permissions"
-          about={MODE_DESCRIPTIONS[firstMode]}
-          options={modesWith(firstMode)}
-        />
         <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />
       </Group>
       <Group title="Cost limits">
@@ -140,74 +137,175 @@ export function General(
         <SwitchField {...props} name="verify" label="Check edited code" />
         <TextField {...props} name="verify_command" label="Check command" usual="Automatic" />
       </Group>
-      <button
-        type="button"
-        className="k-row -ml-2 w-auto! self-start text-k-muted!"
-        aria-expanded={isOpen}
-        onClick={() => setIsOpen(!isOpen)}
-      >
-        <Chevron size={14} />
-        Advanced
-      </button>
-      {isOpen && (
-        <>
-          <TextField
-            {...props}
-            name="max_steps"
-            label="Steps per turn"
-            usual={asText(props.view.values.max_steps.usual)}
-            isNumber
-          />
-          <TextField {...props} name="compact_at_tokens" label="Summarize at (tokens)" usual="Automatic" isNumber />
-          <SwitchField {...props} name="pre_compact" label="Compact proactively between turns" />
-          <SwitchField {...props} name="cached_summaries" label="Cheaper summaries" />
-          <SwitchField {...props} name="long_cache" label="Keep Claude’s cache for an hour" />
-        </>
-      )}
+      <Advanced>
+        <TextField
+          {...props}
+          name="max_steps"
+          label="Steps per turn"
+          usual={asText(props.view.values.max_steps.usual)}
+          isNumber
+        />
+        <TextField {...props} name="compact_at_tokens" label="Summarize at (tokens)" usual="Automatic" isNumber />
+        <SwitchField {...props} name="pre_compact" label="Compact proactively between turns" />
+        <SwitchField {...props} name="cached_summaries" label="Cheaper summaries" />
+        <SwitchField {...props} name="long_cache" label="Keep Claude’s cache for an hour" />
+      </Advanced>
     </>
   );
 }
 
 const ACTIONS: Array<{ value: RuleAction; label: string }> = [
-  { value: "allow", label: "Allow" },
-  { value: "ask", label: "Ask" },
-  { value: "deny", label: "Deny" },
+  { value: "allow", label: "Always allow" },
+  { value: "ask", label: "Always ask" },
+  { value: "deny", label: "Never allow" },
 ];
 
+const RULE_BADGES = {
+  allow: { tone: "good", label: "allowed" },
+  ask: { tone: "slate", label: "asks" },
+  deny: { tone: "bad", label: "blocked" },
+} as const;
+
 export function Permissions(props: PanelProps) {
-  const { view, change, projectName, isBusy } = props;
+  const { view } = props;
+  const firstMode = String(view.values.default_mode.now ?? "workspace-write") as PermissionMode;
+  const hasWeb = view.values.web.now === true;
+  return (
+    <>
+      <Group title="New sessions">
+        <ChoiceField
+          {...props}
+          name="default_mode"
+          label="What Kestrel may do"
+          about={MODE_DESCRIPTIONS[firstMode]}
+          options={modesWith(firstMode)}
+        />
+        {view.values.sandbox_mode.now === "none" ? (
+          <p className="k-notice k-notice-bad my-3">
+            The sandbox is off. Commands can read and change everything that you can, including your keys.
+          </p>
+        ) : (
+          !view.sandboxAvailable &&
+          view.sandboxNote && <p className="k-notice k-notice-signal my-3">{view.sandboxNote}</p>
+        )}
+      </Group>
+      <Group title="Internet">
+        <SwitchField
+          {...props}
+          name="web"
+          label="Read websites and search"
+          about="Kestrel asks before it opens a website that you have not allowed."
+        />
+        {hasWeb && (
+          <ListRows
+            {...props}
+            name="web_hosts"
+            label="Allowed websites"
+            about="Kestrel opens these without asking."
+            entry="Website"
+            example="docs.rs or *.python.org"
+            adding="Allow a website"
+          />
+        )}
+        <SwitchField
+          {...props}
+          name="sandbox_localhost"
+          label="Local servers"
+          about="Commands can open ports, such as for a dev server. They can then also reach other programs on this computer, such as a database."
+        />
+      </Group>
+      <Group title="Commands">
+        <Commands {...props} />
+      </Group>
+      <Advanced>
+        <ChoiceField
+          {...props}
+          name="sandbox_mode"
+          label="Sandbox"
+          about="Keeps commands inside the project, away from your keys and the internet."
+          options={SANDBOXES.map((option) =>
+            option.value === "auto" && !view.sandboxAvailable
+              ? { ...option, label: "On (unavailable here)" }
+              : option,
+          )}
+        />
+        <ListRows
+          {...props}
+          name="sandbox_writable"
+          label="More folders to change"
+          about="Commands can also write to these, outside of the project."
+          entry="Folder"
+          example="~/.gradle"
+          adding="Add a folder"
+        />
+        <ListRows
+          {...props}
+          name="sandbox_readable"
+          label="Key folders to read"
+          about="Commands can otherwise not see these."
+          entry="Folder"
+          example="~/.ssh"
+          adding="Add a folder"
+        />
+        <ChoiceField
+          {...props}
+          name="web_search"
+          label="Web search"
+          options={[
+            { value: "auto", label: "Automatic" },
+            { value: "brave", label: "Brave" },
+            { value: "off", label: "Off" },
+          ]}
+        />
+        <SwitchField {...props} name="browser" label="Test web apps in a browser" />
+      </Advanced>
+    </>
+  );
+}
+
+/** The commands that the user has decided about for good. */
+function Commands({ view, change, projectName, isBusy }: PanelProps) {
+  const [isAdding, setIsAdding] = useState(false);
   const [command, setCommand] = useState("");
   const [action, setAction] = useState<RuleAction>("allow");
   const [everywhere, setEverywhere] = useState(false);
   const [network, setNetwork] = useState(false);
+  const close = () => {
+    setCommand("");
+    setIsAdding(false);
+  };
   return (
     <>
-      <Group title="Commands">
-        <Rows>
-          {view.rules.map((rule) => (
-            <Row
-              key={`${rule.command} ${rule.everywhere}`}
-              title={<code>{rule.command}</code>}
-              about={rule.everywhere ? "All projects" : projectName}
-              badge={
-                <>
-                  {rule.network && <Badge>network</Badge>}
-                  <Badge tone={rule.action === "deny" ? "bad" : rule.action === "allow" ? "good" : "slate"}>
-                    {ACTIONS.find((a) => a.value === rule.action)?.label.toLowerCase()}
-                  </Badge>
-                </>
-              }
-              onRemove={
-                rule.isOwn ? () => change({ type: "removeRule", command: rule.command }) : undefined
-              }
-            />
-          ))}
-        </Rows>
+      <p className="max-w-[62ch] text-k-small text-k-muted">
+        Commands have no internet until you allow it. Kestrel asks in the chat when one needs it, and your
+        saved answers are listed here.
+      </p>
+      <Rows>
+        {view.rules.map((rule) => (
+          <Row
+            key={`${rule.command} ${rule.everywhere}`}
+            title={
+              <code className="line-clamp-2" title={rule.command}>
+                {rule.command.trim()}
+              </code>
+            }
+            about={rule.everywhere ? "All projects" : projectName}
+            badge={
+              <>
+                {rule.network && rule.action === "allow" && <Badge>with internet</Badge>}
+                <Badge tone={RULE_BADGES[rule.action].tone}>{RULE_BADGES[rule.action].label}</Badge>
+              </>
+            }
+            onRemove={rule.isOwn ? () => change({ type: "removeRule", command: rule.command }) : undefined}
+          />
+        ))}
+      </Rows>
+      {isAdding ? (
         <form
-          className="mt-3 flex flex-col gap-3"
+          className="mt-3 flex flex-col gap-3 rounded-k-md bg-k-text/5 p-4"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (await change({ type: "addRule", command, action, network, everywhere })) setCommand("");
+            if (await change({ type: "addRule", command, action, network, everywhere })) close();
           }}
         >
           <div className="flex gap-2">
@@ -215,6 +313,7 @@ export function Permissions(props: PanelProps) {
               className="k-field font-k-mono"
               aria-label="Command"
               placeholder="npm install *"
+              autoFocus
               spellCheck={false}
               value={command}
               onChange={(e) => setCommand(e.target.value)}
@@ -228,54 +327,24 @@ export function Permissions(props: PanelProps) {
               options={ACTIONS}
               onChange={(value) => setAction(value as RuleAction)}
             />
-            <Button type="submit" disabled={isBusy || !command.trim()}>
+          </div>
+          <p className="text-k-small text-k-muted">A * stands for anything that follows.</p>
+          <div className="flex gap-6">
+            <Check label="In all projects" checked={everywhere} onChange={setEverywhere} />
+            {action === "allow" && <Check label="With internet" checked={network} onChange={setNetwork} />}
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary" disabled={isBusy || !command.trim()}>
               Add
             </Button>
-          </div>
-          <div className="flex gap-6">
-            <Check label="All projects" checked={everywhere} onChange={setEverywhere} />
-            {action === "allow" && <Check label="Network" checked={network} onChange={setNetwork} />}
+            <Button onClick={close}>Cancel</Button>
           </div>
         </form>
-      </Group>
-      <Group title="Sandbox">
-        <ChoiceField
-          {...props}
-          name="sandbox_mode"
-          label="Run commands in a sandbox"
-          options={SANDBOXES.map((option) =>
-            option.value === "auto" && !view.sandboxAvailable
-              ? { ...option, label: "On (unavailable here)" }
-              : option,
-          )}
-        />
-        {!view.sandboxAvailable && view.sandboxNote && view.values.sandbox_mode.now !== "none" && (
-          <p className="k-notice k-notice-signal my-3">{view.sandboxNote}</p>
-        )}
-        {view.values.sandbox_mode.now === "none" && (
-          <p className="k-notice k-notice-bad my-3">
-            Commands can read and change everything that you can, including your keys.
-          </p>
-        )}
-        <SwitchField {...props} name="sandbox_localhost" label="Local servers" />
-        <ListField {...props} name="sandbox_writable" label="More folders to write to" example="~/.gradle" />
-        <ListField {...props} name="sandbox_readable" label="Key folders to read" example="~/.ssh" />
-      </Group>
-      <Group title="Web">
-        <SwitchField {...props} name="web" label="Web access" />
-        <ChoiceField
-          {...props}
-          name="web_search"
-          label="Search"
-          options={[
-            { value: "auto", label: "Automatic" },
-            { value: "brave", label: "Brave" },
-            { value: "off", label: "Off" },
-          ]}
-        />
-        <SwitchField {...props} name="browser" label="Test web apps in a browser" />
-        <ListField {...props} name="web_hosts" label="Sites to open without asking" example={"docs.rs\n*.python.org"} />
-      </Group>
+      ) : (
+        <Button className="mt-3 self-start" onClick={() => setIsAdding(true)}>
+          Add a command
+        </Button>
+      )}
     </>
   );
 }

@@ -5,14 +5,6 @@ export const SANDBOXES = [
   { value: "none", label: "Off" },
 ];
 
-/** The entries of a list that is written one per line. */
-export function fromLines(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
 /** Reads `NAME=value OTHER="with spaces"`. */
 export function fromVariables(text: string): Record<string, string> {
   const variables: Record<string, string> = {};

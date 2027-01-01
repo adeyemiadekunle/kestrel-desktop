@@ -4,6 +4,12 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+- **Versions in Settings**: **General > Updates** shows the version of the app, and of the Kestrel in it.
+
+### Changed
+- **Simpler permissions page**: it starts with what Kestrel may do without asking, then the internet, and your saved commands. Each setting says what it does, lists are edited entry by entry, and what few people need is under **Advanced**. The mode for new sessions moved here from **General**.
+
 ## [0.4.0] - 2027-01-01
 
 Built on [Kestrel 0.14.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.14.0).
