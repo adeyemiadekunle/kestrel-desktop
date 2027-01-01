@@ -63,7 +63,7 @@ fn computer(model: impl Fn(&Value) -> Value + Send + Sync + 'static) -> Computer
     let root = folder.path();
     let url = serve(Arc::new(model), Arc::default());
     let settings = format!(
-        "default_model = \"first\"\n[profiles.first]\nprovider = \"openai\"\nmodel = \"m\"\n\
+        "default_model = \"first\"\ndefault_mode = \"interactive\"\n[profiles.first]\nprovider = \"openai\"\nmodel = \"m\"\n\
          base_url = \"{url}\"\napi_key = \"made-up\"\n"
     );
     for distro in ["Ubuntu", "Debian"] {

@@ -95,6 +95,9 @@ fn use_empty_home() {
     });
 }
 
+/// For a test in which the user is asked.
+const MANUAL: &str = "default_mode = \"interactive\"";
+
 fn desk(more: &str, model: impl Fn(&Value) -> Value + Send + Sync + 'static) -> Desk {
     use_empty_home();
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -219,7 +222,7 @@ fn gated(word: &'static str) -> (Arc<Gate>, impl Fn(&Value) -> Value + Send + Sy
 
 #[test]
 fn nothing_waits_for_a_turn_that_asks_the_user() {
-    let desk = desk("", |request| {
+    let desk = desk(MANUAL, |request| {
         if last_message(request)["role"] == "tool" {
             say("done")
         } else {
@@ -444,9 +447,12 @@ fn the_mode_is_the_users_choice_and_stays_strict() {
     let edits = desk("default_mode = \"accept-edits\"", |_| say("ok"));
     assert_eq!(edits.new_session().permission_mode, "accept-edits");
 
+    let manual = desk(MANUAL, |_| say("ok"));
+    assert_eq!(manual.new_session().permission_mode, "interactive");
+
     let desk = desk("", |_| say("ok"));
     let session = desk.new_session();
-    assert_eq!(session.permission_mode, "interactive");
+    assert_eq!(session.permission_mode, "workspace-write");
     let id = &session.session_id;
     desk.backend
         .set_permission_mode(id, PermissionMode::ReadOnly)
@@ -464,8 +470,7 @@ fn no_changed_setting_makes_a_session_less_careful() {
         let wanted = json!({ "type": "set", "name": name, "value": value });
         change(desk, wanted).unwrap()
     };
-    // Nobody has chosen a mode, so a session asks first.
-    let careful = desk("", |_| say("ok"));
+    let careful = desk(MANUAL, |_| say("ok"));
     let session = careful.new_session();
     let mode = || {
         let now = careful.backend.renew_session(&session.session_id);
@@ -566,7 +571,7 @@ fn compacting_is_work_like_any_other() {
 
 #[test]
 fn a_projects_settings_wait_for_the_user() {
-    let desk = desk("", |_| say("ok"));
+    let desk = desk(MANUAL, |_| say("ok"));
     let root = desk.project.path();
     let settings = |mode: &str| {
         let text = format!("default_mode = \"{mode}\"\nverify_command = \"make-up-check\"\n");
@@ -647,7 +652,7 @@ fn a_changed_setting_reaches_sessions_that_are_open() {
     desk.backend
         .switch_model(&own.session_id, "second")
         .unwrap();
-    let mode = PermissionMode::WorkspaceWrite;
+    let mode = PermissionMode::AcceptEdits;
     desk.backend
         .set_permission_mode(&own.session_id, mode)
         .unwrap();
@@ -669,13 +674,13 @@ fn a_changed_setting_reaches_sessions_that_are_open() {
 
     // What was chosen for one session stays.
     let now = desk.backend.renew_session(&own.session_id).unwrap();
-    assert_eq!(now.snapshot.permission_mode, "workspace-write");
+    assert_eq!(now.snapshot.permission_mode, "accept-edits");
     assert_eq!(now.snapshot.model, "openai/second-model");
     assert_eq!(now.messages.len(), 2);
     // One that works follows when it is done.
     let now = desk.backend.renew_session(&used.session_id).unwrap();
     assert!(now.snapshot.running);
-    assert_eq!(now.snapshot.permission_mode, "interactive");
+    assert_eq!(now.snapshot.permission_mode, "workspace-write");
     gate.open();
     while desk.wait("idle")["sessionId"] != json!(used.session_id) {}
     let now = desk.backend.renew_session(&used.session_id).unwrap();
@@ -902,7 +907,7 @@ fn a_message_is_the_same_in_the_chat_and_to_go_back_to() {
 fn background_tasks_show_while_a_turn_runs_and_can_be_stopped() {
     let gate = Arc::new(Gate::new());
     let inside = gate.clone();
-    let desk = desk("", move |request| {
+    let desk = desk(MANUAL, move |request| {
         let words = last_words(request);
         if words.contains("wait") {
             inside.wait();
@@ -969,7 +974,7 @@ fn works_in_other_folders_that_the_user_names() {
     let file = other.join("a.txt");
     let path = file.display().to_string();
     let wanted = path.clone();
-    let desk = desk("", move |request| {
+    let desk = desk(MANUAL, move |request| {
         if last_message(request)["role"] == "tool" || !last_words(request).starts_with("write") {
             return say("ok");
         }
@@ -1091,7 +1096,7 @@ fn a_session_remembers_how_much_the_model_thinks() {
 
 #[test]
 fn session_approvals_survive_renew_after_settings_change() {
-    let desk = desk("", |request| {
+    let desk = desk(MANUAL, |request| {
         if last_message(request)["role"] == "tool" || !last_words(request).starts_with("run ") {
             return say("ok");
         }
@@ -1166,7 +1171,7 @@ fn the_interface_gets_all_that_a_tool_returned() {
 
 #[test]
 fn deny_with_note_delivers_user_instruction_to_model() {
-    let desk = desk("", |request| {
+    let desk = desk(MANUAL, |request| {
         if last_message(request)["role"] == "tool" {
             return say("understood");
         }
@@ -1189,7 +1194,7 @@ fn deny_with_note_delivers_user_instruction_to_model() {
 
 #[test]
 fn trust_workspace_preserves_sibling_session_background_tasks() {
-    let desk = desk("", |request| {
+    let desk = desk(MANUAL, |request| {
         if last_message(request)["role"] == "tool" || !last_words(request).starts_with("bg ") {
             return say("ok");
         }

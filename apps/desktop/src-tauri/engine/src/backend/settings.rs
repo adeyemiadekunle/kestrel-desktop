@@ -273,18 +273,14 @@ pub struct Place<'a> {
     pub file: PathBuf,
     pub workspace: &'a Path,
     pub config: HarnessConfig,
-    /// What new sessions start in. This app is more careful than Kestrel in the terminal.
-    pub first_mode: PermissionMode,
     pub plugin_trust: TrustedPluginsStore,
 }
 
 impl Place<'_> {
     pub fn view(&self) -> Result<SettingsView> {
         let doc = read(&self.file)?;
-        let mut now = serde_json::to_value(&self.config)?;
-        let mut usual = serde_json::to_value(HarnessConfig::default())?;
-        now["default_mode"] = self.first_mode.as_str().into();
-        usual["default_mode"] = PermissionMode::Interactive.as_str().into();
+        let now = serde_json::to_value(&self.config)?;
+        let usual = serde_json::to_value(HarnessConfig::default())?;
         let values = SETTINGS.iter().map(|(name, _)| {
             let pointer = format!("/{}", name.replace('.', "/"));
             let at = |all: &Value| all.pointer(&pointer).cloned().unwrap_or(Value::Null);

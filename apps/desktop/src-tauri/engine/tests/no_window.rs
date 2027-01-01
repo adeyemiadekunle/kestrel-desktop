@@ -70,7 +70,7 @@ fn a_command_opens_no_terminal_window() {
     let url = serve(Arc::new(model), Arc::default());
     let settings = home.path().join("kestrel.toml");
     let text = format!(
-        "default_model = \"first\"\n[profiles.first]\nprovider = \"openai\"\nmodel = \"m\"\n\
+        "default_model = \"first\"\ndefault_mode = \"interactive\"\n[profiles.first]\nprovider = \"openai\"\nmodel = \"m\"\n\
          base_url = \"{url}\"\napi_key = \"made-up\"\n"
     );
     std::fs::write(&settings, text).unwrap();

@@ -292,7 +292,7 @@ impl EmbeddedKestrelBackend {
         inner.notes.extend(note.map(String::from));
         let mode = inner.policy.mode;
         let session = self.add(agent, model)?;
-        if mode != self.first_mode(&folder, &session.config()) {
+        if mode != session.config().default_mode {
             session.keep_mode(mode);
         }
         if note.is_some() {
@@ -335,7 +335,7 @@ impl EmbeddedKestrelBackend {
         } else {
             model
         };
-        let mut mode = self.first_mode(workspace, &config);
+        let mut mode = config.default_mode;
         // The file of a session can come with the project, so it can only make this stricter.
         if let Some(earlier) = earlier.as_ref().and_then(|s| s.mode) {
             if earlier.is_stricter_than(mode) {
@@ -373,26 +373,6 @@ impl EmbeddedKestrelBackend {
             allowed,
         );
         Ok((agent, model))
-    }
-
-    /// The mode of a new session: the user's own choice, or one that asks before it changes files.
-    fn first_mode(&self, workspace: &Path, config: &HarnessConfig) -> PermissionMode {
-        let careful = PermissionMode::Interactive;
-        let user_file = HarnessConfig::default_user_config_path(workspace, false);
-        let files = [Some(user_file), self.options.config_path.clone()];
-        let has_choice = files.into_iter().flatten().any(|file| {
-            std::fs::read_to_string(file).is_ok_and(|text| {
-                text.lines()
-                    .filter_map(|line| line.split_once('='))
-                    .any(|(name, _)| name.trim() == "default_mode")
-            })
-        });
-        // The settings of a project do not make it less careful.
-        if has_choice || config.default_mode.is_stricter_than(careful) {
-            config.default_mode
-        } else {
-            careful
-        }
     }
 
     fn add(&self, agent: HeadlessHarness, model: String) -> Result<Arc<ManagedSession>> {
@@ -1058,7 +1038,6 @@ impl EmbeddedKestrelBackend {
         Ok(Place {
             file: self.settings_file(workspace),
             workspace,
-            first_mode: self.first_mode(workspace, &config),
             config,
             plugin_trust: TrustedPluginsStore::new(
                 trust_store.unwrap_or_else(TrustedPluginsStore::default_path),
@@ -1132,8 +1111,7 @@ impl EmbeddedKestrelBackend {
                 && same_folders
                 && fresh.ignored_workspace_settings == current.ignored_workspace_settings
             {
-                let first_mode = self.first_mode(&session.workspace, &fresh);
-                return session.apply_settings(fresh, first_mode);
+                return session.apply_settings(fresh);
             }
         }
         let earlier = (!session.is_empty())

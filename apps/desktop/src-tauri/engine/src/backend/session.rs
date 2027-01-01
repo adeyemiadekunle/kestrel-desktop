@@ -345,9 +345,8 @@ impl ManagedSession {
     }
 
     /// Updates live harness settings in place (`4e`) without tearing down session approvals,
-    /// background tasks, or `undone` history. `first_mode` is that of a new session, which is not
-    /// always the one in the settings.
-    pub fn apply_settings(&self, config: HarnessConfig, first_mode: PermissionMode) -> Result<()> {
+    /// background tasks, or `undone` history.
+    pub fn apply_settings(&self, config: HarnessConfig) -> Result<()> {
         let mut agent = self.idle_agent()?;
         let (is_own_model, mode_choice, thinking_choice) = {
             let live = self.live();
@@ -358,10 +357,11 @@ impl ManagedSession {
             )
         };
         let new_default_model = config.default_model.clone();
+        let new_mode = config.default_mode;
         let new_thinking = config.thinking_level;
         agent.apply_settings(config);
         if mode_choice.is_none() {
-            agent.set_permission_mode(first_mode);
+            agent.set_permission_mode(new_mode);
         }
         if thinking_choice.is_none() {
             agent.set_thinking_level(new_thinking);

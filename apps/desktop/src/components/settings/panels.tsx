@@ -42,7 +42,7 @@ export function General(
   const [confirmInstall, setConfirmInstall] = useState(false);
   const Chevron = isOpen ? ChevronDown : ChevronRight;
   const { updater, isAnySessionRunning } = props;
-  const firstMode = String(props.view.values.default_mode.now ?? "interactive") as PermissionMode;
+  const firstMode = String(props.view.values.default_mode.now ?? "workspace-write") as PermissionMode;
   const isUpdating =
     updater.state.status === "checking" ||
     updater.state.status === "downloading" ||

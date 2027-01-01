@@ -16,6 +16,8 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **Automatic OpenRouter default model selection**: connecting OpenRouter automatically selects and renders a default model in the model picker.
 
 ### Changed
+- **Auto is the default permission** for new sessions: Kestrel edits files and runs commands in the project without asking, and asks before a command uses the network. Before, it was **Manual**. A choice of your own in **Settings > General** stays, and so do saved sessions that are stricter.
+- The cost of a session is no longer at the top. It is still in the context, with a click on the ring under the message box.
 - A missing or unreadable API key is explained in one or two short sentences, without commands for a terminal.
 - **Clearer names for permissions**: **Work in project** is now **Auto** and **Ask first** is **Manual**. Between them is the new **Accept edits**, which edits files in the project without asking and asks before commands. **Read only** is no longer in the menu. A session that is read-only, for example while it plans, still says so. `/mode` understands these names too. How much the model thinks says **Default** instead of **Auto**, so that the two are not mixed up.
 - **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:
