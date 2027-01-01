@@ -2295,6 +2295,7 @@ dependencies = [
  "base64 0.23.1",
  "dirs",
  "kestrel-code",
+ "kestrel-code-core",
  "kestrel-sdk",
  "serde",
  "serde_json",

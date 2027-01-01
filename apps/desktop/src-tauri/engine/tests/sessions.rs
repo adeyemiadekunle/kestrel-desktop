@@ -835,6 +835,65 @@ fn plugins_and_the_cost_history_stop_in_open_sessions() {
 }
 
 #[test]
+fn skills_are_added_and_removed_as_they_were_shown() {
+    let desk = desk("", |_| say("ok"));
+    let session = desk.new_session();
+    desk.talk(&session, "one");
+    let from = tempfile::tempdir().unwrap();
+    let file = from.path().join("skills/deploy-it/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "---\nname: deploy-it\ndescription: Deploys it\n---\nDeploy.\n";
+    std::fs::write(&file, text).unwrap();
+    let source = from.path().to_str().unwrap();
+    let found = skills::look(source).unwrap();
+    let digest = &found.skills[0].digest;
+    let project = canonical(desk.project.path());
+    for everywhere in [false, true] {
+        let add = json!({
+            "type": "addSkills",
+            "source": source,
+            "chosen": { "deploy-it": digest },
+            "everywhere": everywhere,
+        });
+        // It is not what the user has seen.
+        std::fs::write(&file, format!("{text}And more.\n")).unwrap();
+        assert!(change(&desk, add.clone()).is_err());
+        std::fs::write(&file, text).unwrap();
+
+        let of = |view: settings::SettingsView| {
+            let skill = view.skills.into_iter().find(|s| s.name == "deploy-it");
+            skill.map(|s| (s.origin, s.is_own, s.is_on))
+        };
+        let origin = match everywhere {
+            true => settings::SkillOrigin::User,
+            false => settings::SkillOrigin::Project,
+        };
+        assert_eq!(of(change(&desk, add).unwrap()), Some((origin, true, true)));
+        let in_project = project.join(".kestrel/skills/deploy-it/SKILL.md");
+        assert_eq!(in_project.is_file(), !everywhere);
+
+        // It can be used in a session that was open before.
+        let is_usable = || {
+            desk.backend.renew_session(&session.session_id).unwrap();
+            let now = desk.backend.inspector(&session.session_id).unwrap();
+            now.details
+                .skills
+                .iter()
+                .any(|skill| skill.name == "deploy-it")
+        };
+        assert!(is_usable());
+        let remove = json!({
+            "type": "removeSkill",
+            "name": "deploy-it",
+            "everywhere": everywhere,
+        });
+        assert_eq!(of(change(&desk, remove.clone()).unwrap()), None);
+        assert!(!is_usable());
+        assert!(change(&desk, remove).is_err());
+    }
+}
+
+#[test]
 fn says_what_would_stop_with_the_app() {
     let (gate, model) = gated("slow");
     let desk = desk("", model);

@@ -264,47 +264,6 @@ function Commands({ view, change, projectName, isBusy }: PanelProps) {
   );
 }
 
-export function Skills(props: PanelProps) {
-  const { view } = props;
-  const added = view.skills.filter((skill) => skill.source !== null);
-  return (
-    <>
-      <Group title="Built-in">
-        <SwitchField {...props} name="builtin_skills" label="Use built-in skills" />
-        <SkillRows {...props} skills={view.skills.filter((skill) => skill.source === null)} />
-      </Group>
-      {added.length > 0 && (
-        <Group title="Added">
-          <SkillRows {...props} skills={added} />
-        </Group>
-      )}
-    </>
-  );
-}
-
-function SkillRows({ skills, change, isBusy }: PanelProps & { skills: SettingsView["skills"] }) {
-  return (
-    <Rows>
-      {skills.map((skill) => (
-        <Row
-          key={skill.name}
-          title={skill.name}
-          about={skill.description}
-          badge={skill.source && <Badge>{skill.source}</Badge>}
-          actions={
-            <Switch
-              label={`Use ${skill.name}`}
-              checked={skill.isOn}
-              disabled={isBusy || skill.isFixed}
-              onChange={(on) => void change({ type: "turnSkill", name: skill.name, on })}
-            />
-          }
-        />
-      ))}
-    </Rows>
-  );
-}
-
 export function Memory({ view, change, isBusy, projectName }: PanelProps) {
   const [text, setText] = useState("");
   const [everywhere, setEverywhere] = useState(false);

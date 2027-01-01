@@ -12,6 +12,7 @@ import type {
   DirEntry,
   EarlierMessage,
   FoundInSession,
+  FoundSkills,
   GitHubStatus,
   GitLabAccount,
   GitLabStatus,
@@ -86,6 +87,7 @@ interface PendingPreviewQuestion {
 }
 
 interface PreviewState {
+  skills: SettingsView["skills"];
   folders: SettingsView["folders"];
   connectedProviders: Set<string>;
   defaultModel: string;
@@ -104,7 +106,30 @@ interface PreviewState {
   memories: Array<{ id: string; text: string; everywhere: boolean }>;
 }
 
+const DEMO_SKILLS: FoundSkills = {
+  skills: [
+    {
+      name: "deploy",
+      description: "Put the site online, and check that it works",
+      text: "---\nname: deploy\ndescription: Put the site online\n---\n\nRun `scripts/deploy.sh`, then open the site.\n",
+      files: ["scripts/deploy.sh"],
+      digest: "1",
+    },
+    { name: "release-notes", description: "Write what is new for users", text: "# Release notes\n", files: [], digest: "2" },
+  ],
+  problems: ["skills/old: its SKILL.md is not text"],
+};
+
+function demoSkill(name: string, description: string, origin: SettingsView["skills"][number]["origin"]) {
+  const isOwn = origin === "user" || origin === "project";
+  return { name, description, origin, source: null as string | null, isOwn, isOn: true, isFixed: false };
+}
+
 const preview: PreviewState = {
+  skills: [
+    demoSkill("code-review", "Review a change, branch or pull request for bugs", "builtIn"),
+    demoSkill("frontend-design", "Design pages that do not look like every other page", "builtIn"),
+  ],
   folders: [],
   connectedProviders: new Set(["openrouter"]),
   defaultModel: OPENROUTER_DEFAULT_MODEL,
@@ -1008,7 +1033,7 @@ export const webPreviewApi = {
       { command: "git push --force *", action: "deny", network: false, everywhere: true, isOwn: true },
     ],
     folders: preview.folders,
-    skills: [],
+    skills: [...preview.skills],
     plugins: [],
     memories: [...preview.memories],
     models: [],
@@ -1029,6 +1054,14 @@ export const webPreviewApi = {
           everywhere: change.everywhere,
         });
       }
+    } else if (change.type === "turnSkill") {
+      preview.skills = preview.skills.map((s) => (s.name === change.name ? { ...s, isOn: change.on } : s));
+    } else if (change.type === "removeSkill") {
+      preview.skills = preview.skills.filter((s) => s.name !== change.name);
+    } else if (change.type === "addSkills") {
+      const found = DEMO_SKILLS.skills.filter((s) => s.name in change.chosen);
+      const added = found.map((s) => demoSkill(s.name, s.description, change.everywhere ? "user" : "project"));
+      preview.skills = [...preview.skills.filter((s) => !(s.name in change.chosen)), ...added];
     } else if (change.type === "removeMemory") {
       preview.memories = preview.memories.filter((m) => m.id !== change.id);
     } else if (change.type === "addFolder") {
@@ -1040,6 +1073,10 @@ export const webPreviewApi = {
       preview.folders = preview.folders.filter(({ path }) => path !== change.folder);
     }
     return webPreviewApi.getSettings();
+  },
+  findSkills: async (_workspace: string, source: string): Promise<FoundSkills> => {
+    if (source === "nothing") throw new Error("there is no folder with a SKILL.md in nothing");
+    return DEMO_SKILLS;
   },
   showInFolder: async (): Promise<void> => {},
   signInToServer: async (): Promise<void> => {},

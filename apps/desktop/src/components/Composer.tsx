@@ -63,6 +63,8 @@ export interface ComposerProps {
 interface Suggestion {
   value: string;
   about?: string;
+  /** What kind of thing it is, if that is worth saying. */
+  mark?: string;
 }
 
 export function Composer(props: ComposerProps) {
@@ -113,6 +115,7 @@ export function Composer(props: ComposerProps) {
       return rank(commands, typing.query, (c) => [c.name, c.description]).map((c) => ({
         value: c.name,
         about: c.description,
+        mark: c.isSkill ? "Skill" : undefined,
       }));
     }
     return typing ? found.slice(0, 8).map((value) => ({ value })) : [];
@@ -286,7 +289,8 @@ export function Composer(props: ComposerProps) {
                   {typing?.kind === "command" && "/"}
                   {suggestion.value}
                 </span>
-                <span className="truncate text-k-muted">{suggestion.about}</span>
+                <span className="min-w-0 flex-1 truncate text-k-muted">{suggestion.about}</span>
+                {suggestion.mark && <span className="shrink-0 text-k-small text-k-muted">{suggestion.mark}</span>}
               </div>
             ))}
           </div>

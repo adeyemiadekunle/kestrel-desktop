@@ -14,6 +14,7 @@ use anyhow::{anyhow, bail, Result};
 use kestrel::checkpoint::CheckpointManager;
 use kestrel::config::NO_MODEL;
 use kestrel::plugins::PluginManager;
+use kestrel::skills::SkillManager;
 use kestrel::turn::{StopSignal, TurnControl};
 use kestrel_sdk::{
     BackgroundTaskManager, BackgroundTaskState, ContentPart, HarnessConfig, HeadlessHarness,
@@ -227,6 +228,24 @@ impl ManagedSession {
             list.collect()
         };
         Ok(of(&self.idle_agent()?.plugins()) == of(now))
+    }
+
+    /// Whether its agent has the skills as they are now. Those that are only switched on or off do
+    /// not count, as the settings do that.
+    pub fn has_skills(&self, config: &HarnessConfig) -> Result<bool> {
+        let agent = self.idle_agent()?;
+        let folders = agent.plugins().enabled_skill_dirs();
+        let now = SkillManager::discover(&self.workspace, &folders);
+        let of = |skills: SkillManager| -> Vec<_> {
+            let skills = skills.chosen(config);
+            let files = skills.list().into_iter().filter(|s| s.remote.is_none());
+            let files = files.map(|s| {
+                let about = s.meta.description.clone();
+                (s.skill_file.clone(), about, s.body.clone())
+            });
+            files.collect()
+        };
+        Ok(of((*agent.skills()).clone()) == of(now))
     }
 
     /// Whether closing it would end something that the user counts on.

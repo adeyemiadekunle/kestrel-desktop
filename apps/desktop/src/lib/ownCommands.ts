@@ -62,7 +62,8 @@ export function allCommands(
 ): CommandSummary[] {
   const own = Object.entries(OWN).map(([name, description]) => ({ name, description, source: "app" }));
   const known = new Set<string>(Object.keys(OWN));
-  const started = [...(details?.commands ?? []), ...(details?.skills ?? [])].filter(({ name }) => {
+  const skills = (details?.skills ?? []).map((skill) => ({ ...skill, isSkill: true }));
+  const started = [...(details?.commands ?? []), ...skills].filter(({ name }) => {
     const isNew = !known.has(name);
     known.add(name);
     return isNew;

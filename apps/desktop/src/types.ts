@@ -167,6 +167,7 @@ export interface CommandSummary {
   name: string;
   description: string;
   source: string;
+  isSkill?: boolean;
 }
 
 export interface InspectorSnapshot {
@@ -274,8 +275,11 @@ export interface SettingsView {
   skills: Array<{
     name: string;
     description: string;
-    /** Null for those that come with Kestrel. */
+    origin: "user" | "project" | "plugin" | "builtIn";
+    /** The folder, plugin or server it comes from, if `origin` does not say it all. */
     source: string | null;
+    /** Whether it can be deleted here. */
+    isOwn: boolean;
     isOn: boolean;
     isFixed: boolean;
   }>;
@@ -296,6 +300,18 @@ export interface SettingsView {
   administrator: string[];
   sandboxAvailable: boolean;
   sandboxNote: string | null;
+}
+
+/** What could be added from a folder or an address. */
+export interface FoundSkills {
+  skills: Array<{
+    name: string;
+    description: string;
+    text: string;
+    files: string[];
+    digest: string;
+  }>;
+  problems: string[];
 }
 
 export type RuleAction = "allow" | "ask" | "deny";
@@ -322,6 +338,8 @@ export type SettingsChange =
   | { type: "addFolder"; folder: string }
   | { type: "removeFolder"; folder: string; everywhere: boolean }
   | { type: "turnSkill"; name: string; on: boolean }
+  | { type: "addSkills"; source: string; chosen: Record<string, string>; everywhere: boolean }
+  | { type: "removeSkill"; name: string; everywhere: boolean }
   | { type: "installPlugin"; source: string }
   | { type: "turnPlugin"; name: string; on: boolean }
   | { type: "trustPlugin"; name: string; digest: string }
