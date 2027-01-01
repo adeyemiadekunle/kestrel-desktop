@@ -170,7 +170,11 @@ impl TerminalManager {
         // Stop any earlier command still running in this terminal tab.
         self.kill(&terminal_id);
 
-        let mut cmd = build_shell_command(trimmed, shell_choice.as_deref())?;
+        // Where the shell says in which folder it ended. Without it, the folder stays.
+        let ended_in = tempfile::NamedTempFile::new()
+            .ok()
+            .map(|file| file.into_temp_path());
+        let mut cmd = build_shell_command(trimmed, shell_choice.as_deref(), ended_in.as_deref())?;
         cmd.current_dir(&current_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -219,7 +223,6 @@ impl TerminalManager {
 
         let running_map = self.running.clone();
         let cwd_text = current_dir.to_string_lossy().into_owned();
-        let cwd_done = cwd_text.clone();
         let tid_done = terminal_id.clone();
 
         std::thread::spawn(move || {
@@ -239,6 +242,8 @@ impl TerminalManager {
                     map.remove(&tid_done);
                 }
             }
+            let folder = ended_in.and_then(|file| folder_in(&file));
+            let folder = folder.unwrap_or(current_dir);
             show(
                 &*outlet,
                 EVENT_TERMINAL_EXIT,
@@ -246,7 +251,7 @@ impl TerminalManager {
                     terminal_id: tid_done,
                     run_id,
                     exit_code: status.and_then(|s| s.code()),
-                    cwd: cwd_done,
+                    cwd: folder.to_string_lossy().into_owned(),
                     stopped: stopped.load(Ordering::Relaxed),
                 },
             );
@@ -376,7 +381,35 @@ fn canonical_dir(path: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Command> {
+/// The folder whose name a shell wrote to `file`.
+fn folder_in(file: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let name = text.strip_suffix('\n').unwrap_or(&text);
+    let folder = name.strip_suffix('\r').unwrap_or(name);
+    (!folder.is_empty()).then(|| canonical_dir(Path::new(folder)).ok())?
+}
+
+/// `command` for Bash and similar shells, which write to `ended_in` where they are at the end. A
+/// command that is stopped, or that replaces the shell, writes nothing.
+fn with_end(command: &str, ended_in: Option<&Path>) -> String {
+    let Some(file) = ended_in.and_then(Path::to_str) else {
+        return command.into();
+    };
+    // Git Bash has other names for the folders of Windows, except with `-W`.
+    let (file, pwd) = match cfg!(windows) {
+        true => (file.replace('\\', "/"), "pwd -W"),
+        false => (file.to_string(), "pwd -P"),
+    };
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let end = format!("{pwd} > {} 2> /dev/null", quoted(&file));
+    format!("trap {} EXIT\n{command}", quoted(&end))
+}
+
+fn build_shell_command(
+    command: &str,
+    shell_choice: Option<&str>,
+    ended_in: Option<&Path>,
+) -> Result<Command> {
     #[cfg(windows)]
     {
         match shell_choice.unwrap_or("bash") {
@@ -398,10 +431,10 @@ fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Comm
             _ => {
                 if let Some(bash) = find_windows_bash() {
                     let mut cmd = Command::new(bash);
-                    cmd.args(["-c", command]);
+                    cmd.args(["-c", &with_end(command, ended_in)]);
                     Ok(cmd)
                 } else if let Ok(mut cmd) = kestrel::process::shell() {
-                    cmd.args(["-c", command]);
+                    cmd.args(["-c", &with_end(command, ended_in)]);
                     Ok(cmd)
                 } else if find_on_path("pwsh.exe").is_some() {
                     let mut cmd = Command::new("pwsh.exe");
@@ -431,7 +464,7 @@ fn build_shell_command(command: &str, shell_choice: Option<&str>) -> Result<Comm
             })
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
         let mut cmd = Command::new(shell);
-        cmd.args(["-c", command]);
+        cmd.args(["-c", &with_end(command, ended_in)]);
         Ok(cmd)
     }
 }
@@ -673,6 +706,63 @@ mod tests {
         assert_eq!(resolve_cd_target(&root, &sub_canon, "..").unwrap(), root);
         assert_eq!(resolve_cd_target(&root, &sub_canon, "").unwrap(), root);
         assert!(resolve_cd_target(&root, &root, "missing-folder").is_err());
+    }
+
+    /// What the window hears.
+    struct Heard(Mutex<std::sync::mpsc::Sender<(String, serde_json::Value)>>);
+
+    impl Outlet for Heard {
+        fn emit(&self, event: &str, payload: serde_json::Value) {
+            let _ = self.0.lock().unwrap().send((event.into(), payload));
+        }
+    }
+
+    #[test]
+    fn the_folder_of_a_command_with_several_parts_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        // The name ends up between quotes.
+        let inner = dir.path().join("it's here");
+        std::fs::create_dir_all(inner.join("deep")).unwrap();
+        let root = canonical_dir(dir.path()).unwrap();
+        let inner = canonical_dir(&inner).unwrap();
+        let terminals = TerminalManager::default();
+        let run = |cwd: &Path, command: &str| {
+            let (sender, heard) = std::sync::mpsc::channel();
+            let outlet = Arc::new(Heard(Mutex::new(sender)));
+            let (cwd, command) = (Some(cwd.into()), command.into());
+            terminals
+                .run(outlet, "t".into(), root.clone(), cwd, command, None)
+                .unwrap();
+            let (mut stdout, mut stderr) = (String::new(), String::new());
+            loop {
+                let wait = std::time::Duration::from_secs(30);
+                let (event, said) = heard.recv_timeout(wait).unwrap();
+                if event == EVENT_TERMINAL_EXIT {
+                    let cwd = PathBuf::from(said["cwd"].as_str().unwrap());
+                    return (said["exitCode"].as_i64(), cwd, stdout, stderr);
+                }
+                let out = match said["stream"] == "stdout" {
+                    true => &mut stdout,
+                    false => &mut stderr,
+                };
+                out.push_str(said["text"].as_str().unwrap());
+            }
+        };
+        let (code, cwd, stdout, stderr) = run(&root, "cd \"it's here\" && echo ok");
+        assert_eq!((code, stdout.trim(), stderr.as_str()), (Some(0), "ok", ""));
+        assert_eq!(cwd, inner);
+        // Also if it fails, leaves early, or ends with a comment.
+        assert_eq!(run(&inner, "cd deep; false").0, Some(1));
+        let (code, cwd, ..) = run(&inner, "cd deep; exit 3 # bye");
+        assert_eq!((code, cwd), (Some(3), inner.join("deep")));
+        // A part in brackets has a folder of its own.
+        assert_eq!(run(&root, "(cd \"it's here\"); echo").1, root);
+        // Without a word from the shell, or with a folder that is gone, it stays.
+        assert_eq!(run(&root, "cd \"it's here\"; trap - EXIT").1, root);
+        if cfg!(unix) {
+            assert_eq!(run(&root, "mkdir gone; cd gone; rmdir ../gone").1, root);
+        }
+        assert!(run(&root, "if then").3.contains("syntax error"));
     }
 
     #[cfg(unix)]
