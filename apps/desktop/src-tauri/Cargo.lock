@@ -2226,7 +2226,8 @@ dependencies = [
 [[package]]
 name = "kestrel-code"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=14e1fbbbef96f29b236dc098354b2d0140e554cf#14e1fbbbef96f29b236dc098354b2d0140e554cf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "558aa82da1531a69d60451ae93398dd42f7b231fcabbaf8d3c28b0fb48859801"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2256,7 +2257,8 @@ dependencies = [
 [[package]]
 name = "kestrel-code-core"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=14e1fbbbef96f29b236dc098354b2d0140e554cf#14e1fbbbef96f29b236dc098354b2d0140e554cf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4449e08456899bf7c540fe287de8e13076b8b76b238c4ef152d71876226cc44b"
 dependencies = [
  "anyhow",
  "indexmap 2.15.0",
@@ -2303,7 +2305,8 @@ dependencies = [
 [[package]]
 name = "kestrel-sdk"
 version = "0.14.0"
-source = "git+https://github.com/kunemi-group/kestrel?rev=14e1fbbbef96f29b236dc098354b2d0140e554cf#14e1fbbbef96f29b236dc098354b2d0140e554cf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ff366c1bd7ce868968c2e237731e422558727f5a827a29799eecf41ac6dd8e5"
 dependencies = [
  "anyhow",
  "kestrel-code",
