@@ -570,15 +570,6 @@ export function App() {
     },
     [activeId, items, snapshot, attempt, dispatch, readInspector, readProject],
   );
-  const forkActiveSession = useCallback(async () => {
-    if (!activeId) return;
-    const copy = await attempt(api.forkSession(activeId));
-    if (copy) {
-      dispatch({ type: "opened", opened: copy, show: true });
-      pushToast({ tone: "good", text: "Forked session" });
-      if (activePath) readProject(activePath).catch(() => {});
-    }
-  }, [activeId, activePath, attempt, dispatch, pushToast, readProject]);
   const exportActiveSession = useCallback(async () => {
     if (!view || !activeId) return;
     const title = titleOf(view);
@@ -993,7 +984,6 @@ export function App() {
                     onContinue={continueAfterLimit}
                     onGoBack={askToGoBack}
                     onEditAndResend={(item, nextText) => void editAndResend(item, nextText)}
-                    onForkSession={() => void forkActiveSession()}
                     onOpenHelper={(helperId) => {
                       setSelectedBackground({ kind: "helper", id: helperId });
                       openInPanel({ kind: "backgrounds" });
