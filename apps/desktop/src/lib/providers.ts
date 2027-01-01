@@ -108,6 +108,22 @@ export function providerOf(id: string): Provider {
   return PROVIDERS[id] ?? { name: id };
 }
 
+/**
+ * An error of Kestrel as the app shows it. If a key is missing, Kestrel tells what to do in a
+ * terminal, which is of no use here.
+ */
+export function shownError(error: string): string {
+  const missing = /no API key for \S+?(?: \((.*)\))?\. Run `kestrel auth login (\S+)`/s.exec(error);
+  if (!missing) return error;
+  const [, problem, account = ""] = missing;
+  const name = providerName(account);
+  if (!problem) return `There is no API key for ${name} yet. Add one in Models.`;
+  if (problem.includes("macOS did not get your permission")) {
+    return `Kestrel couldn't read your saved ${name} key because macOS didn't get your permission. Send the message again and choose Always Allow.`;
+  }
+  return `Kestrel couldn't read your saved ${name} key: ${problem.replace(/^could not read the saved key from /, "")}`;
+}
+
 export function providerName(id: string): string {
   return providerOf(id).name;
 }
