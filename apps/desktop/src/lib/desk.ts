@@ -494,7 +494,9 @@ function takeEvent(chat: Chat, event: HarnessEvent, at = 0) {
   };
   switch (event.type) {
     case "status": {
-      const [status, activity] = [String(event.detail ?? ""), String(event.activity ?? "")];
+      const activity = String(event.activity ?? "");
+      // Kestrel's own words name the model here, which the message box does already.
+      const status = activity === "waiting" ? "Working" : String(event.detail ?? "");
       const isSame = status === chat.view.status && activity === chat.view.activity;
       // Two tools in a row can have the same words.
       if (!isSame || activity === "running_tool") chat.view.stepSince = at;

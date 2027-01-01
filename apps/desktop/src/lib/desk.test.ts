@@ -232,6 +232,17 @@ describe("a turn", () => {
     expect(now(run(...start, event("status", preparing), runs(300)))).toBe("first");
   });
 
+  it("says “Working” until the model answers, and not the name of the model", () => {
+    const waiting = event("status", { activity: "waiting", detail: "Waiting for some-model" });
+    const status = (...actions: DeskAction[]) =>
+      run(opened("a", { running: true }), ...actions).sessions.a.status;
+    expect(status(waiting)).toBe("Working");
+    expect(status(waiting, event("status", { activity: "thinking", detail: "Thinking" }))).toBe("Thinking");
+    const again = event("retry_scheduled", { wait_ms: 5000, reason: "busy" });
+    expect(status(waiting, again)).toBe("Trying again in 5 s: busy");
+    expect(status(waiting, again, waiting)).toBe("Working");
+  });
+
   it("counts from the start of what it names, and else from that of the turn", () => {
     const status = (time: number, activity: string, detail: string) =>
       ({ ...event("status", { activity, detail }), at: time }) as DeskAction;

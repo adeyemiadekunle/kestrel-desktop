@@ -37,7 +37,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **The terminal of a project on Windows** started WSL if `PATH` had an empty entry and Kestrel was started from the folder of Windows. Now only folders with a full path count.
 - **Output of tools** is shown as a whole as soon as it is there. It ended after 180 characters until the session was opened again.
 - **Cells of Excel** and formatted text of Word are pasted as text, and no longer as a picture.
-- **What Kestrel does right now**: with several commands in a row, the line names the one that runs, and not the last one. Its time is that of the command, without the wait for your approval. While Kestrel waits for you, it says so, and also while the sandbox gets a large project ready for the first command.
+- **What Kestrel does right now**: with several commands in a row, the line names the one that runs, and not the last one. Its time is that of the command, without the wait for your approval. While Kestrel waits for you, it says so, and also while the sandbox gets a large project ready for the first command. Until the model answers, it says “Working” instead of the name of the model.
 - **Not enough credit** is now one short sentence.
 - **Backgrounds** says what will be there while it is empty.
 - **Projects directly under `C:\`**, such as `C:\dev\app`, work if they are yours. Before, every command was refused.
