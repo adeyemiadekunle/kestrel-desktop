@@ -966,7 +966,7 @@ export const webPreviewApi = {
     file: "~/.config/kestrel/kestrel.toml",
     values: {
       default_model: { own: preview.defaultModel, usual: "none", now: preview.defaultModel },
-      default_mode: { own: "interactive", usual: "interactive", now: "interactive" },
+      default_mode: { own: "interactive", usual: "workspace-write", now: "interactive" },
       thinking_level: { own: null, usual: null, now: null },
       max_steps: { own: 50, usual: 50, now: 50 },
       max_cost_usd: { own: 5, usual: null, now: 5 },

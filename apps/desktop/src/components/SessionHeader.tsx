@@ -20,12 +20,6 @@ export interface SessionHeaderProps {
   onDiscardWorktree?: () => void;
 }
 
-export function formatSessionCost(usd: number): string | null {
-  if (!Number.isFinite(usd) || usd <= 0) return null;
-  if (usd < 0.01) return "<$0.01";
-  return `$${usd.toFixed(2)}`;
-}
-
 function isWorktreeWorkspace(workspace: string): boolean {
   return workspace.includes("/.kestrel/worktrees/") || workspace.includes("\\.kestrel\\worktrees\\");
 }
@@ -48,7 +42,6 @@ export function SessionHeader(props: SessionHeaderProps) {
   const { snapshot } = view;
   const inWorktree = Boolean(snapshot.worktreeId) || isWorktreeWorkspace(snapshot.workspace);
   const branchLabel = snapshot.worktreeBranch ?? snapshot.worktreeId ?? "Worktree";
-  const costLabel = formatSessionCost(snapshot.totalCostUsd);
   const canExport = view.items.length > 0 && Boolean(onExport);
   return (
     <header
@@ -90,14 +83,6 @@ export function SessionHeader(props: SessionHeaderProps) {
       )}
       <MenuButton isOpen={isMenuOpen} onOpen={onMenu} />
       <div data-tauri-drag-region className="flex-1 self-stretch" />
-      {costLabel && (
-        <span
-          className="px-1.5 text-k-small text-k-muted tabular-nums"
-          title={`Session spend: $${snapshot.totalCostUsd.toFixed(4)}`}
-        >
-          {costLabel}
-        </span>
-      )}
       {onOpenPalette && (
         <IconButton label={`Command palette (${MOD}K)`} onClick={onOpenPalette}>
           <Search size={15} />
