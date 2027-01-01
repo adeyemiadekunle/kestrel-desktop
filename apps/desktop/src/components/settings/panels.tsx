@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { MODE_DESCRIPTIONS, modesWith } from "../../lib/names";
 import { SANDBOXES } from "../../lib/settings";
 import { api } from "../../lib/tauri";
-import { type UpdaterController, updaterSummary } from "../../lib/updater";
 import type { PermissionMode, RuleAction, SessionListItem, SettingsView } from "../../types";
 import {
   Advanced,
@@ -34,96 +33,12 @@ export function General(
   props: PanelProps & {
     theme: ThemeMode;
     onTheme: (theme: ThemeMode) => void;
-    updater: UpdaterController;
-    isAnySessionRunning: boolean;
   },
 ) {
-  const [confirmInstall, setConfirmInstall] = useState(false);
-  const { updater, isAnySessionRunning } = props;
-  const isUpdating =
-    updater.state.status === "checking" ||
-    updater.state.status === "downloading" ||
-    updater.state.status === "installing";
   return (
     <>
       <Group title="Theme">
         <ThemeChoice mode={props.theme} onChange={props.onTheme} />
-      </Group>
-      <Group title="Updates">
-        <Line
-          label="Check for updates automatically"
-          about="No telemetry is sent."
-        >
-          <Switch checked={updater.autoCheck} onChange={updater.setAutoCheck} />
-        </Line>
-        <Line
-          label={`Kestrel Desktop ${props.view.appVersion}`}
-          about={
-            <>
-              Built on Kestrel {props.view.kestrelVersion}. <br /> {updaterSummary(updater.state)}
-            </>
-          }
-        >
-          {updater.state.status === "available" ? (
-            confirmInstall ? (
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="ghost" onClick={() => setConfirmInstall(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={isAnySessionRunning}
-                  onClick={() => {
-                    setConfirmInstall(false);
-                    void updater.installNow();
-                  }}
-                >
-                  Confirm restart
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={isAnySessionRunning}
-                title={
-                  isAnySessionRunning
-                    ? "Wait for Kestrel and background tasks to finish before updating"
-                    : "Download, install, and restart Kestrel Desktop"
-                }
-                onClick={() => setConfirmInstall(true)}
-              >
-                Update &amp; restart
-              </Button>
-            )
-          ) : (
-            <Button size="sm" disabled={isUpdating} onClick={() => void updater.checkNow()}>
-              {updater.state.status === "checking"
-                ? "Checking…"
-                : updater.state.status === "downloading"
-                  ? "Downloading…"
-                  : updater.state.status === "installing"
-                    ? "Restarting…"
-                    : "Check now"}
-            </Button>
-          )}
-        </Line>
-        {updater.state.status === "available" && updater.state.notes && (
-          <div className="mt-2 max-h-36 overflow-y-auto rounded-k-md bg-k-text/5 px-3.5 py-2.5 text-k-small text-k-muted whitespace-pre-wrap can-select">
-            {updater.state.notes}
-          </div>
-        )}
-        {confirmInstall && (
-          <p className="mt-1.5 text-k-small text-k-muted">
-            Installing v{updater.state.version} will restart Kestrel Desktop. Unsent drafts will be cleared.
-          </p>
-        )}
-        {updater.state.status === "error" && updater.state.error && (
-          <div role="alert" className="k-notice k-notice-bad mt-2">
-            <p className="can-select">{updater.state.error}</p>
-          </div>
-        )}
       </Group>
       <Group title="New sessions">
         <ChoiceField {...props} name="thinking_level" label="Thinking" options={LEVELS} />

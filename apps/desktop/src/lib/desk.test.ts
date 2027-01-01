@@ -12,6 +12,7 @@ import {
   resend,
   runningStep,
   waitingSessions,
+  waitsIn,
   workingSince,
 } from "./desk";
 import { groupRuns, partsOf, timeBetween, workTimes } from "./steps";
@@ -141,6 +142,13 @@ describe("questions to the user", () => {
     expect([...waitingSessions(state)]).toEqual(["a", "b"]);
     state = reduceDesk(state, { type: "answered", requestId: 1 });
     expect([...waitingSessions(state)]).toEqual(["b"]);
+  });
+
+  it("is shown at its project, also from a worktree", () => {
+    const away = { workspace: "/trees/shop-1", historyRoot: "/p/shop" };
+    const state = run(opened("a", away), { type: "asked", approvals: [approval(1, "a")], questions: [] });
+    expect(waitsIn(state, "/p/shop")).toBe(true);
+    expect(waitsIn(state, "/p/other")).toBe(false);
   });
 });
 

@@ -1,3 +1,4 @@
+pub mod closing;
 pub mod commands;
 pub mod pages;
 
@@ -12,7 +13,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use tauri::ipc::Invoke;
 use tauri::path::BaseDirectory;
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, Wry};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WindowEvent, Wry};
 use tauri_plugin_opener::OpenerExt;
 
 struct Window {
@@ -96,6 +97,40 @@ fn wsl(app: &App) -> Option<Wsl> {
     Some(Wsl::new("wsl.exe", helper.unwrap_or_default()))
 }
 
+#[cfg(target_os = "macos")]
+const QUIT: &str = "quit";
+#[cfg(target_os = "macos")]
+const CLOSE: &str = "close";
+
+/// The usual menu. Only Quit asks first if Kestrel works, and Close takes what is in front first.
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    let name = &app.package_info().name;
+    for part in menu.items()? {
+        let Some(part) = part.as_submenu() else {
+            continue;
+        };
+        let title = part.text()?;
+        let (id, text, keys) = match title.as_str() {
+            "File" | "Window" => (CLOSE, "Close".to_string(), "Cmd+W"),
+            title if title == name => (QUIT, format!("Quit {name}"), "Cmd+Q"),
+            _ => continue,
+        };
+        // It is the last one in each of them.
+        let last = part.items()?.len() - 1;
+        part.remove_at(last)?;
+        if title == "Window" {
+            // One with the same keys is enough, and the line above it goes too.
+            part.remove_at(last - 1)?;
+            continue;
+        }
+        part.append(&MenuItem::with_id(app, id, text, true, Some(keys))?)?;
+    }
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // There is a window, so the user can answer when macOS asks for a saved key.
@@ -109,7 +144,16 @@ pub fn run() {
             pages::close_page,
             pages::close_pages,
         ]);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu).on_menu_event(|app, event| {
+        if event.id() == QUIT {
+            closing::close(app);
+        } else if event.id() == CLOSE {
+            let _ = app.emit("kestrel://close", ());
+        }
+    });
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -131,12 +175,20 @@ pub fn run() {
         }))
         .build(tauri::generate_context!())
         .expect("Kestrel Desktop could not be started")
-        // However the app ends: its window, its menu, or the computer shutting down.
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            RunEvent::WindowEvent {
+                event: WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                api.prevent_close();
+                closing::close(app);
+            }
+            // However the app ends: its window, its menu, or the computer shutting down.
+            RunEvent::Exit => {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.0.shutdown();
                 }
             }
+            _ => {}
         });
 }

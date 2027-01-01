@@ -13,6 +13,7 @@ use super::types::*;
 use anyhow::{anyhow, bail, Result};
 use kestrel::checkpoint::CheckpointManager;
 use kestrel::config::NO_MODEL;
+use kestrel::plugins::PluginManager;
 use kestrel::turn::{StopSignal, TurnControl};
 use kestrel_sdk::{
     BackgroundTaskManager, BackgroundTaskState, ContentPart, HarnessConfig, HeadlessHarness,
@@ -213,6 +214,19 @@ impl ManagedSession {
             .folders
             .iter()
             .any(|dir| dir.of_session)
+    }
+
+    /// Whether its agent has the plugins as they are now: the same ones, switched on and trusted.
+    pub fn has_plugins(&self, now: &PluginManager) -> Result<bool> {
+        let of = |plugins: &PluginManager| -> Vec<_> {
+            let list = plugins.list().into_iter().map(|plugin| {
+                let trust = plugin.trust.label().to_string();
+                let text = plugin.manifest_sha256.clone();
+                (plugin.manifest_path.clone(), text, plugin.enabled, trust)
+            });
+            list.collect()
+        };
+        Ok(of(&self.idle_agent()?.plugins()) == of(now))
     }
 
     /// Whether closing it would end something that the user counts on.

@@ -283,6 +283,10 @@ impl TerminalManager {
         Ok(true)
     }
 
+    pub fn running_count(&self) -> usize {
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
     pub fn kill(&self, terminal_id: &str) -> bool {
         let entry = {
             let mut map = self.running.lock().unwrap_or_else(|e| e.into_inner());

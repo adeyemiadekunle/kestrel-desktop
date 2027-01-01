@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
+  AtWork,
   Delivery,
   DirEntry,
   FoundInSession,
@@ -175,6 +176,12 @@ const nativeApi = {
   githubStart: (workspace: string) =>
     invoke<{ code: string; page: string }>("github_start", { workspace }),
   githubFinish: (workspace: string) => invoke<GitHubStatus>("github_finish", { workspace }),
+  githubSignOut: (workspace: string) => invoke<GitHubStatus>("github_sign_out", { workspace }),
+  versions: () => invoke<{ app: string; kestrel: string }>("versions"),
+  /** How much would stop with the app, in all sessions. */
+  atWork: () => invoke<AtWork>("at_work"),
+  /** The app asks first if something is at work. */
+  closeWindow: () => getCurrentWindow().close(),
   githubCancel: (workspace: string) => invoke<void>("github_cancel", { workspace }),
 };
 
@@ -288,6 +295,11 @@ export async function subscribe(take: (action: DeskAction) => void): Promise<() 
   return () => {
     for (const end of ends) end();
   };
+}
+
+/** Calls back when the user chooses Close in the menu of macOS, or presses Cmd+W. */
+export async function subscribeClose(onClose: () => void): Promise<() => void> {
+  return isTauriRuntime() ? listen("kestrel://close", onClose) : () => {};
 }
 
 /** Subscribes to streamed output and exit events for the built-in terminal. */

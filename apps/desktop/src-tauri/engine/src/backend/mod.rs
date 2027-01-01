@@ -22,7 +22,7 @@ use approvals::{
 use events::{EventForwarder, ReturnedMessage};
 use github::GitHub;
 use kestrel::config::NO_MODEL;
-use kestrel::plugins::TrustedPluginsStore;
+use kestrel::plugins::{PluginManager, TrustedPluginsStore};
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
 use kestrel::turn::StopSignal;
 use kestrel_sdk::{
@@ -1032,17 +1032,27 @@ impl EngineBackend for EmbeddedKestrelBackend {
 impl EmbeddedKestrelBackend {
     fn place<'a>(&self, workspace: &'a Path) -> Result<Place<'a>> {
         let own = self.options.config_path.as_deref();
-        let trust_store = &self.options.trust_store;
-        let trust_store = trust_store.clone();
         let config = HarnessConfig::load_with_trust(own, workspace, &self.trust())?;
         Ok(Place {
             file: self.settings_file(workspace),
             workspace,
             config,
-            plugin_trust: TrustedPluginsStore::new(
-                trust_store.unwrap_or_else(TrustedPluginsStore::default_path),
-            ),
+            plugin_trust: self.plugin_trust(),
         })
+    }
+
+    fn plugin_trust(&self) -> TrustedPluginsStore {
+        let own = self.options.trust_store.clone();
+        TrustedPluginsStore::new(own.unwrap_or_else(TrustedPluginsStore::default_path))
+    }
+
+    pub fn at_work(&self) -> AtWork {
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        let working = sessions.iter().filter(|session| session.is_running());
+        AtWork {
+            sessions: working.count(),
+            commands: sessions.iter().map(|s| s.tasks().running_count()).sum(),
+        }
     }
 
     /// Closes a session, if it is open and nothing goes on in it, and waits until its file is free.
@@ -1107,8 +1117,12 @@ impl EmbeddedKestrelBackend {
                     .iter()
                     .zip(&current.project_folders)
                     .all(|(a, b)| a.project == b.project && a.folder == b.folder);
+            // The agent has the hooks, tools and skills of its plugins from when it was made.
+            let now = PluginManager::discover(&session.workspace, &[], &self.plugin_trust());
             if same_mcp
                 && same_folders
+                && session.has_plugins(&now)?
+                && fresh.usage_log == current.usage_log
                 && fresh.ignored_workspace_settings == current.ignored_workspace_settings
             {
                 return session.apply_settings(fresh);

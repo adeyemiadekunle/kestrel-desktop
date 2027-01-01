@@ -64,7 +64,7 @@ export interface SidebarProps {
   onOpenFolders?: () => void;
   linkedFolderCount?: number;
   updater: UpdaterController;
-  isAnySessionRunning: boolean;
+  onOpenUpdates: () => void;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -79,7 +79,7 @@ export function Sidebar(props: SidebarProps) {
     onSearch,
     onOpenSettings,
     updater,
-    isAnySessionRunning,
+    onOpenUpdates,
   } = props;
   const [query, setQuery] = useState("");
   const saved = active?.summary?.sessions;
@@ -124,7 +124,6 @@ export function Sidebar(props: SidebarProps) {
         projects={props.projects}
         active={props.active}
         desk={props.desk}
-        waiting={waiting}
         linkedFolderCount={props.linkedFolderCount}
         onOpenFolder={props.onOpenFolder}
         onSelectProject={props.onSelectProject}
@@ -272,7 +271,7 @@ export function Sidebar(props: SidebarProps) {
                   ? `Review Kestrel Desktop v${updater.state.version} update in Settings`
                   : "Review update in Settings"
             }
-            onClick={onOpenSettings}
+            onClick={onOpenUpdates}
           >
             <ArrowDownToLine size={13} />
             {updater.state.status === "downloading"
