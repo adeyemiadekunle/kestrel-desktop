@@ -22,24 +22,27 @@ export interface FilesViewProps {
   onLookupFiles: (query: string) => Promise<string[]>;
 }
 
+/** The open folders of each project, so that they stay open while another tab is shown. */
+const openFolders = new Map<string, ReadonlySet<string>>();
+
+/** Needs the workspace as its `key`. */
 export function FilesView({ workspace, version, onOpenFile, onLookupFiles }: FilesViewProps) {
   const [typed, setTyped] = useState("");
   const [searchResults, setSearchResults] = useState<string[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [entriesByDir, setEntriesByDir] = useState<Record<string, DirEntry[]>>({});
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => openFolders.get(workspace) ?? new Set([""]),
+  );
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const query = typed.trim();
 
-  // Reset tree state when switching to a different project/worktree.
   useEffect(() => {
-    setEntriesByDir({});
-    setExpanded(new Set([""]));
-    setError(null);
-  }, [workspace]);
+    openFolders.set(workspace, expanded);
+  }, [workspace, expanded]);
 
   const loadDir = useCallback(
     async (dir: string) => {
@@ -222,7 +225,7 @@ export function FilesView({ workspace, version, onOpenFile, onLookupFiles }: Fil
 interface TreeBranchProps {
   entries: DirEntry[];
   depth: number;
-  expanded: Set<string>;
+  expanded: ReadonlySet<string>;
   entriesByDir: Record<string, DirEntry[]>;
   loadingDirs: Set<string>;
   onToggleDir: (path: string) => void;

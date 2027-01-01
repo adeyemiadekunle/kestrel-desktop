@@ -5,6 +5,7 @@ import { errorText } from "../lib/names";
 import { hostOf, localPages } from "../lib/panel";
 import { api } from "../lib/tauri";
 import {
+  endOf,
   shortCwd,
   terminalOf,
   type TerminalAction,
@@ -294,6 +295,7 @@ function EntryBlock({
   const fullText = useMemo(() => entry.chunks.map((c) => c.text).join(""), [entry.chunks]);
   const served = useMemo(() => (entry.running ? localPages(fullText) : []), [entry.running, fullText]);
   const dirLabel = shortCwd(workspace, entry.cwd);
+  const end = endOf(entry);
 
   return (
     <div className="flex flex-col gap-1">
@@ -326,6 +328,7 @@ function EntryBlock({
           ))}
         </pre>
       )}
+      {end && <div className={entry.stopped ? "text-k-muted" : "text-k-bad"}>{end}</div>}
     </div>
   );
 }

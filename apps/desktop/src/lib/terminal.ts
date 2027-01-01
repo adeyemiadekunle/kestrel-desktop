@@ -71,7 +71,7 @@ export function reduceTerminals(state: TerminalsState, action: TerminalAction): 
             ? {
                 ...e,
                 command: action.command,
-                cwd: e.cwd || action.cwd,
+                cwd: action.cwd,
               }
             : e,
         );
@@ -96,7 +96,8 @@ export function reduceTerminals(state: TerminalsState, action: TerminalAction): 
       return {
         ...state,
         [action.terminalId]: {
-          cwd: action.cwd,
+          // One that is over already has said where it ended.
+          cwd: existing && !existing.running ? current.cwd : action.cwd,
           entries,
           history,
           activeRunId: stillRunning ? action.runId : current.activeRunId === action.runId ? null : current.activeRunId,
@@ -178,6 +179,15 @@ export function reduceTerminals(state: TerminalsState, action: TerminalAction): 
       };
     }
   }
+}
+
+/** How a command ended, if that is worth a word. */
+export function endOf({ running, stopped, exitCode }: TerminalEntry): string | null {
+  if (running) return null;
+  if (stopped) return "Stopped";
+  // A program that the system ended has no code.
+  if (exitCode === null) return "Ended early";
+  return exitCode === 0 ? null : `Exit code ${exitCode}`;
 }
 
 function appendChunk(

@@ -95,6 +95,7 @@ export function SidePanel(props: SidePanelProps) {
         )}
         {active.kind === "files" && (
           <FilesView
+            key={place}
             workspace={place}
             version={`${view.steps} ${view.snapshot.revision}`}
             onOpenFile={(path) => open({ kind: "file", path })}

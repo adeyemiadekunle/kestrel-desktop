@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  endOf,
   reduceTerminals,
   reduceTerminalTabs,
   shortCwd,
@@ -57,6 +58,35 @@ describe("terminal reducer", () => {
     expect(term.activeRunId).toBeNull();
     expect(term.entries[0].command).toBe("cd src");
     expect(term.entries[0].running).toBe(false);
+  });
+
+  it("stays in the folder where a command ended, also if that is known first", () => {
+    const started = {
+      type: "started" as const,
+      terminalId: "/proj",
+      runId: 3,
+      command: "cd src && ls",
+      cwd: "/proj",
+      immediateExit: false,
+    };
+    const exit = {
+      type: "exit" as const,
+      event: { terminalId: "/proj", runId: 3, exitCode: 0, cwd: "/proj/src", stopped: false },
+    };
+    for (const order of [[started, exit], [exit, started]]) {
+      const term = terminalOf(order.reduce(reduceTerminals, {} as TerminalsState), "/proj");
+      expect([term.cwd, term.entries[0].cwd, term.activeRunId]).toEqual(["/proj/src", "/proj", null]);
+    }
+  });
+
+  it("says how a command ended, unless it went well", () => {
+    const end = (exitCode: number | null, stopped = false, running = false) =>
+      endOf({ runId: 1, command: "x", cwd: "/", chunks: [], running, exitCode, stopped });
+    expect(end(0)).toBeNull();
+    expect(end(null, false, true)).toBeNull();
+    expect(end(127)).toBe("Exit code 127");
+    expect(end(null, true)).toBe("Stopped");
+    expect(end(null)).toBe("Ended early");
   });
 
   it("clears finished entries while keeping running commands", () => {
