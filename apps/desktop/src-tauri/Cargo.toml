@@ -3,7 +3,7 @@ members = ["engine"]
 
 [package]
 name = "kestrel-desktop"
-version = "0.3.0"
+version = "0.4.0"
 description = "Kestrel Desktop — native cross-platform coding agent powered by Kestrel"
 authors = ["Kestrel Contributors"]
 license = "MIT"

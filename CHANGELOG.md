@@ -4,12 +4,23 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+Built on [Kestrel 0.14.0](https://github.com/kunemi-group/kestrel/releases/tag/v0.14.0).
+
+| Your computer | File |
+|---|---|
+| Mac with an Apple chip | `Kestrel_0.4.0_aarch64.dmg` |
+| Mac with an Intel chip | `Kestrel_0.4.0_x64.dmg` |
+| Windows | `Kestrel_0.4.0_x64-setup.exe`, or the `.msi` |
+| Linux | `.AppImage` for most, `.deb` for Debian and Ubuntu, `.rpm` for Fedora |
+
 ### Added
 - **Notifications of the system**: when Kestrel is done or needs your answer while you are in another program, macOS, Windows or Linux tells you, with the name of the project. A click brings Kestrel to the front. You can switch them off in the settings of your system.
 - **Projects in WSL**: on Windows, the first screen and **Open folder** ask whether a project is on this computer or in one of your Linux systems, such as Ubuntu. There, Kestrel works with the Git, shell and programs of that Linux, also in worktrees and the terminal. New sessions stay in the system of their project, and the project list says which that is. Every Linux has its own keys and settings.
 - **All projects in Settings**: the new section **Projects** lists every project with its system and its extra folders. You can add a folder to any of them, not only to the open one. The folders were in **Permissions** before.
 - **Built-in interactive terminal (`TerminalView`)**: added a panel that runs commands in Bash, with tabs (`+`/close/switch), a history, input for a command that waits for it, buttons to clear and to stop, and colors. The folder stays after `cd`, also after `cd src && ls`, and a command that failed or was stopped says so. It is not a full terminal: programs such as `vim` or `top` do not work in it, and variables do not stay for the next command.
-- **Command palette (`Cmd/Ctrl+K`), per-file undo, prompt editing, cost badge, quick export, and completion toasts**: added a keyboard-driven `CommandPalette` across actions, sessions, workspaces, and files; wired `session.undo_file` per-file revert buttons into `TurnChangesCard` and `DiffView`; added inline edit-and-resend and fork actions on user prompts; added a live session spend badge and one-click Markdown export in `SessionHeader`; and added dismissible `ToastStack` notifications when background tasks or sub-agents finish.
+- **Command palette (`Cmd/Ctrl+K`), per-file undo, prompt editing, quick export, and completion toasts**: added a keyboard-driven `CommandPalette` across actions, sessions, workspaces, and files; wired `session.undo_file` per-file revert buttons into `TurnChangesCard` and `DiffView`; added inline edit-and-resend on user prompts; added one-click Markdown export in `SessionHeader`; and added dismissible `ToastStack` notifications when background tasks or sub-agents finish.
 - **Project Files explorer & `Backgrounds` inspector**: added right-panel file tree browsing (`FilesView` / `FileView`), where folders stay open while you look at a file, with clickable `file:line` / `file:start-end` links (supporting Next.js/SvelteKit brackets and Windows paths), and renamed Tasks to **Backgrounds** showing Active and Finished sub-agent / background process inputs and outputs.
 - **Reusable `@kestrel-code/ui` components & 40+ language syntax highlighting**: built shared `MarkdownView`, `CodeBlock`, `AnsiOutput`, `TraceView`, `Select`, `ChoicePromptCard`, `PlanCard`, `TurnChangesCard`, `QueuedMessagesCard`, and `WorkspaceSwitcher` components with syntax highlighting across 40+ languages.
 - **Workspace switcher & collapsible Queued Messages stack**: upgraded the project switcher with hover-swap `✓`/`×` indicators, parent path disambiguation, and branch context; added a collapsible `Queued Messages` stack above the composer with send-now (steer), edit, and remove controls.
@@ -17,7 +28,6 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 
 ### Changed
 - **Auto is the default permission** for new sessions: Kestrel edits files and runs commands in the project without asking, and asks before a command uses the network. Before, it was **Manual**. A choice of your own in **Settings > General** stays, and so do saved sessions that are stricter.
-- The cost of a session is no longer at the top. It is still in the context, with a click on the ring under the message box.
 - A missing or unreadable API key is explained in one or two short sentences, without commands for a terminal.
 - **Clearer names for permissions**: **Work in project** is now **Auto** and **Ask first** is **Manual**. Between them is the new **Accept edits**, which edits files in the project without asking and asks before commands. **Read only** is no longer in the menu. A session that is read-only, for example while it plans, still says so. `/mode` understands these names too. How much the model thinks says **Default** instead of **Auto**, so that the two are not mixed up.
 - **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:

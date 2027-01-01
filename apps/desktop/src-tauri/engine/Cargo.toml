@@ -1,6 +1,6 @@
 [package]
 name = "kestrel-desktop-engine"
-version = "0.3.0"
+version = "0.4.0"
 description = "What Kestrel Desktop does behind its window, on this computer or in WSL"
 authors = ["Kestrel Contributors"]
 license = "MIT"
