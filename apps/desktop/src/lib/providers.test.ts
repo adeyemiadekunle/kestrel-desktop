@@ -7,6 +7,7 @@ import {
   OPENROUTER_DEFAULT_MODEL,
   providerDefaultModel,
   providerName,
+  shownError,
   withOthers,
 } from "./providers";
 
@@ -101,5 +102,26 @@ describe("providers", () => {
       model(OPENROUTER_DEFAULT_MODEL),
     ];
     expect(defaultModelFor(catalog)?.spec).toBe("gemini/gemini-4-neon");
+  });
+});
+
+describe("shownError", () => {
+  const error = (problem = "") =>
+    `The request to openai failed: missing authentication credentials: no API key for openai-responses${problem}. Run \`kestrel auth login openai\`, or set OPENAI_API_KEY`;
+
+  it("says in short why there is no key", () => {
+    const locked = " (could not read the saved key from macOS Keychain: macOS did not get your permission; try again and choose Always Allow)";
+    expect(shownError(error(locked))).toBe(
+      "Kestrel couldn't read your saved OpenAI key because macOS didn't get your permission. Send the message again and choose Always Allow.",
+    );
+    expect(shownError(error())).toBe("There is no API key for OpenAI yet. Add one in Models.");
+    const broken = " (could not read the saved key from macOS Keychain: it is damaged (-25300). Try later)";
+    expect(shownError(error(broken))).toBe(
+      "Kestrel couldn't read your saved OpenAI key: macOS Keychain: it is damaged (-25300). Try later",
+    );
+  });
+
+  it("leaves other errors as they are", () => {
+    expect(shownError("HTTP 401 unauthorized")).toBe("HTTP 401 unauthorized");
   });
 });

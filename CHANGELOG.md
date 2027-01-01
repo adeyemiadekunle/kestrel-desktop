@@ -5,6 +5,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 ## [Unreleased]
 
 ### Added
+- **Notifications of the system**: when Kestrel is done or needs your answer while you are in another program, macOS, Windows or Linux tells you, with the name of the project. A click brings Kestrel to the front. You can switch them off in the settings of your system.
 - **Projects in WSL**: on Windows, the first screen and **Open folder** ask whether a project is on this computer or in one of your Linux systems, such as Ubuntu. There, Kestrel works with the Git, shell and programs of that Linux, also in worktrees and the terminal. New sessions stay in the system of their project, and the project list says which that is. Every Linux has its own keys and settings.
 - **All projects in Settings**: the new section **Projects** lists every project with its system and its extra folders. You can add a folder to any of them, not only to the open one. The folders were in **Permissions** before.
 - **Built-in interactive terminal (`TerminalView`)**: added a panel that runs commands in Bash, with tabs (`+`/close/switch), a history, input for a command that waits for it, buttons to clear and to stop, and colors. The folder stays after `cd`, also after `cd src && ls`, and a command that failed or was stopped says so. It is not a full terminal: programs such as `vim` or `top` do not work in it, and variables do not stay for the next command.
@@ -15,6 +16,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **Automatic OpenRouter default model selection**: connecting OpenRouter automatically selects and renders a default model in the model picker.
 
 ### Changed
+- A missing or unreadable API key is explained in one or two short sentences, without commands for a terminal.
 - **Clearer names for permissions**: **Work in project** is now **Auto** and **Ask first** is **Manual**. Between them is the new **Accept edits**, which edits files in the project without asking and asks before commands. **Read only** is no longer in the menu. A session that is read-only, for example while it plans, still says so. `/mode` understands these names too. How much the model thinks says **Default** instead of **Auto**, so that the two are not mixed up.
 - **Interleaved collapsed chat streaming (`ChatView` & `TraceView`)**:
   - Right-aligned user prompt bubbles and left-aligned assistant replies with the animated Kestrel bird logo on live thinking/working states.

@@ -4,6 +4,7 @@ import { ArrowDown, Check, Copy, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
+import { shownError } from "../lib/providers";
 import {
   answeredQuestions,
   groupRuns,
@@ -373,7 +374,7 @@ const Entry = memo(function Entry({
       const usageLimit = !aboutKeys && isUsageLimit(item.text);
       return (
         <div role="alert" className="k-notice k-notice-bad">
-          <p className="whitespace-pre-wrap">{item.text}</p>
+          <p className="whitespace-pre-wrap">{shownError(item.text)}</p>
           {aboutKeys && (
             <Button size="sm" onClick={onOpenKeys}>
               Open models

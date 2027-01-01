@@ -21,6 +21,8 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1"
 kestrel-desktop-engine = { path = "engine" }
 kestrel-sdk = "0.14.0"
+# Not the plugin of Tauri, which also changes what web pages in the side panel see.
+notify-rust = "4.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # "unstable" is what Tauri calls several web views in one window, for the pages in the side panel.

@@ -9,6 +9,7 @@ pub mod environment;
 pub mod environments;
 pub mod helper;
 mod link;
+pub mod notices;
 pub mod places;
 pub mod terminal;
 pub mod wsl;
