@@ -1,4 +1,4 @@
-import { Badge, Button } from "@kestrel-code/ui/react";
+import { Badge, Button, Segmented } from "@kestrel-code/ui/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { errorText, modelName } from "../../lib/names";
@@ -159,21 +159,15 @@ const capital = (text: string) => text.replace(/^your/, "Your");
 /** A key or a sign-in that Kestrel saved. */
 function Saved(props: {
   access: SavedAccess;
-  title: string | null;
-  canSwitch: boolean;
   isBusy: boolean;
-  onUse: () => void;
   onRemove: () => Promise<void>;
 }) {
-  const { access, title, canSwitch, isBusy, onUse, onRemove } = props;
+  const { access, isBusy, onRemove } = props;
   const [asksRemoval, setAsksRemoval] = useState(false);
   const isChatGpt = access.name === CHATGPT;
   return (
     <div className="flex min-h-7 items-center gap-2">
-      <span className="min-w-0 flex-1 truncate text-k-muted">
-        {title && <span className="mr-2 text-k-text">{title}</span>}
-        {capital(access.location)}
-      </span>
+      <span className="min-w-0 flex-1 truncate text-k-muted">{capital(access.location)}</span>
       {asksRemoval ? (
         <>
           <Button
@@ -190,19 +184,9 @@ function Saved(props: {
           </Button>
         </>
       ) : (
-        <>
-          {canSwitch &&
-            (access.isUsed ? (
-              <Badge tone="good">In use</Badge>
-            ) : (
-              <Button size="sm" disabled={isBusy} onClick={onUse}>
-                Use
-              </Button>
-            ))}
-          <Button variant="ghost" size="sm" onClick={() => setAsksRemoval(true)}>
-            {isChatGpt ? "Sign out" : "Remove"}
-          </Button>
-        </>
+        <Button variant="ghost" size="sm" onClick={() => setAsksRemoval(true)}>
+          {isChatGpt ? "Sign out" : "Remove key"}
+        </Button>
       )}
     </div>
   );
@@ -211,7 +195,8 @@ function Saved(props: {
 /** How the user gets access to a provider, or what they have now. */
 function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) {
   const { provider: id, saved, keyProblem, place, hasCredentials } = provider;
-  const { otherSource, canSwitch, canAddKey, canSignIn } = choicesOf(provider);
+  const [picked, setPicked] = useState<string | null>(null);
+  const { otherSource, hasChoice, chosen, used, shown, canAddKey, canSignIn } = choicesOf(provider, picked);
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
   const [where, setWhere] = useState(place?.value ?? "");
@@ -229,6 +214,7 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
       await act();
       setKey("");
       await onConnected();
+      setPicked(null);
     } catch (error) {
       if (mine === latest.current) setProblem(errorText(error));
     } finally {
@@ -236,6 +222,35 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
     }
   };
   const saveKey = (check: boolean) => work("key", () => api.authSave(id, key.trim(), check, keysAt));
+
+  // It waits for the browser for some minutes, also while the user looks at the other choice.
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const signIn = () => {
+    setIsSigningIn(true);
+    void work("sign-in", () =>
+      api.providerSignIn(id, keysAt).finally(() => setIsSigningIn(false)),
+    );
+  };
+  const use = async (which: string) => {
+    try {
+      await api.authUse(which, keysAt);
+    } catch (error) {
+      // What is in use is shown again.
+      setPicked(null);
+      throw error;
+    }
+  };
+  /** Uses what is there already, and else starts to set it up. */
+  const pick = (next: string) => {
+    latest.current++;
+    setBusy(null);
+    setProblem(null);
+    setPicked(next);
+    if (saved.some((one) => one.name === next)) {
+      if (next !== used) void work("switch", () => use(next));
+      else setPicked(null);
+    } else if (next === CHATGPT && !isSigningIn) signIn();
+  };
   const savePlace = () => {
     const typed = where.trim();
     if (typed && typed !== place?.value) void work("place", () => api.setProviderPlace(id, typed, keysAt));
@@ -263,19 +278,29 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
         </label>
       )}
       {otherSource && <p className="text-k-muted">{capital(otherSource)}</p>}
-      {saved.map((one) => (
+      {hasChoice && (
+        <div className="flex items-center gap-3">
+          <span className="text-k-muted">Use OpenAI with</span>
+          <Segmented
+            label="Use OpenAI with"
+            value={chosen ?? ""}
+            options={[
+              { value: CHATGPT, label: "ChatGPT" },
+              { value: id, label: "API key" },
+            ]}
+            onChange={pick}
+          />
+        </div>
+      )}
+      {shown.map((one) => (
         <Saved
           key={one.name}
           access={one}
-          // Only OpenAI has two.
-          title={id === "openai" ? (one.name === CHATGPT ? "ChatGPT" : "API key") : null}
-          canSwitch={canSwitch}
           isBusy={busy !== null}
-          onUse={() => void work("switch", () => api.authUse(one.name, keysAt))}
           onRemove={() => work("removal", () => api.authRemove(one.name, keysAt))}
         />
       ))}
-      {keyProblem && (
+      {keyProblem && (!hasChoice || chosen === used) && (
         <p className="k-notice k-notice-bad can-select">
           Kestrel {keyProblem}. Your next message to one of these models tries again. You can also
           remove the key and save it again.
@@ -308,10 +333,10 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
           )}
           {canSignIn && (
             <Button
-              disabled={busy !== null}
-              onClick={() => void work("sign-in", () => api.providerSignIn(id, keysAt))}
+              disabled={busy !== null || isSigningIn}
+              onClick={signIn}
             >
-              {busy === "sign-in"
+              {isSigningIn
                 ? "Waiting for your browser"
                 : id === "openai"
                   ? "Sign in with ChatGPT"
@@ -335,7 +360,7 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
           )}
         </div>
       )}
-      {!hasCredentials && (page || (command && knowsPlace)) && (
+      {(hasChoice ? canAddKey : !hasCredentials) && (page || (command && knowsPlace)) && (
         <p className="text-k-small">
           {page ? (
             <a className="k-link" href={page}>

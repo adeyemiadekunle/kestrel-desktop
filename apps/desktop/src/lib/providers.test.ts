@@ -22,28 +22,37 @@ const model = (spec: string, notes = ""): ModelCatalogItem => ({
 });
 
 describe("providers", () => {
-  it("lets a key for OpenAI and ChatGPT be there together", () => {
+  it("offers a choice between ChatGPT and a key for OpenAI", () => {
     const saved = (name: string, isUsed: boolean): SavedAccess => ({ name, isUsed, location: "x" });
-    const choices = (provider: string, source: string | null, ...all: SavedAccess[]) => {
+    const offers = (source: string | null, all: SavedAccess[], picked?: string, provider = "openai") => {
       const base = { provider, hasCredentials: true, keyProblem: null, place: null };
-      const found = choicesOf({ ...base, source, saved: all });
-      return [found.otherSource, found.canSwitch, found.canAddKey, found.canSignIn];
+      const found = choicesOf({ ...base, source, saved: all }, picked);
+      const shown = found.shown.map((one) => one.name);
+      return [found.chosen, shown, found.canAddKey, found.canSignIn];
     };
-    expect(choices("openai", null)).toEqual([null, false, true, true]);
-    expect(choices("openai", "x", saved("openai", true))).toEqual([null, false, false, true]);
-    expect(choices("openai", "x", saved("chatgpt", true))).toEqual([null, false, true, false]);
-    const both = [saved("openai", false), saved("chatgpt", true)];
-    expect(choices("openai", "x", ...both)).toEqual([null, true, false, false]);
-    // A key from the environment comes before both, so nothing here would change what is used.
-    const unused = [saved("openai", false), saved("chatgpt", false)];
-    expect(choices("openai", "env", ...unused)).toEqual(["env", false, false, false]);
-    expect(choices("openai", "env")).toEqual(["env", false, false, false]);
+    // Nothing yet: what the user clicks on is set up.
+    expect(offers(null, [])).toEqual([null, [], false, false]);
+    expect(offers(null, [], "openai")).toEqual(["openai", [], true, false]);
+    expect(offers(null, [], "chatgpt")).toEqual(["chatgpt", [], false, true]);
 
-    expect(choices("openrouter", null)).toEqual([null, false, true, true]);
-    expect(choices("anthropic", null)).toEqual([null, false, true, false]);
-    expect(choices("anthropic", "x", saved("anthropic", true))).toEqual([null, false, false, false]);
-    expect(choices("bedrock", "AWS")).toEqual(["AWS", false, true, false]);
-    expect(choices("ollama", null)).toEqual([null, false, false, false]);
+    const key = [saved("openai", true)];
+    expect(offers("x", key)).toEqual(["openai", ["openai"], false, false]);
+    expect(offers("x", key, "chatgpt")).toEqual(["chatgpt", [], false, true]);
+    const both = [saved("openai", false), saved("chatgpt", true)];
+    expect(offers("x", both)).toEqual(["chatgpt", ["chatgpt"], false, false]);
+    expect(offers("x", both, "openai")).toEqual(["openai", ["openai"], false, false]);
+
+    // A key from the environment comes before both, so there is nothing to choose.
+    const unused = [saved("openai", false), saved("chatgpt", false)];
+    expect(offers("env", unused)).toEqual([null, ["openai", "chatgpt"], false, false]);
+    expect(offers("env", [])).toEqual([null, [], false, false]);
+
+    expect(offers(null, [], undefined, "openrouter")).toEqual([null, [], true, true]);
+    expect(offers(null, [], undefined, "anthropic")).toEqual([null, [], true, false]);
+    const other = [saved("anthropic", true)];
+    expect(offers("x", other, undefined, "anthropic")).toEqual([null, ["anthropic"], false, false]);
+    expect(offers("AWS", [], undefined, "bedrock")).toEqual([null, [], true, false]);
+    expect(offers(null, [], undefined, "ollama")).toEqual([null, [], false, false]);
   });
 
   it("shows the models that Kestrel knows first, and each one once", () => {

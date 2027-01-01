@@ -46,20 +46,32 @@ const PROVIDERS: Record<string, Provider> = {
 /** What Kestrel calls the sign-in to OpenAI that is not a key. */
 export const CHATGPT = "chatgpt";
 
-/** What the user can do about the access to a provider. A key and ChatGPT can both be saved. */
-export function choicesOf({ provider, source, saved }: ProviderAuthStatus) {
-  const usesSaved = saved.some((one) => one.isUsed);
+/**
+ * What the user can do about the access to a provider. For OpenAI, they choose between ChatGPT and
+ * a key, which can both be saved. `picked` is what they have clicked on since.
+ */
+export function choicesOf(
+  { provider, source, saved }: ProviderAuthStatus,
+  picked: string | null = null,
+) {
+  const used = saved.find((one) => one.isUsed)?.name ?? null;
   // A key from the environment comes first, so to save another would change nothing.
-  const canAdd = !source || usesSaved || Boolean(providerOf(provider).command);
+  const canAdd = !source || used !== null || Boolean(providerOf(provider).command);
   const has = (name: string) => saved.some((one) => one.name === name);
+  const hasChoice = provider === "openai" && canAdd;
+  const chosen = hasChoice ? (picked ?? used) : null;
   return {
     /** Where the access comes from if Kestrel did not save it. */
-    otherSource: usesSaved ? null : source,
-    canSwitch: usesSaved && saved.length > 1,
-    canAddKey: canAdd && provider !== "ollama" && !has(provider),
+    otherSource: used ? null : source,
+    hasChoice,
+    chosen,
+    used,
+    shown: hasChoice ? saved.filter((one) => one.name === chosen) : saved,
+    canAddKey:
+      canAdd && provider !== "ollama" && !has(provider) && (!hasChoice || chosen === provider),
     canSignIn:
       canAdd &&
-      ((provider === "openai" && !has(CHATGPT)) || (provider === "openrouter" && !has(provider))),
+      ((provider === "openrouter" && !has(provider)) || (chosen === CHATGPT && !has(CHATGPT))),
   };
 }
 

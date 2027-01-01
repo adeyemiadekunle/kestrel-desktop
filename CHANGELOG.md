@@ -29,7 +29,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **The side panel starts closed**, and without tabs. Open it when you need it, and choose Changes, Files, Terminal or Backgrounds. Links to files and **Review** still open it.
 
 ### Fixed
-- **An OpenAI key and ChatGPT side by side**: you can sign in with ChatGPT while a key is saved, and add a key while you are signed in. **Models** in Settings shows which one is used, and lets you change that. Each is removed on its own. Before, **Remove** took both.
+- **An OpenAI key and ChatGPT side by side**: **Models** in Settings lets you choose which one is used. The other one stays saved, and what is not there yet is set up with the same click. Each is removed on its own. Before, a saved key hid the sign-in, and **Remove** took both.
 - **Saved keys after an update on a Mac**: macOS asks whether Kestrel may use each saved key again, and Kestrel now lets it. Mostly, the question never came, and requests failed as if your password were wrong. If you say no, **Models** in Settings says **Key not readable** instead of **Connected**, and your next message asks again.
 - **“1 file changed”** is there only once the file is changed. It was there while Kestrel still asked whether it may make the edit.
 - **The shortcut for the terminal on a Mac** is now Control and the backtick key. With Command it did nothing, as macOS takes that to go to the next window of an app.
