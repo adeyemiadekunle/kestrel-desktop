@@ -7,6 +7,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 ### Added
 - **About in Settings**: the version of the app and of the Kestrel in it, updates, what is new, and where to report a problem. Updates were in **General** before. An update names what it would stop.
 - **Disconnect GitHub**, or change the account, in **Settings > Integrations**. Disconnecting signs you out of GitHub's program `gh` in your terminal too, and Kestrel says so first.
+- **GitLab** in **Settings > Integrations**: connect gitlab.com and servers of your own, change the account, or disconnect. It uses GitLab's program `glab`.
 - **A question before the app closes** while Kestrel works in a session, or a command runs. On macOS that is so for Cmd+Q too. Cmd+W first closes a dialog, or a tab beside the conversation.
 
 ### Changed
