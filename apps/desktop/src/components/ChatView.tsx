@@ -1,6 +1,6 @@
 import { formatDuration } from "@kestrel-code/ui/core";
 import { Button, IconButton, Working } from "@kestrel-code/ui/react";
-import { ArrowDown, Check, Copy, GitFork, Pencil, Undo2, X } from "lucide-react";
+import { ArrowDown, Check, Copy, Pencil, Undo2, X } from "lucide-react";
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatItem, runningStep, type SessionView, workingSince } from "../lib/desk";
 import { isAboutKeys, isUsageLimit } from "../lib/names";
@@ -29,7 +29,6 @@ export interface ChatViewProps {
   onContinue: () => void;
   onGoBack: (item: Own) => void;
   onEditAndResend?: (item: Own, nextText: string) => void;
-  onForkSession?: () => void;
   onOpenHelper?: (helperId: number) => void;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
   onOpenDiff?: () => void;
@@ -45,7 +44,6 @@ export function ChatView({
   onContinue,
   onGoBack,
   onEditAndResend,
-  onForkSession,
   onOpenHelper,
   onOpenFile,
   onOpenDiff,
@@ -90,7 +88,6 @@ export function ChatView({
                   item={run.own}
                   onGoBack={running ? undefined : onGoBack}
                   onEditAndResend={running ? undefined : onEditAndResend}
-                  onFork={running ? undefined : onForkSession}
                 />
               );
             }
@@ -263,12 +260,12 @@ interface SaidProps {
   /** Missing while Kestrel works. */
   onGoBack?: (item: Own) => void;
   onEditAndResend?: (item: Own, nextText: string) => void;
-  onFork?: () => void;
 }
 
-const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: SaidProps) {
+const Said = memo(function Said({ item, onGoBack, onEditAndResend }: SaidProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.text);
+  const [copied, copy] = useCopied();
 
   const commitEdit = () => {
     const next = draft.trim();
@@ -322,7 +319,7 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
           <p className="text-k-small text-k-muted">Kestrel sees this at its next step.</p>
         )}
       </div>
-      {/* It keeps its height during a turn, when it is empty, so that nothing moves. */}
+      {/* It keeps its height also when it is empty, so that nothing moves. */}
       {!editing && !item.steer && (
         <div className="-mb-3 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
           {onEditAndResend && item.text && (
@@ -336,9 +333,9 @@ const Said = memo(function Said({ item, onGoBack, onEditAndResend, onFork }: Sai
               <Pencil size={13} />
             </IconButton>
           )}
-          {onFork && (
-            <IconButton label="Fork session" onClick={onFork}>
-              <GitFork size={13} />
+          {item.text && (
+            <IconButton label={copied ? "Copied" : "Copy message"} onClick={() => copy(item.text)}>
+              {copied ? <Check size={13} className="text-k-good" /> : <Copy size={13} />}
             </IconButton>
           )}
           {onGoBack && (
