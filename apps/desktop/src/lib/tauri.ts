@@ -10,6 +10,8 @@ import type {
   DirEntry,
   FoundInSession,
   GitHubStatus,
+  GitLabStatus,
+  PageCode,
   InspectorSnapshot,
   ModelCatalogItem,
   OpenedSession,
@@ -173,8 +175,7 @@ const nativeApi = {
   providerModels: (provider: string, workspace: string | null) =>
     invoke<ModelCatalogItem[]>("provider_models", { provider, workspace }),
   githubStatus: (workspace: string) => invoke<GitHubStatus>("github_status", { workspace }),
-  githubStart: (workspace: string) =>
-    invoke<{ code: string; page: string }>("github_start", { workspace }),
+  githubStart: (workspace: string) => invoke<PageCode>("github_start", { workspace }),
   githubFinish: (workspace: string) => invoke<GitHubStatus>("github_finish", { workspace }),
   githubSignOut: (workspace: string) => invoke<GitHubStatus>("github_sign_out", { workspace }),
   versions: () => invoke<{ app: string; kestrel: string }>("versions"),
@@ -183,6 +184,13 @@ const nativeApi = {
   /** The app asks first if something is at work. */
   closeWindow: () => getCurrentWindow().close(),
   githubCancel: (workspace: string) => invoke<void>("github_cancel", { workspace }),
+  gitlabStatus: (workspace: string) => invoke<GitLabStatus>("gitlab_status", { workspace }),
+  gitlabStart: (workspace: string, host: string) =>
+    invoke<PageCode>("gitlab_start", { workspace, host }),
+  gitlabFinish: (workspace: string) => invoke<GitLabStatus>("gitlab_finish", { workspace }),
+  gitlabCancel: (workspace: string) => invoke<void>("gitlab_cancel", { workspace }),
+  gitlabSignOut: (workspace: string, host: string) =>
+    invoke<GitLabStatus>("gitlab_sign_out", { workspace, host }),
 };
 
 export const api: typeof nativeApi = new Proxy(nativeApi, {

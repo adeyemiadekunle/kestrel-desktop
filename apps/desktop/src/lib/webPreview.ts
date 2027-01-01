@@ -13,6 +13,9 @@ import type {
   EarlierMessage,
   FoundInSession,
   GitHubStatus,
+  GitLabAccount,
+  GitLabStatus,
+  PageCode,
   HarnessEvent,
   InspectorSnapshot,
   ModelCatalogItem,
@@ -88,6 +91,9 @@ interface PreviewState {
   defaultModel: string;
   sessions: Record<string, OpenedSession>;
   github: GitHubStatus;
+  gitlab: GitLabAccount[];
+  /** The server that the user signs in to. */
+  gitlabHost: string;
   deskListeners: Set<(action: DeskAction) => void>;
   terminalOutputListeners: Set<(e: TerminalOutputEvent) => void>;
   terminalExitListeners: Set<(e: TerminalExitEvent) => void>;
@@ -104,6 +110,8 @@ const preview: PreviewState = {
   defaultModel: OPENROUTER_DEFAULT_MODEL,
   sessions: {},
   github: { state: "signedOut" },
+  gitlab: [],
+  gitlabHost: "",
   deskListeners: new Set(),
   terminalOutputListeners: new Set(),
   terminalExitListeners: new Set(),
@@ -1071,13 +1079,29 @@ export const webPreviewApi = {
   closeWindow: async (): Promise<void> => {},
   githubStatus: async (): Promise<GitHubStatus> => preview.github,
   githubSignOut: async (): Promise<GitHubStatus> => (preview.github = { state: "signedOut" }),
-  githubStart: async (): Promise<{ code: string; page: string }> => ({
+  githubStart: async (): Promise<PageCode> => ({
     code: "ABCD-1234",
     page: "https://github.com/login/device",
   }),
   githubFinish: async (): Promise<GitHubStatus> =>
     (preview.github = { state: "signedIn", name: "preview" }),
   githubCancel: async (): Promise<void> => {},
+  gitlabStatus: async (): Promise<GitLabStatus> => ({ state: "installed", accounts: preview.gitlab }),
+  gitlabStart: async (_workspace: string, host: string): Promise<PageCode> => {
+    preview.gitlabHost = host;
+    return { code: "0A44L90H", page: `https://${host}/oauth/device` };
+  },
+  gitlabFinish: async (): Promise<GitLabStatus> => {
+    await new Promise((done) => setTimeout(done, 3000));
+    const others = preview.gitlab.filter((account) => account.host !== preview.gitlabHost);
+    preview.gitlab = [...others, { host: preview.gitlabHost, name: "preview" }];
+    return { state: "installed", accounts: preview.gitlab };
+  },
+  gitlabCancel: async (): Promise<void> => {},
+  gitlabSignOut: async (_workspace: string, host: string): Promise<GitLabStatus> => {
+    preview.gitlab = preview.gitlab.filter((account) => account.host !== host);
+    return { state: "installed", accounts: preview.gitlab };
+  },
 };
 
 export function subscribeWebPreview(take: (action: DeskAction) => void): () => void {

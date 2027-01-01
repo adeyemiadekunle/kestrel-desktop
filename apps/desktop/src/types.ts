@@ -234,6 +234,20 @@ export type GitHubStatus =
   | { state: "signedOut" }
   | { state: "signedIn"; name: string };
 
+export interface GitLabAccount {
+  host: string;
+  /** Empty if the server could not be asked. */
+  name: string;
+}
+
+export type GitLabStatus = { state: "missing" } | { state: "installed"; accounts: GitLabAccount[] };
+
+/** What the user types in on a page to sign in. */
+export interface PageCode {
+  code: string;
+  page: string;
+}
+
 /** A session in which something was said that the user looks for. */
 export interface FoundInSession {
   id: string;

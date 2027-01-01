@@ -253,6 +253,15 @@ enum Call {
     GithubFinish {},
     GithubCancel {},
     GithubSignOut {},
+    GitlabStatus {},
+    GitlabStart {
+        host: String,
+    },
+    GitlabFinish {},
+    GitlabCancel {},
+    GitlabSignOut {
+        host: String,
+    },
     /// What would stop with the app.
     AtWork {},
 }
@@ -447,6 +456,14 @@ impl Engine {
                 reply(())
             }
             Call::GithubSignOut {} => reply(b.github().sign_out()?),
+            Call::GitlabStatus {} => reply(b.gitlab().status()?),
+            Call::GitlabStart { host } => reply(b.gitlab().start(&host)?),
+            Call::GitlabFinish {} => reply(b.gitlab().finish()?),
+            Call::GitlabCancel {} => {
+                b.gitlab().cancel();
+                reply(())
+            }
+            Call::GitlabSignOut { host } => reply(b.gitlab().sign_out(&host)?),
             Call::AtWork {} => {
                 let mut work = b.at_work();
                 work.commands += self.terminals.running_count();

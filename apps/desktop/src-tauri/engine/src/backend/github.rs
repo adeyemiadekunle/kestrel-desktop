@@ -1,15 +1,14 @@
 //! The user's sign-in to GitHub. Kestrel works with issues and pull requests through GitHub's own
 //! program, `gh`, so this is the sign-in of that program, which terminals use too.
 
-use anyhow::{bail, ensure, Context, Result};
+use super::device_login::{self, reason, DeviceLogin, PageCode};
+use anyhow::{ensure, Context, Result};
 use kestrel::process::run_captured;
 use serde::Serialize;
 use serde_json::Value;
 use std::ffi::OsString;
-use std::io::Read;
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 const HOST: &str = "github.com";
 const PAGE: &str = "https://github.com/login/device";
@@ -25,22 +24,9 @@ pub enum GitHubStatus {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubCode {
-    /// What the user types in on the page.
-    pub code: String,
-    pub page: &'static str,
-}
-
-struct Login {
-    child: Child,
-    output: Arc<Mutex<String>>,
-}
-
 pub struct GitHub {
     program: OsString,
-    login: Mutex<Option<Login>>,
+    login: DeviceLogin,
 }
 
 impl Default for GitHub {
@@ -53,25 +39,13 @@ impl GitHub {
     pub fn new(program: impl Into<OsString>) -> Self {
         Self {
             program: program.into(),
-            login: Mutex::default(),
+            login: DeviceLogin::default(),
         }
-    }
-
-    fn login(&self) -> MutexGuard<'_, Option<Login>> {
-        self.login.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(arguments).env("GH_PROMPT_DISABLED", "1");
-        // Not in a project, whose files could change what the program does.
-        command.current_dir(dirs::home_dir().unwrap_or_else(std::env::temp_dir));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
+        let mut command = device_login::command(&self.program, arguments);
+        command.env("GH_PROMPT_DISABLED", "1");
         command
     }
 
@@ -108,69 +82,20 @@ impl GitHub {
     }
 
     /// Starts to sign in, and returns the code for GitHub's page.
-    pub fn start(&self) -> Result<GitHubCode> {
-        self.cancel();
-        let mut command = self.command(&["auth", "login", "--hostname", HOST, "--web"]);
-        command.stdin(Stdio::null()).stdout(Stdio::piped());
-        let mut child = command
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("GitHub's program `gh` does not start")?;
-        let output = Arc::new(Mutex::new(String::new()));
-        let pipes: [Option<Box<dyn Read + Send>>; 2] = [
-            child.stdout.take().map(|pipe| Box::new(pipe) as _),
-            child.stderr.take().map(|pipe| Box::new(pipe) as _),
-        ];
-        for mut pipe in pipes.into_iter().flatten() {
-            let output = output.clone();
-            std::thread::spawn(move || {
-                let mut part = [0; 1024];
-                while let Ok(count @ 1..) = pipe.read(&mut part) {
-                    let text = String::from_utf8_lossy(&part[..count]);
-                    output.lock().unwrap().push_str(&text);
-                }
-            });
-        }
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            // Whether it has ended comes first, as it can say something and end right after.
-            let has_ended = child.try_wait()?.is_some();
-            if has_ended {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            let text = output.lock().unwrap().clone();
-            if let Some(code) = find_code(&text) {
-                *self.login() = Some(Login { child, output });
-                return Ok(GitHubCode { code, page: PAGE });
-            }
-            if has_ended || Instant::now() > end {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!("{}", reason(&text));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+    pub fn start(&self) -> Result<PageCode> {
+        let command = self.command(&["auth", "login", "--hostname", HOST, "--web"]);
+        self.login.start(command, |text| {
+            find_code(text).map(|code| PageCode {
+                code,
+                page: PAGE.into(),
+            })
+        })
     }
 
     /// Waits until the user is done on GitHub's page. A code is good for 15 minutes.
     pub fn finish(&self) -> Result<GitHubStatus> {
-        let id = self.login().as_ref().map(|login| login.child.id());
-        ensure!(id.is_some(), "the sign-in was cancelled");
-        loop {
-            {
-                let mut now = self.login();
-                let login = now.as_mut().filter(|login| Some(login.child.id()) == id);
-                let login = login.context("the sign-in was cancelled")?;
-                if let Some(end) = login.child.try_wait()? {
-                    let text = login.output.lock().unwrap().clone();
-                    *now = None;
-                    drop(now);
-                    ensure!(end.success(), "{}", reason(&text));
-                    return self.status();
-                }
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
+        self.login.finish()?;
+        self.status()
     }
 
     /// Signs the account out that is in use. That is so in terminals too, as they use the same one.
@@ -198,10 +123,7 @@ impl GitHub {
     }
 
     pub fn cancel(&self) {
-        if let Some(mut login) = self.login().take() {
-            let _ = login.child.kill();
-            let _ = login.child.wait();
-        }
+        self.login.cancel();
     }
 }
 
@@ -221,28 +143,12 @@ fn find_code(text: &str) -> Option<String> {
     code.map(str::to_string)
 }
 
-fn reason(output: &str) -> String {
-    let mut lines = output.lines().map(str::trim);
-    let line = lines.rfind(|line| !line.is_empty());
-    line.unwrap_or("GitHub did not answer").to_string()
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn program(text: &str) -> (tempfile::TempDir, GitHub) {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("gh");
-        let draft = folder.path().join("draft");
-        let text = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{text}\n");
-        std::fs::write(&draft, text).unwrap();
-        // Linux starts no program that is open for writing. If this process wrote it, one that
-        // another test starts at the same moment could still have it open.
-        let copied = Command::new("cp").args([&draft, &path]).status();
-        assert!(copied.unwrap().success());
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (folder, path) = device_login::tests::program("gh", text);
         (folder, GitHub::new(path))
     }
 

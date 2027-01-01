@@ -5,8 +5,10 @@
 //! `kestrel serve --http`, and the interface would not change.
 
 pub mod approvals;
+pub mod device_login;
 pub mod events;
 pub mod github;
+pub mod gitlab;
 mod history;
 mod project;
 mod providers;
@@ -21,6 +23,7 @@ use approvals::{
 };
 use events::{EventForwarder, ReturnedMessage};
 use github::GitHub;
+use gitlab::GitLab;
 use kestrel::config::NO_MODEL;
 use kestrel::plugins::{PluginManager, TrustedPluginsStore};
 use kestrel::trust::{workspace_digest, WorkspaceTrust};
@@ -160,6 +163,7 @@ pub trait EngineBackend: Send + Sync {
     /// All models that the provider has for this user.
     fn provider_models(&self, provider: &str) -> Result<Vec<ModelCatalogItem>>;
     fn github(&self) -> &GitHub;
+    fn gitlab(&self) -> &GitLab;
 }
 
 /// Where the settings come from. The defaults are those of the user.
@@ -186,6 +190,7 @@ pub struct EmbeddedKestrelBackend {
     events: Arc<dyn EventForwarder>,
     options: BackendOptions,
     github: GitHub,
+    gitlab: GitLab,
 }
 
 impl EmbeddedKestrelBackend {
@@ -212,12 +217,14 @@ impl EmbeddedKestrelBackend {
             events,
             options,
             github: GitHub::default(),
+            gitlab: GitLab::default(),
         })
     }
 
     /// Stops all work, waits a moment until it is saved, and ends the MCP servers and commands.
     pub fn shutdown(&self) {
         self.github.cancel();
+        self.gitlab.cancel();
         let sessions = std::mem::take(&mut *self.sessions());
         for session in sessions.values() {
             session.stop();
@@ -1026,6 +1033,10 @@ impl EngineBackend for EmbeddedKestrelBackend {
 
     fn github(&self) -> &GitHub {
         &self.github
+    }
+
+    fn gitlab(&self) -> &GitLab {
+        &self.gitlab
     }
 }
 
