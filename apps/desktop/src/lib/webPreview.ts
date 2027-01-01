@@ -1037,6 +1037,7 @@ export const webPreviewApi = {
       hasCredentials: preview.connectedProviders.has(provider),
       source: preview.connectedProviders.has(provider) ? "your system keychain" : null,
       isSaved: preview.connectedProviders.has(provider),
+      keyProblem: null,
       place: null,
     })),
   authSave: async (provider: string): Promise<void> => {

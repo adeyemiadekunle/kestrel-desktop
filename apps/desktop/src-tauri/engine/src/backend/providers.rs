@@ -7,7 +7,7 @@ use kestrel::credentials;
 use kestrel::llm::capabilities::{ModelCapabilities, ModelSpec, ProviderKind};
 use kestrel::llm::transport::{DefaultHttpTransport, HttpTransport};
 use kestrel::llm::{
-    check_api_key, effective_base_url, get_env_var, key_source, list_provider_models,
+    check_api_key, effective_base_url, get_env_var, key_problem, key_source, list_provider_models,
     load_dotenv_path, ClientOptions, KeyCheck, RemoteModelInfo,
 };
 use kestrel::mcp::oauth;
@@ -93,6 +93,7 @@ fn status(provider: ProviderKind) -> ProviderAuthStatus {
         has_credentials: source.is_some() || is_ready(provider),
         source,
         is_saved: credentials::find(provider, &address).is_some() || has_oauth,
+        key_problem: key_problem(provider, &address),
         place,
     }
 }

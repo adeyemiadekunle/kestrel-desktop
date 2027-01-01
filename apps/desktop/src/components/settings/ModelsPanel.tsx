@@ -138,7 +138,11 @@ function Provider(props: ProviderProps) {
     <li className="setting py-1">
       <button type="button" className="k-row -mx-[10px] w-[calc(100%+20px)]!" aria-expanded={isOpen} onClick={onToggle}>
         <span className="flex-1">{providerOf(provider.provider).name}</span>
-        {provider.hasCredentials && <Badge tone="good">Connected</Badge>}
+        {provider.keyProblem ? (
+          <Badge tone="warn">Key not readable</Badge>
+        ) : (
+          provider.hasCredentials && <Badge tone="good">Connected</Badge>
+        )}
         <Chevron size={14} className="shrink-0 text-k-muted" />
       </button>
       {isOpen && (
@@ -152,7 +156,7 @@ function Provider(props: ProviderProps) {
 
 /** How the user gets access to a provider, or what they have now. */
 function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) {
-  const { provider: id, source, isSaved, place, hasCredentials } = provider;
+  const { provider: id, source, isSaved, keyProblem, place, hasCredentials } = provider;
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
   const [where, setWhere] = useState(place?.value ?? "");
@@ -232,6 +236,12 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
               </Button>
             ))}
         </div>
+      )}
+      {keyProblem && (
+        <p className="k-notice k-notice-bad can-select">
+          Kestrel {keyProblem}. Your next message to one of these models tries again. You can also
+          remove the key and save it again.
+        </p>
       )}
       {takesKey && knowsPlace && !isSaved && (!source || command) && (
         <form

@@ -28,6 +28,7 @@ All notable changes to Kestrel Desktop are in this file. It follows [Keep a Chan
 - **The side panel starts closed**, and without tabs. Open it when you need it, and choose Changes, Files, Terminal or Backgrounds. Links to files and **Review** still open it.
 
 ### Fixed
+- **Saved keys after an update on a Mac**: macOS asks whether Kestrel may use each saved key again, and Kestrel now lets it. Mostly, the question never came, and requests failed as if your password were wrong. If you say no, **Models** in Settings says **Key not readable** instead of **Connected**, and your next message asks again.
 - **The models to choose from** are those that your providers say your account has, as in the terminal and in editors. Models for sound and pictures, retired ones and old ones are left out. You can still type the name of one.
 - **Signing in with ChatGPT** works for requests. OpenAI refused each one with “Store must be set to false”. With a free account, Kestrel starts with a model that it has. If you have an API key for OpenAI too, the one chosen last is used.
 - **The window fits the screen**: with a scaling such as 150%, the window opened larger than the screen, so its right side and the message field could lie outside it or behind the taskbar. Now it opens in the middle, and no larger than the space there is.

@@ -226,6 +226,12 @@ export function App() {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
   }, [readModels, dispatch]);
 
+  // The user can have answered since whether a saved key may be read.
+  const isInSettings = overlay?.kind === "settings";
+  useEffect(() => {
+    if (isInSettings) api.authStatus(keysAt).then(setProviders, () => {});
+  }, [isInSettings, keysAt]);
+
   // Kestrel chooses a model when a provider is connected. This is for a key that came otherwise,
   // such as from the `.env` file of the project.
   useEffect(() => {
@@ -251,8 +257,9 @@ export function App() {
   useEffect(() => {
     if (!isChoosing) return;
     let isLate = false;
-    for (const { provider, hasCredentials } of providers) {
-      if (!hasCredentials) continue;
+    for (const { provider, hasCredentials, keyProblem } of providers) {
+      // The system would ask for a key again that the user did not let it hand over.
+      if (!hasCredentials || keyProblem) continue;
       // Without an answer, there are still those that Kestrel knows.
       api.providerModels(provider, keysAt).then(
         (list) => !isLate && setOtherModels((all) => ({ ...all, [provider]: list })),
