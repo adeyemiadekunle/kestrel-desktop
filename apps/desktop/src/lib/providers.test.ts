@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ModelCatalogItem } from "../types";
+import type { ModelCatalogItem, SavedAccess } from "../types";
 import {
+  choicesOf,
   defaultModelFor,
   modelsToChoose,
   OPENROUTER_DEFAULT_MODEL,
@@ -21,6 +22,30 @@ const model = (spec: string, notes = ""): ModelCatalogItem => ({
 });
 
 describe("providers", () => {
+  it("lets a key for OpenAI and ChatGPT be there together", () => {
+    const saved = (name: string, isUsed: boolean): SavedAccess => ({ name, isUsed, location: "x" });
+    const choices = (provider: string, source: string | null, ...all: SavedAccess[]) => {
+      const base = { provider, hasCredentials: true, keyProblem: null, place: null };
+      const found = choicesOf({ ...base, source, saved: all });
+      return [found.otherSource, found.canSwitch, found.canAddKey, found.canSignIn];
+    };
+    expect(choices("openai", null)).toEqual([null, false, true, true]);
+    expect(choices("openai", "x", saved("openai", true))).toEqual([null, false, false, true]);
+    expect(choices("openai", "x", saved("chatgpt", true))).toEqual([null, false, true, false]);
+    const both = [saved("openai", false), saved("chatgpt", true)];
+    expect(choices("openai", "x", ...both)).toEqual([null, true, false, false]);
+    // A key from the environment comes before both, so nothing here would change what is used.
+    const unused = [saved("openai", false), saved("chatgpt", false)];
+    expect(choices("openai", "env", ...unused)).toEqual(["env", false, false, false]);
+    expect(choices("openai", "env")).toEqual(["env", false, false, false]);
+
+    expect(choices("openrouter", null)).toEqual([null, false, true, true]);
+    expect(choices("anthropic", null)).toEqual([null, false, true, false]);
+    expect(choices("anthropic", "x", saved("anthropic", true))).toEqual([null, false, false, false]);
+    expect(choices("bedrock", "AWS")).toEqual(["AWS", false, true, false]);
+    expect(choices("ollama", null)).toEqual([null, false, false, false]);
+  });
+
   it("shows the models that Kestrel knows first, and each one once", () => {
     const known = [model("grok/grok-4.7", "Fast"), model("openai/a")];
     const others = [model("grok/grok-4.7"), model("grok/grok-mini")];

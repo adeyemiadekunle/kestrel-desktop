@@ -1,4 +1,4 @@
-import type { ModelCatalogItem } from "../types";
+import type { ModelCatalogItem, ProviderAuthStatus } from "../types";
 import { modelName } from "./names";
 import { rank } from "./suggest";
 
@@ -42,6 +42,26 @@ const PROVIDERS: Record<string, Provider> = {
   },
   compatible: { name: "Other server" },
 };
+
+/** What Kestrel calls the sign-in to OpenAI that is not a key. */
+export const CHATGPT = "chatgpt";
+
+/** What the user can do about the access to a provider. A key and ChatGPT can both be saved. */
+export function choicesOf({ provider, source, saved }: ProviderAuthStatus) {
+  const usesSaved = saved.some((one) => one.isUsed);
+  // A key from the environment comes first, so to save another would change nothing.
+  const canAdd = !source || usesSaved || Boolean(providerOf(provider).command);
+  const has = (name: string) => saved.some((one) => one.name === name);
+  return {
+    /** Where the access comes from if Kestrel did not save it. */
+    otherSource: usesSaved ? null : source,
+    canSwitch: usesSaved && saved.length > 1,
+    canAddKey: canAdd && provider !== "ollama" && !has(provider),
+    canSignIn:
+      canAdd &&
+      ((provider === "openai" && !has(CHATGPT)) || (provider === "openrouter" && !has(provider))),
+  };
+}
 
 export const OPENROUTER_DEFAULT_MODEL = "openrouter/nvidia/nemotron-3.5-super-vl:free";
 

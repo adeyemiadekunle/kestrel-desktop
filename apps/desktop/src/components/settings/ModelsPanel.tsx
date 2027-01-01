@@ -3,9 +3,9 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { errorText, modelName } from "../../lib/names";
 import { systemOf } from "../../lib/places";
-import { providerDefaultModel, providerOf } from "../../lib/providers";
+import { CHATGPT, choicesOf, providerDefaultModel, providerOf } from "../../lib/providers";
 import { api } from "../../lib/tauri";
-import type { ModelCatalogItem, ProviderAuthStatus } from "../../types";
+import type { ModelCatalogItem, ProviderAuthStatus, SavedAccess } from "../../types";
 import { AddForm, Group, type PanelProps, Row, Rows, TextField } from "./parts";
 
 export interface ModelsPanelProps {
@@ -154,15 +154,69 @@ function Provider(props: ProviderProps) {
   );
 }
 
+const capital = (text: string) => text.replace(/^your/, "Your");
+
+/** A key or a sign-in that Kestrel saved. */
+function Saved(props: {
+  access: SavedAccess;
+  title: string | null;
+  canSwitch: boolean;
+  isBusy: boolean;
+  onUse: () => void;
+  onRemove: () => Promise<void>;
+}) {
+  const { access, title, canSwitch, isBusy, onUse, onRemove } = props;
+  const [asksRemoval, setAsksRemoval] = useState(false);
+  const isChatGpt = access.name === CHATGPT;
+  return (
+    <div className="flex min-h-7 items-center gap-2">
+      <span className="min-w-0 flex-1 truncate text-k-muted">
+        {title && <span className="mr-2 text-k-text">{title}</span>}
+        {capital(access.location)}
+      </span>
+      {asksRemoval ? (
+        <>
+          <Button
+            variant="danger"
+            size="sm"
+            autoFocus
+            disabled={isBusy}
+            onClick={() => void onRemove().then(() => setAsksRemoval(false))}
+          >
+            {isChatGpt ? "Sign out" : "Remove key"}
+          </Button>
+          <Button size="sm" onClick={() => setAsksRemoval(false)}>
+            Keep
+          </Button>
+        </>
+      ) : (
+        <>
+          {canSwitch &&
+            (access.isUsed ? (
+              <Badge tone="good">In use</Badge>
+            ) : (
+              <Button size="sm" disabled={isBusy} onClick={onUse}>
+                Use
+              </Button>
+            ))}
+          <Button variant="ghost" size="sm" onClick={() => setAsksRemoval(true)}>
+            {isChatGpt ? "Sign out" : "Remove"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** How the user gets access to a provider, or what they have now. */
 function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) {
-  const { provider: id, source, isSaved, keyProblem, place, hasCredentials } = provider;
+  const { provider: id, saved, keyProblem, place, hasCredentials } = provider;
+  const { otherSource, canSwitch, canAddKey, canSignIn } = choicesOf(provider);
   const { name, page, place: placeWords, command } = providerOf(id);
   const [key, setKey] = useState("");
   const [where, setWhere] = useState(place?.value ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asksRemoval, setAsksRemoval] = useState(false);
   useEffect(() => setWhere(place?.value ?? ""), [place?.value]);
 
   // A sign-in in the browser can be given up for a key. What comes of it then does not matter.
@@ -174,7 +228,6 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
     try {
       await act();
       setKey("");
-      setAsksRemoval(false);
       await onConnected();
     } catch (error) {
       if (mine === latest.current) setProblem(errorText(error));
@@ -209,41 +262,26 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
           />
         </label>
       )}
-      {source && (
-        <div className="flex min-h-7 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-k-muted">
-            {source.replace(/^your/, "Your")}
-          </span>
-          {isSaved &&
-            (asksRemoval ? (
-              <>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  autoFocus
-                  disabled={busy !== null}
-                  onClick={() => void work("removal", () => api.authRemove(id, keysAt))}
-                >
-                  Remove key
-                </Button>
-                <Button size="sm" onClick={() => setAsksRemoval(false)}>
-                  Keep
-                </Button>
-              </>
-            ) : (
-              <Button variant="ghost" size="sm" onClick={() => setAsksRemoval(true)}>
-                Remove
-              </Button>
-            ))}
-        </div>
-      )}
+      {otherSource && <p className="text-k-muted">{capital(otherSource)}</p>}
+      {saved.map((one) => (
+        <Saved
+          key={one.name}
+          access={one}
+          // Only OpenAI has two.
+          title={id === "openai" ? (one.name === CHATGPT ? "ChatGPT" : "API key") : null}
+          canSwitch={canSwitch}
+          isBusy={busy !== null}
+          onUse={() => void work("switch", () => api.authUse(one.name, keysAt))}
+          onRemove={() => work("removal", () => api.authRemove(one.name, keysAt))}
+        />
+      ))}
       {keyProblem && (
         <p className="k-notice k-notice-bad can-select">
           Kestrel {keyProblem}. Your next message to one of these models tries again. You can also
           remove the key and save it again.
         </p>
       )}
-      {takesKey && knowsPlace && !isSaved && (!source || command) && (
+      {knowsPlace && (canAddKey || canSignIn) && (
         <form
           className="flex flex-wrap gap-2"
           onSubmit={(e) => {
@@ -251,20 +289,24 @@ function Access({ provider, keysAt, defaultModel, onConnected }: ProviderProps) 
             void saveKey(true);
           }}
         >
-          <input
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            className="k-field min-w-[180px] flex-1"
-            aria-label={`API key for ${name}`}
-            placeholder="API key"
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
-          <Button type="submit" variant="primary" disabled={busy === "key" || !key.trim()}>
-            {busy === "key" ? "Checking" : "Save"}
-          </Button>
-          {(id === "openrouter" || id === "openai") && (
+          {canAddKey && (
+            <>
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                className="k-field min-w-[180px] flex-1"
+                aria-label={`API key for ${name}`}
+                placeholder="API key"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+              <Button type="submit" variant="primary" disabled={busy === "key" || !key.trim()}>
+                {busy === "key" ? "Checking" : "Save"}
+              </Button>
+            </>
+          )}
+          {canSignIn && (
             <Button
               disabled={busy !== null}
               onClick={() => void work("sign-in", () => api.providerSignIn(id, keysAt))}

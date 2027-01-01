@@ -38,6 +38,13 @@ fn answer(
         let Some((head, body)) = text.split_once("\r\n\r\n") else {
             continue;
         };
+        // Such as for the list of models, which it does not have.
+        if head.starts_with("GET ") {
+            return write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
         if let Ok(mut body) = serde_json::from_str::<Value>(body) {
             let is_key = |line: &&str| line.to_lowercase().starts_with("authorization:");
             body["key"] = head.lines().find(is_key).unwrap_or_default().into();

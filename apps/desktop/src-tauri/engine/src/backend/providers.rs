@@ -1,6 +1,6 @@
 //! Who offers models, how the user gets access to them, and which models there are.
 
-use super::{ModelCatalogItem, ProviderAuthStatus, ProviderPlace};
+use super::{ModelCatalogItem, ProviderAuthStatus, ProviderPlace, SavedAccess};
 use anyhow::{bail, ensure, Context, Result};
 use kestrel::config::NO_MODEL;
 use kestrel::credentials;
@@ -37,6 +37,8 @@ const OPENROUTER_PAGE: &str = "https://openrouter.ai/auth";
 const OPENROUTER_KEYS: &str = "https://openrouter.ai/api/v1/auth/keys";
 /// Default coding model automatically chosen when a user connects OpenRouter.
 pub const OPENROUTER_DEFAULT_MODEL: &str = "openrouter/nvidia/nemotron-3.5-super-vl:free";
+/// What Kestrel calls the sign-in to OpenAI that is not a key.
+const CHATGPT: &str = "chatgpt";
 const SIGN_IN_TIME: Duration = Duration::from_secs(300);
 
 /// The model to start with when the user connects a provider, which its account has.
@@ -83,16 +85,27 @@ fn status(provider: ProviderKind) -> ProviderAuthStatus {
         is_fixed: std::env::var_os(variable).is_some(),
         variable,
     });
-    let source = key_source(provider, &address).map(|source| source.replace('`', ""));
-    let has_oauth = matches!(
-        provider,
-        ProviderKind::OpenAi | ProviderKind::OpenAiResponses
-    ) && kestrel::openai_oauth::find(&address).is_some();
+    let source = key_source(provider, &address);
+    let key = credentials::find(provider, &address).map(|key| SavedAccess {
+        name: provider.as_str().into(),
+        is_used: source.as_ref() == Some(&key.location),
+        location: key.location,
+    });
+    let chatgpt = match provider {
+        ProviderKind::OpenAi => kestrel::openai_oauth::find(&address),
+        _ => None,
+    };
+    let chatgpt = chatgpt.map(|sign_in| SavedAccess {
+        name: CHATGPT.into(),
+        is_used: source.as_ref().is_some_and(|s| s.starts_with("ChatGPT")),
+        location: sign_in.location,
+    });
+    let source = source.map(|source| source.replace('`', ""));
     ProviderAuthStatus {
         provider: provider.as_str().into(),
         has_credentials: source.is_some() || is_ready(provider),
         source,
-        is_saved: credentials::find(provider, &address).is_some() || has_oauth,
+        saved: key.into_iter().chain(chatgpt).collect(),
         key_problem: key_problem(provider, &address),
         place,
     }
@@ -187,16 +200,22 @@ pub fn save_key(provider: &str, key: &str, address: Option<&str>, check: bool) -
     Ok(())
 }
 
-pub fn remove_key(provider: &str) -> Result<()> {
-    let provider = parse(provider)?;
+/// Removes a key, or the sign-in with ChatGPT. The other one stays.
+pub fn remove(name: &str) -> Result<()> {
+    if name == CHATGPT {
+        let address = effective_base_url(ProviderKind::OpenAi, None);
+        kestrel::openai_oauth::logout(Some(&address))?;
+        return Ok(());
+    }
+    let provider = parse(name)?;
     let address = effective_base_url(provider, None);
     credentials::remove(provider, Some(&address))?;
-    if matches!(
-        provider,
-        ProviderKind::OpenAi | ProviderKind::OpenAiResponses
-    ) {
-        let _ = kestrel::openai_oauth::logout(Some(&address));
-    }
+    Ok(())
+}
+
+/// Uses the key for OpenAI or the sign-in with ChatGPT from now on. The other one stays saved.
+pub fn use_saved(name: &str) -> Result<()> {
+    kestrel::auth::use_saved(name, None)?;
     Ok(())
 }
 
@@ -262,8 +281,7 @@ pub fn sign_in(provider: &str) -> Result<()> {
             };
             kestrel::openai_oauth::login_pkce(&address, &cfg)?;
             // An API key that was saved before stays, but is not used now.
-            kestrel::auth::use_saved("chatgpt", None)?;
-            Ok(())
+            use_saved(CHATGPT)
         }
         ProviderKind::OpenRouter => {
             let key = openrouter_key(

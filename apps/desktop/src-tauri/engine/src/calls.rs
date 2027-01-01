@@ -233,7 +233,10 @@ enum Call {
         check: bool,
     },
     AuthRemove {
-        provider: String,
+        name: String,
+    },
+    AuthUse {
+        name: String,
     },
     ProviderSignIn {
         provider: String,
@@ -426,7 +429,8 @@ impl Engine {
                 key,
                 check,
             } => reply(b.auth_save(&provider, &key, None, check)?),
-            Call::AuthRemove { provider } => reply(b.auth_remove(&provider)?),
+            Call::AuthRemove { name } => reply(b.auth_remove(&name)?),
+            Call::AuthUse { name } => reply(b.auth_use(&name)?),
             Call::ProviderSignIn { provider } => reply(b.provider_sign_in(&provider)?),
             Call::SetProviderPlace { provider, value } => {
                 reply(b.set_provider_place(&provider, &value)?)

@@ -1036,7 +1036,9 @@ export const webPreviewApi = {
       provider,
       hasCredentials: preview.connectedProviders.has(provider),
       source: preview.connectedProviders.has(provider) ? "your system keychain" : null,
-      isSaved: preview.connectedProviders.has(provider),
+      saved: preview.connectedProviders.has(provider)
+        ? [{ name: provider, location: "your system keychain", isUsed: true }]
+        : [],
       keyProblem: null,
       place: null,
     })),
@@ -1053,6 +1055,7 @@ export const webPreviewApi = {
   authRemove: async (provider: string): Promise<void> => {
     preview.connectedProviders.delete(provider);
   },
+  authUse: async (): Promise<void> => {},
   providerSignIn: async (provider: string): Promise<void> => {
     await webPreviewApi.authSave(provider);
   },

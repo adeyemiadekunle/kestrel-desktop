@@ -201,13 +201,22 @@ export interface ModelCatalogItem {
   notes: string;
 }
 
+/** A key or a sign-in that Kestrel saved. */
+export interface SavedAccess {
+  /** `chatgpt` for that sign-in, or else the provider that the key is for. */
+  name: string;
+  location: string;
+  /** Not if another one is used, or a key from the environment. */
+  isUsed: boolean;
+}
+
 export interface ProviderAuthStatus {
   provider: string;
   hasCredentials: boolean;
   /** Where the key or the sign-in comes from. */
   source: string | null;
-  /** Whether it is a key that Kestrel saved, and can remove. */
-  isSaved: boolean;
+  /** What Kestrel saved, and can remove. For OpenAI, this can be a key and a sign-in. */
+  saved: SavedAccess[];
   /** Why the key could not be read when it was last needed. */
   keyProblem: string | null;
   /** Where the user's models are, such as in which region. */
