@@ -57,17 +57,15 @@ describe("providers", () => {
       model(OPENROUTER_DEFAULT_MODEL),
     ];
     expect(providerDefaultModel(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
-    expect(defaultModelFor(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
     expect(defaultModelFor(catalog)?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
   });
 
-  it("falls back to the first connected provider when no preference is given", () => {
+  it("takes the first that can be used of several providers", () => {
     const catalog = [
       { ...model("anthropic/claude-sonnet-5-6"), hasCredentials: false },
       model("gemini/gemini-4-neon"),
       model(OPENROUTER_DEFAULT_MODEL),
     ];
     expect(defaultModelFor(catalog)?.spec).toBe("gemini/gemini-4-neon");
-    expect(defaultModelFor(catalog, "openrouter")?.spec).toBe(OPENROUTER_DEFAULT_MODEL);
   });
 });

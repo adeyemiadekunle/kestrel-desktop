@@ -804,6 +804,8 @@ fn a_model_that_the_user_added_is_chosen_with_its_address_and_key() {
     let models = desk.backend.list_models(Some(&session.session_id)).unwrap();
     let own = models.iter().find(|m| m.spec == "compatible/big").unwrap();
     assert!(own.has_credentials);
+    // Nobody signed in to the others.
+    assert!(!models.iter().any(|m| m.provider == "anthropic"));
     desk.backend
         .switch_model(&session.session_id, &own.choice)
         .unwrap();

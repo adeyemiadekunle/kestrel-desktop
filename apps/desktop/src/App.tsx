@@ -207,32 +207,27 @@ export function App() {
 
   const [otherModels, setOtherModels] = useState<Record<string, ModelCatalogItem[]>>({});
   const autoSelecting = useRef<string | null>(null);
-  const readModels = useCallback(
-    async (preferredProvider?: string) => {
-      const [auth, list] = await Promise.all([
-        api.authStatus(keysAt),
-        api.listModels(activeId, keysAt),
-      ]);
-      setProviders(auth);
-      setModels(list);
-      setOtherModels({});
-      // If a provider (such as OpenRouter) was just connected while the active session still
-      // has no model selected, switch immediately to its default model.
-      if (activeId && snapshot?.needsModel && !snapshot.running) {
-        const auto = defaultModelFor(list, preferredProvider);
-        if (auto) {
-          const next = await attempt(api.switchModel(activeId, auto.choice));
-          if (next) dispatch({ type: "snapshot", snapshot: next });
-        }
-      }
-    },
-    [activeId, keysAt, snapshot?.needsModel, snapshot?.running, attempt, dispatch],
-  );
+  const modelsRead = useRef(0);
+  const readModels = useCallback(async () => {
+    const mine = ++modelsRead.current;
+    // The providers are asked for their models, and one can take some seconds to answer.
+    const list = api.listModels(activeId, keysAt);
+    list.catch(() => {});
+    const auth = await api.authStatus(keysAt);
+    if (mine !== modelsRead.current) return;
+    setProviders(auth);
+    const found = await list;
+    if (mine !== modelsRead.current) return;
+    setModels(found);
+    setOtherModels({});
+    // After a turn too, as ChatGPT only says then that an account does not have a model.
+  }, [activeId, keysAt, snapshot?.needsModel, snapshot?.running]);
   useEffect(() => {
     readModels().catch((error) => dispatch({ type: "failed", text: errorText(error) }));
   }, [readModels, dispatch]);
 
-  // Automatically pick the default model from connected providers whenever a session needs one.
+  // Kestrel chooses a model when a provider is connected. This is for a key that came otherwise,
+  // such as from the `.env` file of the project.
   useEffect(() => {
     if (!activeId || !snapshot?.needsModel || snapshot.running) {
       autoSelecting.current = null;

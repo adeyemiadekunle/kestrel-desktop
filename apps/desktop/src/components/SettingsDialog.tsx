@@ -159,8 +159,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
             {section === "models" && (
               <ModelsPanel
                 {...props}
-                onConnected={async (provider) => {
-                  await props.onConnected(provider);
+                onConnected={async () => {
+                  await props.onConnected();
                   await read();
                 }}
                 panel={panel}

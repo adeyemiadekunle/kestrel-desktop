@@ -61,20 +61,10 @@ export function providerDefaultModel(
   return ofProvider[0] ?? null;
 }
 
-/**
- * Picks the automatic default model to use when a session has no model chosen yet.
- * Prefers `preferredProvider` (e.g. just connected OpenRouter), otherwise the first ready model.
- */
-export function defaultModelFor(
-  models: ModelCatalogItem[],
-  preferredProvider?: string,
-): ModelCatalogItem | null {
+/** The model for a session that has none yet: the first that can be used. */
+export function defaultModelFor(models: ModelCatalogItem[]): ModelCatalogItem | null {
   const ready = models.filter((m) => m.hasCredentials);
   if (ready.length === 0) return null;
-  if (preferredProvider) {
-    const picked = providerDefaultModel(ready, preferredProvider);
-    if (picked) return picked;
-  }
   const openrouter = providerDefaultModel(ready, "openrouter");
   if (ready.every((m) => m.provider === "openrouter") && openrouter) {
     return openrouter;
@@ -90,7 +80,7 @@ export function providerName(id: string): string {
   return providerOf(id).name;
 }
 
-/** The models that Kestrel knows, and then all others that the providers themselves have. */
+/** The models that Kestrel offers, and then those that the providers have got since. */
 export function withOthers(
   known: ModelCatalogItem[],
   others: ModelCatalogItem[],

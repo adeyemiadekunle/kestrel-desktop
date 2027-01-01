@@ -4,9 +4,7 @@ use super::{ModelCatalogItem, ProviderAuthStatus, ProviderPlace};
 use anyhow::{bail, ensure, Context, Result};
 use kestrel::config::NO_MODEL;
 use kestrel::credentials;
-use kestrel::llm::capabilities::{
-    builtin_model_catalog, ModelCapabilities, ModelSpec, ProviderKind,
-};
+use kestrel::llm::capabilities::{ModelCapabilities, ModelSpec, ProviderKind};
 use kestrel::llm::transport::{DefaultHttpTransport, HttpTransport};
 use kestrel::llm::{
     check_api_key, effective_base_url, get_env_var, key_source, list_provider_models,
@@ -41,28 +39,13 @@ const OPENROUTER_KEYS: &str = "https://openrouter.ai/api/v1/auth/keys";
 pub const OPENROUTER_DEFAULT_MODEL: &str = "openrouter/nvidia/nemotron-3.5-super-vl:free";
 const SIGN_IN_TIME: Duration = Duration::from_secs(300);
 
-/// Returns the recommended starter model for a provider when the user connects it.
+/// The model to start with when the user connects a provider, which its account has.
 pub fn default_model_for(provider: ProviderKind) -> Option<String> {
-    if provider == ProviderKind::OpenRouter {
-        return Some(OPENROUTER_DEFAULT_MODEL.to_string());
+    match provider {
+        // Kestrel recommends none of the hundreds there. This one is free.
+        ProviderKind::OpenRouter => Some(OPENROUTER_DEFAULT_MODEL.to_string()),
+        _ => kestrel::auth::model_to_start_with(provider),
     }
-    if let Some(entry) = builtin_model_catalog()
-        .into_iter()
-        .find(|entry| entry.provider == provider)
-    {
-        return Some(entry.spec.to_string());
-    }
-    if provider == ProviderKind::Ollama {
-        return list_provider_models(provider, &ClientOptions::default())
-            .ok()
-            .and_then(|models| {
-                models
-                    .into_iter()
-                    .find(|m| m.coding_suitable)
-                    .map(|m| m.spec)
-            });
-    }
-    None
 }
 
 /// Picks a default model from the first connected provider so new sessions never stall on `NO_MODEL`.
@@ -140,17 +123,11 @@ fn answers(address: &str) -> bool {
     found.any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok())
 }
 
-/// The models that Kestrel knows, and those that the user has added.
-pub fn known(models: Vec<CatalogItem>) -> Vec<ModelCatalogItem> {
-    let mut ready = Vec::new();
-    let mut is_ready = |provider| match ready.iter().find(|(known, _)| *known == provider) {
-        Some((_, is_ready)) => *is_ready,
-        None => {
-            let answer = is_ready(provider);
-            ready.push((provider, answer));
-            answer
-        }
-    };
+/// The models that the user can use, from `HarnessConfig::available_models`.
+pub fn usable(models: Vec<CatalogItem>) -> Vec<ModelCatalogItem> {
+    // Ollama can have been closed since it was asked.
+    let has_ollama =
+        models.iter().any(|m| m.provider == ProviderKind::Ollama) && is_ready(ProviderKind::Ollama);
     let models = models.into_iter().filter(|item| item.spec != NO_MODEL);
     let models = models.map(|model| {
         let spec = ModelSpec::parse(&model.spec);
@@ -160,7 +137,7 @@ pub fn known(models: Vec<CatalogItem>) -> Vec<ModelCatalogItem> {
             context_window: model.context_window,
             supports_vision: caps.supports_vision,
             supports_thinking: caps.supports_thinking,
-            has_credentials: model.is_custom || is_ready(spec.provider),
+            has_credentials: model.is_custom || spec.provider != ProviderKind::Ollama || has_ollama,
             notes: model.notes,
             choice: model.alias.unwrap_or_else(|| model.spec.clone()),
             spec: model.spec,
@@ -283,6 +260,8 @@ pub fn sign_in(provider: &str) -> Result<()> {
                 ..Default::default()
             };
             kestrel::openai_oauth::login_pkce(&address, &cfg)?;
+            // An API key that was saved before stays, but is not used now.
+            kestrel::auth::use_saved("chatgpt", None)?;
             Ok(())
         }
         ProviderKind::OpenRouter => {
@@ -363,26 +342,6 @@ mod tests {
             assert_eq!(parse(provider.as_str()).unwrap(), *provider);
         }
         assert!(parse("nobody").is_err());
-    }
-
-    #[test]
-    fn openrouter_and_other_providers_have_default_models() {
-        assert_eq!(
-            default_model_for(ProviderKind::OpenRouter).as_deref(),
-            Some(OPENROUTER_DEFAULT_MODEL)
-        );
-        for provider in [
-            ProviderKind::Anthropic,
-            ProviderKind::OpenAi,
-            ProviderKind::Gemini,
-            ProviderKind::Xai,
-            ProviderKind::DeepSeek,
-        ] {
-            assert!(
-                default_model_for(provider).is_some(),
-                "expected a default model for {provider}"
-            );
-        }
     }
 
     #[test]

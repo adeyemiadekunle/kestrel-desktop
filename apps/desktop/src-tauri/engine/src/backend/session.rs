@@ -308,7 +308,8 @@ impl ManagedSession {
         self.live().folders.clone()
     }
 
-    fn tell(&self) {
+    /// Shows the interface what the session is like now.
+    pub fn tell(&self) {
         self.events.emit_session_changed(self.snapshot());
     }
 
