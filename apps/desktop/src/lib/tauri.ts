@@ -160,8 +160,11 @@ const nativeApi = {
   /** With `check`, only a key that works is saved. */
   authSave: (provider: string, key: string, check: boolean, workspace: string | null) =>
     invoke<void>("auth_save", { provider, key, check, workspace }),
-  authRemove: (provider: string, workspace: string | null) =>
-    invoke<void>("auth_remove", { provider, workspace }),
+  /** `name` is a provider, or `chatgpt`. */
+  authRemove: (name: string, workspace: string | null) =>
+    invoke<void>("auth_remove", { name, workspace }),
+  /** Uses this one of two that are saved. */
+  authUse: (name: string, workspace: string | null) => invoke<void>("auth_use", { name, workspace }),
   providerSignIn: (provider: string, workspace: string | null) =>
     invoke<void>("provider_sign_in", { provider, workspace }),
   setProviderPlace: (provider: string, value: string, workspace: string | null) =>

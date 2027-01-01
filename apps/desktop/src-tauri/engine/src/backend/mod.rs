@@ -149,7 +149,10 @@ pub trait EngineBackend: Send + Sync {
         address: Option<&str>,
         check: bool,
     ) -> Result<()>;
-    fn auth_remove(&self, provider: &str) -> Result<()>;
+    /// `name` is a provider, or `chatgpt`.
+    fn auth_remove(&self, name: &str) -> Result<()>;
+    /// Uses this one of two that are saved, such as `openai` and `chatgpt`.
+    fn auth_use(&self, name: &str) -> Result<()>;
     /// Lets the user sign in with their browser, and waits for that.
     fn provider_sign_in(&self, provider: &str) -> Result<()>;
     /// Says where the user's models are, such as in which region.
@@ -1012,8 +1015,14 @@ impl EngineBackend for EmbeddedKestrelBackend {
         Ok(())
     }
 
-    fn auth_remove(&self, provider: &str) -> Result<()> {
-        providers::remove_key(provider)?;
+    fn auth_remove(&self, name: &str) -> Result<()> {
+        providers::remove(name)?;
+        self.renew_keys();
+        Ok(())
+    }
+
+    fn auth_use(&self, name: &str) -> Result<()> {
+        providers::use_saved(name)?;
         self.renew_keys();
         Ok(())
     }

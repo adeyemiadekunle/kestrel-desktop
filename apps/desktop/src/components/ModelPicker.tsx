@@ -90,7 +90,7 @@ export function ModelPicker(props: ModelPickerProps) {
               <React.Fragment key={model.choice}>
                 {model.provider !== rows[index - 1]?.provider && (
                   <p
-                    className="px-[9px] pt-2.5 pb-1 text-k-small font-medium text-k-muted"
+                    className="px-[9px] pt-3 pb-1 font-bold text-k-text"
                     role="presentation"
                   >
                     {providerName(model.provider)}

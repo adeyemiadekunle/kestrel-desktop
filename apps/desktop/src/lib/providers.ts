@@ -1,4 +1,4 @@
-import type { ModelCatalogItem } from "../types";
+import type { ModelCatalogItem, ProviderAuthStatus } from "../types";
 import { modelName } from "./names";
 import { rank } from "./suggest";
 
@@ -42,6 +42,38 @@ const PROVIDERS: Record<string, Provider> = {
   },
   compatible: { name: "Other server" },
 };
+
+/** What Kestrel calls the sign-in to OpenAI that is not a key. */
+export const CHATGPT = "chatgpt";
+
+/**
+ * What the user can do about the access to a provider. For OpenAI, they choose between ChatGPT and
+ * a key, which can both be saved. `picked` is what they have clicked on since.
+ */
+export function choicesOf(
+  { provider, source, saved }: ProviderAuthStatus,
+  picked: string | null = null,
+) {
+  const used = saved.find((one) => one.isUsed)?.name ?? null;
+  // A key from the environment comes first, so to save another would change nothing.
+  const canAdd = !source || used !== null || Boolean(providerOf(provider).command);
+  const has = (name: string) => saved.some((one) => one.name === name);
+  const hasChoice = provider === "openai" && canAdd;
+  const chosen = hasChoice ? (picked ?? used) : null;
+  return {
+    /** Where the access comes from if Kestrel did not save it. */
+    otherSource: used ? null : source,
+    hasChoice,
+    chosen,
+    used,
+    shown: hasChoice ? saved.filter((one) => one.name === chosen) : saved,
+    canAddKey:
+      canAdd && provider !== "ollama" && !has(provider) && (!hasChoice || chosen === provider),
+    canSignIn:
+      canAdd &&
+      ((provider === "openrouter" && !has(provider)) || (chosen === CHATGPT && !has(CHATGPT))),
+  };
+}
 
 export const OPENROUTER_DEFAULT_MODEL = "openrouter/nvidia/nemotron-3.5-super-vl:free";
 
