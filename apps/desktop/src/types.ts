@@ -274,6 +274,9 @@ export interface SettingsView {
   models: Array<{ alias: string; spec: string; address: string | null; isOwn: boolean }>;
   others: Array<{ kind: "hook" | "tool" | "helper"; name: string; about: string }>;
   administrator: string[];
+  appVersion: string;
+  /** The version of the Kestrel in the app. */
+  kestrelVersion: string;
   sandboxAvailable: boolean;
   sandboxNote: string | null;
 }

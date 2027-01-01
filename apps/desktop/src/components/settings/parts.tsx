@@ -1,6 +1,6 @@
 import { Button, CloseIcon, IconButton, Select, Switch, SuggestField } from "@kestrel-code/ui/react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import { fromLines } from "../../lib/settings";
 import type { SettingContent, SettingsChange, SettingsView } from "../../types";
 
 export interface PanelProps {
@@ -28,16 +28,15 @@ export function Group({ title, children }: { title?: string; children: React.Rea
   );
 }
 
-/** What something is at the left, and what it is set to at the right, or below if that is wide. */
-export function Line({ label, about, isWide, children }: {
+/** What something is at the left, and what it is set to at the right. */
+export function Line({ label, about, children }: {
   label: string;
   about?: React.ReactNode;
-  isWide?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <label
-      className={`setting flex min-h-14 gap-x-8 gap-y-2.5 py-3 ${isWide ? "flex-col" : "items-center"}`}
+      className="setting flex min-h-14 items-center gap-x-8 gap-y-2.5 py-3"
     >
       <span className="min-w-0 flex-1">
         <span className="block">{label}</span>
@@ -61,21 +60,26 @@ function entryOf(view: PanelProps["view"], name: string) {
   return view.values[name] ?? EMPTY_VALUE;
 }
 
+/** What holds instead of the user's own choice, if something else decides in this project. */
+function overruled(props: FieldProps & { asText?: (value: SettingContent) => string | undefined }) {
+  const { own, usual, now } = entryOf(props.view, props.name);
+  return (
+    !isSame(own ?? usual, now) && (
+      <span title="The project, an administrator or an environment variable sets this.">
+        Overridden here: {props.asText?.(now) ?? asText(now)}
+      </span>
+    )
+  );
+}
+
 /** One setting. It says so if something else decides in this project. */
 function Field(
   props: FieldProps & {
-    isWide?: boolean;
     asText?: (value: SettingContent) => string | undefined;
     children: React.ReactNode;
   },
 ) {
-  const { own, usual, now } = entryOf(props.view, props.name);
-  const isOverruled = !isSame(own ?? usual, now);
-  const note = isOverruled && (
-    <span title="The project, an administrator or an environment variable sets this.">
-      Overridden here: {props.asText?.(now) ?? asText(now)}
-    </span>
-  );
+  const note = overruled(props);
   return (
     <Line
       label={props.label}
@@ -88,7 +92,6 @@ function Field(
           note || props.about
         )
       }
-      isWide={props.isWide}
     >
       {props.children}
     </Line>
@@ -184,29 +187,62 @@ export function TextField(
   );
 }
 
-export function ListField(props: FieldProps & { example: string }) {
+/** A list of the user, with one row for each entry. */
+export function ListRows(
+  props: FieldProps &
+    Pick<PanelProps, "isBusy"> & {
+      /** What one entry is called. */
+      entry: string;
+      example: string;
+      adding: string;
+    },
+) {
   const { own } = entryOf(props.view, props.name);
-  const saved = Array.isArray(own) ? own.join("\n") : "";
-  const [text, setText] = useState(saved);
-  useEffect(() => setText(saved), [saved]);
-  const save = () => {
-    const list = fromLines(text);
-    if (list.join("\n") === saved) return;
-    void props.change({ type: "set", name: props.name, value: list.length > 0 ? list : null });
-  };
+  const list = Array.isArray(own) ? own : [];
+  const note = overruled(props);
+  const save = (value: string[]) =>
+    props.change({ type: "set", name: props.name, value: value.length > 0 ? value : null });
   return (
-    <Field {...props} isWide>
-      <textarea
-        className="k-field k-scroll h-auto! py-2 font-k-mono"
-        rows={Math.min(6, Math.max(2, text.split("\n").length))}
-        aria-label={props.label}
-        spellCheck={false}
-        placeholder={props.example}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={save}
+    <div className="setting flex flex-col py-3">
+      <p>{props.label}</p>
+      {props.about && <p className="mt-0.5 max-w-[62ch] text-k-small text-k-muted">{props.about}</p>}
+      {note && <p className="mt-0.5 text-k-small text-k-muted">{note}</p>}
+      <Rows>
+        {list.map((entry) => (
+          <Row
+            key={entry}
+            title={<code>{entry}</code>}
+            onRemove={() => save(list.filter((other) => other !== entry))}
+          />
+        ))}
+      </Rows>
+      <AddForm
+        label={props.adding}
+        fields={[{ name: "entry", label: props.entry, example: props.example }]}
+        isBusy={props.isBusy}
+        onAdd={async ({ entry }) => list.includes(entry) || save([...list, entry])}
       />
-    </Field>
+    </div>
+  );
+}
+
+/** What few people need, closed until someone looks for it. */
+export function Advanced({ children }: { children: React.ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const Chevron = isOpen ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <button
+        type="button"
+        className="k-row -ml-2 w-auto! self-start text-k-muted!"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <Chevron size={14} />
+        Advanced
+      </button>
+      {isOpen && children}
+    </>
   );
 }
 
